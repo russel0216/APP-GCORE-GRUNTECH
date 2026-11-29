@@ -5,7 +5,7 @@ import { JobType, Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { handler, parseBody, listQuery, listResult, orderBy, notFound, badRequest, forbidden, idsFilter, type ListQuery, assertMayDelete } from '../http/kit';
 import { manilaDayStart, manilaMonthKey, workingDayDate } from '../shared/day';
-import { authenticate, require_, requireAny, requireAnyOrDecider, currentUser } from '../auth/middleware';
+import { authenticate, require_, requireAny, requireAnyOrDecider, requireSuperAdmin, currentUser } from '../auth/middleware';
 import { can, canEditRecord, resolveUser } from '../permissions/resolve';
 import { registerAttachmentGuard } from '../shared/attachments';
 import { notify } from '../shared/notifications';
@@ -1689,6 +1689,58 @@ costingRoutes.put(
       req,
     );
     res.json({ ...present(costing as unknown as Record<string, unknown>, await categoryRanks()), canEdit: true });
+  }),
+);
+
+/**
+ * Puts a costing in another person's name (2026-11-29, the owner's call: a
+ * costing entered for an engineer is theirs — "the author of costing should be
+ * Jhon Russel Balicas"). The System Administrator alone; never while it is with
+ * the approver or once a quotation or project stands on it. The new author must
+ * be an active login who may make costings. Its team (when picked) is kept.
+ */
+costingRoutes.post(
+  '/:id/author',
+  requireSuperAdmin,
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const { ownerId } = parseBody(z.object({ ownerId: z.string().min(1, 'Choose the author') }), req.body);
+    const before = await prisma.costing.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, number: true, title: true, status: true, ownerId: true, owner: { select: { name: true } } },
+    });
+    if (!before) throw notFound('Costing not found');
+    if (before.status === 'PENDING_APPROVAL') throw badRequest('This costing is with the approver — pull it back to draft first.');
+    if (before.status === 'FINAL') throw badRequest('This costing is final — reopen it first.');
+    if (before.ownerId === ownerId) throw badRequest(`${before.owner.name} is already its author.`);
+    const author = await resolveUser(ownerId);
+    if (!author) throw badRequest('That person is not an active user');
+    if (!can(author, 'gops.costing.create')) throw badRequest(`${author.name} cannot make costings — pick someone who does`);
+    const built = await prisma.costing.count({ where: { id: before.id, OR: [{ quotationRevisions: { some: {} } }, { jobs: { some: {} } }, { revisionLinks: { some: {} } }, { jobLinks: { some: {} } }] } });
+    if (built) throw badRequest(`${before.number} already stands behind a quotation or a project — its author stays.`);
+
+    await prisma.costing.update({ where: { id: before.id }, data: { ownerId: author.id } });
+    await audit(
+      {
+        entityType: 'costing',
+        entityId: before.id,
+        action: 'UPDATED',
+        summary: `Author of costing ${before.number} changed from ${before.owner.name} to ${author.name}`,
+        before: { ownerId: before.ownerId },
+        after: { ownerId: author.id },
+      },
+      req,
+    );
+    if (author.id !== me.id) {
+      await notify({
+        userId: author.id,
+        type: 'system',
+        title: `Costing now in your name: ${before.title}`,
+        body: `${before.number} · put in your name by ${me.name}`,
+        link: `/g-ops/costing/${before.id}`,
+      });
+    }
+    res.json({ id: before.id, ownerId: author.id, owner: author.name });
   }),
 );
 

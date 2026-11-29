@@ -11,6 +11,7 @@ import { COSTING_TONES, MarginBadge, type CostingRow } from './Costings';
 import { PlanBar, TemplateSavePanel } from './CostingSheet';
 import { RecordBudgetRequests } from '../delivery/BudgetRequests';
 import { Attachments } from '../../components/Attachments';
+import { PersonSelect, usePeople } from '../../components/People';
 
 /**
  * The costing, as the estimate reads: its details, the project budgeted cost
@@ -144,7 +145,8 @@ const pct = (v: number) => `${Number((v * 100).toFixed(2))}%`;
 export function CostingDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { can, mayDelete } = useAuth();
+  const { can, mayDelete, me } = useAuth();
+  const isSuper = me?.user.isSuperAdmin ?? false;
   const toast = useToast();
   const [params] = useSearchParams();
 
@@ -154,6 +156,7 @@ export function CostingDetailPage() {
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [templatePanel, setTemplatePanel] = useState(false);
+  const [authorPanel, setAuthorPanel] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const confirm = useConfirm();
   // Another record opened in this same page (a bell, Ctrl+K) withdraws a question about the last one.
@@ -356,6 +359,9 @@ export function CostingDetailPage() {
         more={[
           can('gops.costing.create') && { label: 'Duplicate', hint: 'A fresh draft copy under a new number', disabled: busy, onSelect: () => void duplicate() },
           can('gops.costing.create') && { label: 'Save as template', onSelect: () => setTemplatePanel(true) },
+          isSuper &&
+            isDraft &&
+            !costing.quotationRevisions.length && { label: 'Change author…', hint: 'Put it in the name of the person who costed it', onSelect: () => setAuthorPanel(true) },
           costing.canEdit &&
             isFinal && {
               label: 'Reopen',
@@ -397,6 +403,20 @@ export function CostingDetailPage() {
         <div className="card">
           <TemplateSavePanel defaultName={costing.title} onSave={saveTemplate} onCancel={() => setTemplatePanel(false)} />
         </div>
+      )}
+
+      {authorPanel && (
+        <AuthorPanel
+          costingNumber={costing.number}
+          current={costing.owner}
+          onCancel={() => setAuthorPanel(false)}
+          onSave={async (ownerId) => {
+            const r = await api.post<{ owner: string }>(`/costings/${costing.id}/author`, { ownerId });
+            toast('ok', `${costing.number} is now in ${r.owner}'s name`);
+            setAuthorPanel(false);
+            await load();
+          }}
+        />
       )}
 
       {renewFrom && (
@@ -817,5 +837,54 @@ function SummaryRow({ label, value, strong }: { label: string; value: string; st
       <td>{label}</td>
       <td className="right mono">{value}</td>
     </tr>
+  );
+}
+
+/** The System Administrator puts a draft costing in its real author's name (2026-11-29). */
+function AuthorPanel({
+  costingNumber,
+  current,
+  onSave,
+  onCancel,
+}: {
+  costingNumber: string;
+  current: { id: string; name: string };
+  onSave: (ownerId: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const { people } = usePeople('gops.costing.create');
+  const [ownerId, setOwnerId] = useState(current.id);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h2 className="card-title">Change the author of {costingNumber}</h2>
+      </div>
+      <p className="muted">It goes for approval in the author's name, to their team's managers unless a team is picked on the sheet.</p>
+      <ErrorBox error={error} />
+      <PersonSelect value={ownerId} onChange={setOwnerId} people={people} current={current} required />
+      <div className="card-foot">
+        <button type="button" className="btn btn-sm" onClick={onCancel} disabled={saving}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={saving || ownerId === current.id}
+          onClick={async () => {
+            setSaving(true);
+            try {
+              await onSave(ownerId);
+            } catch (err) {
+              setError(err);
+              setSaving(false);
+            }
+          }}
+        >
+          Save
+        </button>
+      </div>
+    </div>
   );
 }
