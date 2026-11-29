@@ -71,6 +71,7 @@ import {
   ChainDashboard,
 } from './pages/chain/Warehouse';
 import { StockMovements } from './pages/chain/StockMovements';
+import { StockAvailability } from './pages/chain/StockAvailability';
 import { BorrowSlips, BorrowSlipDetail, BorrowRequestEditor } from './pages/chain/BorrowSlips';
 import { PulloutSlips, PulloutDetail, PulloutEditor } from './pages/chain/PulloutSlips';
 import { Clock } from './pages/hr/Clock';
@@ -193,6 +194,9 @@ function GuardAny({ permissions, children }: { permissions: string[]; children: 
  * The pages that open from a link before anyone can sign in — an invitation,
  * a reset, "Forgot password?" — whether or not somebody is signed in already.
  */
+/** Where an outside login lands — `EXTERNAL_HOME` in api/src/shared/externalLogins.ts. */
+const EXTERNAL_HOME = '/g-chain/stock-availability';
+
 const SIGNED_OUT_PAGES: Record<string, () => JSX.Element> = {
   // The applicant's Employment Examination (2026-11-13): no login, the #t= token is the key.
   '/exam': PublicExam,
@@ -219,6 +223,13 @@ function Routed() {
   }
 
   if (!me) return <Login />;
+
+  // Someone outside the company (2026-11-29): Stock Availability and their own
+  // account, nothing else. The API refuses the rest; this only spares them the
+  // refusals.
+  if (me.user.isExternal && pathname !== EXTERNAL_HOME && pathname !== '/account') {
+    return <Navigate to={EXTERNAL_HOME} replace />;
+  }
 
   return (
     <Routes>
@@ -1043,6 +1054,14 @@ function Routed() {
           element={
             <Guard permission="gchain.inventory.view_all">
               <Inventory />
+            </Guard>
+          }
+        />
+        <Route
+          path="/g-chain/stock-availability"
+          element={
+            <Guard permission="gchain.stock_availability.view_all">
+              <StockAvailability />
             </Guard>
           }
         />

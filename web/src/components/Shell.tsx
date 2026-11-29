@@ -25,6 +25,10 @@ export function Shell() {
   // G-CORE this is. Fetched with the bearer token; none set draws nothing.
   const logoPath = me?.company?.logoPath ?? null;
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  // Someone outside the company (2026-11-29): the shell draws only what their one screen needs.
+  const outsider = !!me?.user.isExternal;
+  const outsiderRef = useRef(outsider);
+  outsiderRef.current = outsider;
   useEffect(() => {
     if (!logoPath) {
       setLogoUrl(null);
@@ -79,6 +83,7 @@ export function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (outsiderRef.current) return;
         setPaletteOpen(true);
       }
     };
@@ -410,12 +415,15 @@ export function Shell() {
           </Link>
         )}
 
-        <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
-          <Icon name="search" size={16} />
-          <span className="label">Search everything</span>
-          <div style={{ flex: 1 }} />
-          <span className="kbd">Ctrl K</span>
-        </button>
+        {/* An outside login has one screen: nothing to search, and no ticket to raise. */}
+        {!outsider && (
+          <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
+            <Icon name="search" size={16} />
+            <span className="label">Search everything</span>
+            <div style={{ flex: 1 }} />
+            <span className="kbd">Ctrl K</span>
+          </button>
+        )}
 
         <span id="layout-launch" className="layout-launch" />
 
@@ -437,7 +445,7 @@ export function Shell() {
           <Avatar name={me?.user.name ?? '?'} photoId={me?.user.photoPath} />
         </button>
 
-        <HelpDesk />
+        {!outsider && <HelpDesk />}
 
         <button className="btn btn-ghost btn-sm" onClick={signOut}>
           Sign out

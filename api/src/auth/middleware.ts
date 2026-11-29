@@ -4,6 +4,7 @@ import { env } from '../env';
 import { forbidden, unauthorized } from '../http/kit';
 import { can, resolveUser, type ResolvedUser } from '../permissions/resolve';
 import { redeemTicket, ticketPath } from '../shared/printTickets';
+import { EXTERNAL_REFUSAL, externalMay } from '../shared/externalLogins';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -28,6 +29,16 @@ function bearer(req: Request): string | null {
   const header = req.headers.authorization;
   if (header?.startsWith('Bearer ')) return header.slice(7);
   return null;
+}
+
+/**
+ * Lets the resolved user through — unless theirs is an outside login asking
+ * for anything but its one screen's routes (shared/externalLogins.ts).
+ */
+async function admit(req: Request, user: ResolvedUser, next: NextFunction) {
+  if (user.isExternal && !(await externalMay(req, user.id))) return next(forbidden(EXTERNAL_REFUSAL));
+  req.user = user;
+  next();
 }
 
 /** Requires a valid token and loads the user's effective permissions. */
@@ -55,8 +66,7 @@ export const authenticate: RequestHandler = (req, _res, next) => {
     return void resolveUser(redeemed.userId)
       .then((user) => {
         if (!user) return next(unauthorized('Your account is no longer active'));
-        req.user = user;
-        next();
+        return admit(req, user, next);
       })
       .catch(next);
   }
@@ -72,8 +82,7 @@ export const authenticate: RequestHandler = (req, _res, next) => {
   resolveUser(payload.sub)
     .then((user) => {
       if (!user) return next(unauthorized('Your account is no longer active'));
-      req.user = user;
-      next();
+      return admit(req, user, next);
     })
     .catch(next);
 };

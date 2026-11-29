@@ -34,6 +34,14 @@ model User {
   /// invitation — or a password reset — is used. See AccountToken.
   invitePending Boolean @default(false)
 
+  /// Someone OUTSIDE the company (2026-11-29, the owner's call: a Gas Ion
+  /// employee checks what Gruntech has in stock). Not an employee — no HR
+  /// record, no roles, never in a people picker or on a chart — and the login
+  /// opens Stock Availability and nothing else (shared/externalLogins.ts).
+  isExternal      Boolean @default(false)
+  /// The company they work for, as typed ("Gas Ion").
+  externalCompany String?
+
   /// Attachment id, not a disk path (same convention as FaceEnrollment.photoPath) —
   /// the most recent verified capture from face enrolment, or a plain upload for
   /// an account with no linked employee. Cosmetic only: nothing reads this for

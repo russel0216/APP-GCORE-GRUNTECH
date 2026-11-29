@@ -484,6 +484,7 @@ export function ItemForm({
     productGroup: item?.productGroup ?? '',
     unit: item?.unit ?? 'pcs',
     standardCost: item?.standardCost?.toString() ?? '',
+    listPrice: item?.listPrice?.toString() ?? '',
     isStocked: item?.isStocked ?? true,
     minStock: item?.minStock?.toString() ?? '',
     reorderLevel: item?.reorderLevel?.toString() ?? '',
@@ -511,6 +512,7 @@ export function ItemForm({
         productGroup: form.productGroup || null,
         unit: form.unit,
         standardCost: form.standardCost === '' ? null : Number(form.standardCost),
+        listPrice: form.listPrice === '' ? null : Number(form.listPrice),
         isStocked: form.isStocked,
         minStock: form.minStock === '' ? null : Number(form.minStock),
         reorderLevel: form.reorderLevel === '' ? null : Number(form.reorderLevel),
@@ -610,6 +612,9 @@ export function ItemForm({
             value={form.standardCost}
             onChange={(e) => setForm({ ...form, standardCost: e.target.value })}
           />
+        </Field>
+        <Field label="Selling price" hint="Before VAT. Shown on Stock Availability — blank reads “Ask sales”">
+          <NumberInput kind="money" step="0.01" value={form.listPrice} onChange={(e) => setForm({ ...form, listPrice: e.target.value })} />
         </Field>
         <Field label="Preferred supplier" hint="Who it is usually bought from">
           <SupplierPicker value={preferredSupplier} onChange={setPreferredSupplier} onError={setError} />

@@ -115,6 +115,7 @@ const SCREEN: Record<string, string> = {
   inventory: '/g-chain/inventory',
   // The stock movements list's paper audits as EXPORTED under 'stock_movement'.
   stock_movement: '/g-chain/stock-movements',
+  stock_availability: '/g-chain/stock-availability',
   cost_category: '/admin/categories',
   // An exhibition is set up on Sales › Marketing; its brands on Admin › Categories.
   exhibition: '/g-ops/marketing',

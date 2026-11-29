@@ -1,6 +1,7 @@
 import { prisma } from '../prisma';
 import { REGISTRY, type ModuleDef } from './registry';
 import { isChosenReceiver, RECEIVER_RIGHTS } from '../shared/helpReceivers';
+import { EXTERNAL_RIGHT } from '../shared/externalLogins';
 
 export interface ResolvedUser {
   id: string;
@@ -15,6 +16,8 @@ export interface ResolvedUser {
   /** Their team (`Employee.industryId`), and its active members' logins, themselves included — View / Manage Team. */
   teamId: string | null;
   teamMemberIds: string[];
+  /** An outside login (shared/externalLogins.ts): one right, one screen, never a super admin. */
+  isExternal: boolean;
 }
 
 /**
@@ -59,6 +62,23 @@ export async function resolveUser(userId: string): Promise<ResolvedUser | null> 
   });
   if (!user || !user.isActive) return null;
 
+  // Someone outside the company holds ONE right, whatever roles the row carries.
+  if (user.isExternal) {
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      position: user.position,
+      isSuperAdmin: false,
+      supervisorId: null,
+      roleKeys: [],
+      permissions: new Set([EXTERNAL_RIGHT]),
+      teamId: null,
+      teamMemberIds: [user.id],
+      isExternal: true,
+    };
+  }
+
   const keys: string[] = [];
   for (const ur of user.roles) {
     for (const rp of ur.role.permissions) keys.push(rp.permission.key);
@@ -90,6 +110,7 @@ export async function resolveUser(userId: string): Promise<ResolvedUser | null> 
     permissions: granted,
     teamId,
     teamMemberIds,
+    isExternal: false,
   };
 }
 

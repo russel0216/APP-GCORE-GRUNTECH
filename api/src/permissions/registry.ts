@@ -227,6 +227,10 @@ export const REGISTRY: ModuleDef[] = [
       { key: 'inventory', own: 'the whole shelf to read (it is the company’s); placing in a bin the stock of items you added', group: 'Warehouse', label: 'Inventory', path: '/g-chain/inventory', actions: SETTINGS, phase: 5 },
       // Every stock movement, read only (2026-11-25): G-CORE's own and, as a second view, Odoo's history.
       { key: 'stock_movements', group: 'Warehouse', label: 'Stock Movements', path: '/g-chain/stock-movements', actions: READ, phase: 5 },
+      // What the company has on the shelf and what it sells for — never a cost
+      // (2026-11-29). The one screen an outside login opens (shared/externalLogins.ts).
+      { key: 'stock_availability', group: 'Warehouse', label: 'Stock Availability', path: '/g-chain/stock-availability', actions: READ, phase: 5,
+        note: 'Company stock and selling prices, with its movements — no cost, supplier or customer. Sales may hold it; an outside login holds it alone' },
       { key: 'pullout_slips', group: 'Warehouse', label: 'Pull-out Slips', path: '/g-chain/pullout-slips', actions: [...OWNED_KEPT, 'delete'], phase: 5,
         note: 'Anyone may raise one (Create, View Own, Edit Own); View All and Edit All are the warehouse’s' },
       { key: 'borrow_slips', group: 'Warehouse', label: 'Borrow Slips', path: '/g-chain/borrow-slips', actions: [...OWNED_KEPT, 'delete'], phase: 5 },

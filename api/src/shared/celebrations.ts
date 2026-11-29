@@ -108,7 +108,7 @@ export async function sendDueGreetings(now = new Date()): Promise<number> {
   if (!due.length) return 0;
 
   const company = (await prisma.company.findUnique({ where: { id: 'company' }, select: { name: true } }))?.name || 'Gruntech';
-  const everyone = settings.tellEveryone ? await prisma.user.findMany({ where: { isActive: true }, select: { id: true } }) : [];
+  const everyone = settings.tellEveryone ? await prisma.user.findMany({ where: { isActive: true, isExternal: false }, select: { id: true } }) : [];
   const cfg = mailConfig();
   let sent = 0;
 

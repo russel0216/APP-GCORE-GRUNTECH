@@ -20,7 +20,7 @@ import {
 import { authenticate, require_, requireAny, requireSuperAdmin, currentUser } from '../auth/middleware';
 import { audit, redact } from '../shared/audit';
 import { allPermissions, REGISTRY, ACTION_LABELS } from '../permissions/registry';
-import { ADMIN_RESET_HOURS, deliverLink, issueToken, syncLoginFromEmployee } from '../shared/accounts';
+import { ADMIN_RESET_HOURS, createLogin, deliverLink, issueToken, syncLoginFromEmployee } from '../shared/accounts';
 import { setCounter, type CounterMove } from '../shared/numbering';
 import { setEmployeePosition } from '../shared/plantilla';
 import { MAX_ROLES, refreshUserTitle, titleFromRoles, tooManyRoles } from '../shared/roleRev1';
@@ -55,6 +55,8 @@ const publicUser = {
   isActive: true,
   isSuperAdmin: true,
   invitePending: true,
+  isExternal: true,
+  externalCompany: true,
   supervisorId: true,
   lastLoginAt: true,
   createdAt: true,
@@ -84,7 +86,10 @@ function userListWhere(q: ListQuery): Prisma.UserWhereInput {
   if (q.filters.role) where.roles = { some: { role: { key: q.filters.role } } };
   // `?linked=no`: a login with no employee record (2026-10-16) — the clean-up
   // the "one person" rule asks for; `yes` the rest.
-  if (q.filters.linked === 'no') where.employee = { is: null };
+  // An outside login (2026-11-29) is not a half of anybody: `linked=no` leaves it out, `external=yes` lists them.
+  if (q.filters.external === 'yes') where.isExternal = true;
+  else if (q.filters.external === 'no') where.isExternal = false;
+  if (q.filters.linked === 'no') Object.assign(where, { employee: { is: null }, isExternal: false });
   else if (q.filters.linked === 'yes') where.employee = { isNot: null };
   // `?number=none`: a login with no employee number (2026-10-18 — the numbers
   // are typed here and written through to the employee record); `yes` the rest.
@@ -145,7 +150,7 @@ userRoutes.get(
     // The halves of a person still apart: logins with no employee record, and
     // active employees with no login (HR › Employees `?login=none`).
     const [loginsAlone, employeesAlone, withoutNumber] = await Promise.all([
-      prisma.user.count({ where: { employee: { is: null }, isActive: true, ...(all ? {} : MINE_USERS(me)) } }),
+      prisma.user.count({ where: { employee: { is: null }, isExternal: false, isActive: true, ...(all ? {} : MINE_USERS(me)) } }),
       all ? prisma.employee.count({ where: { userId: null, isActive: true } }) : 0,
       // Active logins still without an employee number (2026-10-18).
       prisma.user.count({ where: { employeeNo: null, isActive: true, ...(all ? {} : MINE_USERS(me)) } }),
@@ -287,7 +292,7 @@ userRoutes.get(
   requireAny('admin.users.view_all', 'admin.users.view_own', 'ghr.org_chart.view_all', 'ghr.hierarchy_chart.view_all'),
   handler(async (_req, res) => {
     const rows = await prisma.user.findMany({
-      where: { isActive: true },
+      where: { isActive: true, isExternal: false },
       select: {
         id: true,
         name: true,
@@ -318,7 +323,8 @@ userRoutes.get(
     const holding = String(req.query.holding ?? '').trim();
     const role = String(req.query.role ?? '').trim();
 
-    const where: Prisma.UserWhereInput = { isActive: true };
+    // Never someone outside the company: a picker names who does or decides the work.
+    const where: Prisma.UserWhereInput = { isActive: true, isExternal: false };
     if (q) {
       where.OR = [
         { name: { contains: q, mode: 'insensitive' } },
@@ -539,6 +545,49 @@ userRoutes.delete(
       req,
     );
     res.json({ ok: true });
+  }),
+);
+
+// ── A login for someone outside the company ─────────────────────────────────
+
+const externalSchema = z.object({
+  name: z.string().trim().min(2, 'Name is required').max(120),
+  email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200),
+  company: z.string().trim().min(2, 'Say which company they work for').max(120),
+  phone: z.string().trim().max(40).optional().nullable(),
+});
+
+/**
+ * The one login made WITHOUT an employee record (2026-11-29, the owner's
+ * call: a Gas Ion employee checks what Gruntech has in stock). It is invited
+ * like any login, holds no role, and opens Stock Availability and nothing
+ * else — `shared/externalLogins.ts` is the lock.
+ */
+userRoutes.post(
+  '/external',
+  require_('admin.users.create'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const body = externalSchema.parse(req.body);
+    const { user, invite } = await prisma.$transaction(async (tx) => {
+      const made = await createLogin(tx, { name: body.name, email: body.email, phone: body.phone ?? null }, me.id);
+      await tx.user.update({ where: { id: made.user.id }, data: { isExternal: true, externalCompany: body.company, position: body.company } });
+      return made;
+    });
+    await audit(
+      {
+        entityType: 'user',
+        entityId: user.id,
+        action: 'CREATED',
+        summary: `Added ${user.name} of ${body.company} as an outside login — Stock Availability only`,
+        after: { email: user.email, isExternal: true, externalCompany: body.company },
+      },
+      req,
+    );
+    res.status(201).json({
+      id: user.id,
+      delivery: invite ? await deliverLink('INVITE', { name: user.name, email: user.email }, invite, me.name) : null,
+    });
   }),
 );
 

@@ -42,6 +42,9 @@ interface UserRow {
   isSuperAdmin: boolean;
   /** Invited, and has not chosen a password yet. */
   invitePending: boolean;
+  /** Someone outside the company: Stock Availability only (2026-11-29). */
+  isExternal?: boolean;
+  externalCompany?: string | null;
   lastLoginAt: string | null;
   roles: { key: string; name: string }[];
   supervisor: { id: string; name: string } | null;
@@ -114,6 +117,8 @@ export function Users() {
   // Adding someone is a local modal; an existing person has a URL, so a search
   // hit or a link from an employee record opens their editor directly.
   const [adding, setAdding] = useState(false);
+  // Someone outside the company (2026-11-29): a login with no employee record, for Stock Availability only.
+  const [addingOutside, setAddingOutside] = useState(false);
   /*
     "+ New user" is the one creation form (2026-10-10, the owner's call:
     "unite the creation of user and HR employee record"): a new person with
@@ -143,8 +148,9 @@ export function Users() {
                 Super Admin
               </span>
             )}
+            {u.isExternal && <span className="badge warn hraud-inline-gap">Outside login</span>}
           </div>
-          <div className="faint">{u.title ?? u.position ?? '—'}</div>
+          <div className="faint">{u.isExternal ? `${u.externalCompany ?? 'Another company'} — Stock Availability only` : (u.title ?? u.position ?? '—')}</div>
         </div>
       ),
     },
@@ -306,6 +312,11 @@ export function Users() {
             </button>
           ) : null
         }
+        menuItems={
+          can('admin.users.create')
+            ? [{ label: 'New outside login…', hint: 'Someone from another company — Stock Availability only', onSelect: () => setAddingOutside(true) }]
+            : undefined
+        }
       />
       )}
 
@@ -315,6 +326,15 @@ export function Users() {
           onClose={() => setAdding(false)}
           onSaved={() => {
             setAdding(false);
+            setReload((r) => r + 1);
+          }}
+        />
+      )}
+
+      {addingOutside && (
+        <OutsideLoginModal
+          onClose={() => {
+            setAddingOutside(false);
             setReload((r) => r + 1);
           }}
         />
@@ -333,6 +353,86 @@ export function Users() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * A login for someone OUTSIDE the company (2026-11-29, the owner's call: a
+ * Gas Ion employee checks what Gruntech has in stock). No employee record and
+ * no role: it opens Stock Availability and nothing else. Invited like any
+ * login; the link is shown here when no email went.
+ */
+function OutsideLoginModal({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
+  const [form, setForm] = useState({ name: '', email: '', company: '', phone: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [made, setMade] = useState<{ delivery: Delivery | null } | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.post<{ id: string; delivery: Delivery | null }>('/users/external', {
+        name: form.name,
+        email: form.email,
+        company: form.company,
+        phone: form.phone || null,
+      });
+      setMade({ delivery: res.delivery });
+      toast('ok', `${form.name} may now sign in to Stock Availability`);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="New outside login"
+      onClose={onClose}
+      dirty={!made && !!(form.name || form.email || form.company)}
+      footer={
+        <ModalFoot onCancel={onClose} busy={busy} cancelLabel={made ? 'Close' : undefined}>
+          {!made && (
+            <button className="btn btn-primary" disabled={busy || !form.name.trim() || !form.email.trim() || !form.company.trim()} onClick={() => void save()}>
+              Save
+            </button>
+          )}
+        </ModalFoot>
+      }
+    >
+      {made ? (
+        made.delivery ? (
+          <LinkDelivery delivery={made.delivery} email={form.email} kind="invite" />
+        ) : (
+          <div className="alert info">The login was added.</div>
+        )
+      ) : (
+        <>
+          <div className="alert info">
+            For someone who does not work here. They see <strong>Stock Availability</strong> only — the company’s stock, its selling prices and its movements — and
+            never a cost, a supplier or a customer. They are not an employee: no HR record, no role, not on any chart or picker.
+          </div>
+          {!!error && <ErrorBox error={error} />}
+          <div className="grid grid-2">
+            <Field label="Name" required>
+              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </Field>
+            <Field label="Company" required hint="Who they work for">
+              <input value={form.company} placeholder="Gas Ion" onChange={(e) => setForm({ ...form, company: e.target.value })} />
+            </Field>
+            <Field label="Email" required hint="They sign in with it; the invitation goes there">
+              <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            </Field>
+            <Field label="Mobile">
+              <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            </Field>
+          </div>
+        </>
+      )}
+    </Modal>
   );
 }
 
@@ -543,6 +643,12 @@ function UserEditor({
         </div>
       </div>
 
+      {detail?.isExternal && (
+        <div className="alert warn">
+          An outside login — {detail.externalCompany ?? 'another company'}. It opens Stock Availability only, whatever roles are ticked. Switch it off under
+          Active when they no longer need it.
+        </div>
+      )}
       {tab === 'details' ? (
         <>
           {detail?.employee && (

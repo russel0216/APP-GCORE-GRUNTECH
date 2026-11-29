@@ -1161,6 +1161,59 @@ has real people on the teams — so the scripts no longer lean on any of it:
   sub-industry rows round their weighted value once, the remainder on the
   largest row, so the table adds up to the total to the centavo.
 
+## Stock Availability, and a login for someone outside the company (2026-11-29)
+
+The owner's call: "Gas Ion is the sister company of Gruntech; one employee
+wants access to the inventory to check if there is available stock that can
+be purchased from Gruntech" — his answers: "Company stock only, and
+movement", and "they should see selling price also".
+
+- **Stock Availability** — G-CHAIN › Warehouse, after Stock Movements
+  (verify-foundation pins the strip): `gchain.stock_availability` (READ),
+  `/g-chain/stock-availability`, `routes/stockAvailability.ts` at
+  `/api/stock-availability`, `pages/chain/StockAvailability.tsx`. Read only,
+  two views: the STOCK — every active, stocked item with what the COMPANY
+  can hand over (`InventoryBalance` quantity less what is on loan, across
+  warehouses; never a project's, a sales order's or a quotation's own goods)
+  and its **selling price** (`Item.listPrice`, "Ask sales" where none) — and
+  `?view=movements`, the company stock's movements (`jobId`, `salesOrderId`
+  and `quotationId` all null) as When, Item, what happened (Received,
+  Released, Lent out, Returned, Adjustment), In / out, Before, After.
+  **Nothing here carries a cost, a stock value, a supplier, a customer, a
+  document number, a warehouse or a colleague's name**: every query is a
+  strict `select`, and verify-chain reads the response bytes for those keys.
+  The stock list opens on In stock only (`defaultFilters`), its cards (In
+  stock, Not in stock, With a selling price) counted under everything but
+  that filter; a row opens its item's movements. Both views print
+  (`GET /stock-availability/pdf`, `?view=movements`), audited
+  `stock_availability` / `list`. Internal roles may hold the right too
+  (sales reading the shelf without costs) — tick it on Admin › Roles.
+- **The selling price is the item's**: the item form has a **Selling price**
+  box again (`listPrice`, before VAT; the three list-price boxes went on
+  2026-11-25, and the Odoo import never brought Odoo's Sales Price across),
+  saved through the ordinary `PATCH /items/:id` by whoever manages items.
+- **An outside login** — `User.isExternal`, `User.externalCompany`,
+  `shared/externalLogins.ts`. The ONE login made without an employee record:
+  `POST /users/external { name, email, company, phone? }`
+  (`admin.users.create`; Admin › Users › ⋯ › "New outside login…"), invited
+  like any login. `resolveUser` gives it exactly `EXTERNAL_RIGHT`
+  (`gchain.stock_availability.view_all`) whatever roles its row carries,
+  never super admin, no team. **The lock is in `authenticate`**
+  (`externalMay()`): it may call `/api/auth/*`, `/api/stock-availability/*`,
+  `/api/notifications`, its list's saved views, a print ticket, the company
+  logo, and a stored file only when it is a product's picture or its own
+  upload — everything else is a 403 "This login opens Stock Availability
+  only", because most pickers and reference lists answer "anyone signed in"
+  and anyone was always a colleague. A new route an outsider needs joins
+  `OPEN_PREFIXES`; nothing else opens by itself. It is on no people picker
+  (`/users/lookup`), chart or "tell everyone" greeting, and is not counted
+  among logins with no employee (`?external=yes` lists them; the Users list
+  badges "Outside login"). The web sends it to its one screen (`Routed` in
+  `App.tsx`) and the Shell hides search and Help. Switch it off under Active
+  when it is no longer needed.
+- verify-chain pins the login, its one right, the refusals, the bytes, the
+  cards and the papers.
+
 ## The Incoming Report of 2026-11-25
 
 The owner's three: "Incoming Report product group, same with quotation

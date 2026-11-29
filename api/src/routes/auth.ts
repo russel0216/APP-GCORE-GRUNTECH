@@ -51,7 +51,7 @@ authRoutes.get(
     const user = currentUser(req);
     const [company, row, appearance, team] = await Promise.all([
       prisma.company.findUnique({ where: { id: 'company' } }),
-      prisma.user.findUnique({ where: { id: user.id }, select: { photoPath: true, phone: true } }),
+      prisma.user.findUnique({ where: { id: user.id }, select: { photoPath: true, phone: true, externalCompany: true } }),
       // Rides along rather than taking a request of its own: every browser
       // needs it to draw the page, and this is already the call that says
       // what to draw.
@@ -66,6 +66,9 @@ authRoutes.get(
         email: user.email,
         position: user.position,
         isSuperAdmin: user.isSuperAdmin,
+        // An outside login: the web keeps it to Stock Availability (the API does for real).
+        isExternal: user.isExternal,
+        externalCompany: user.isExternal ? (row?.externalCompany ?? null) : null,
         roles: user.roleKeys,
         photoPath: row?.photoPath ?? null,
         phone: row?.phone ?? null,

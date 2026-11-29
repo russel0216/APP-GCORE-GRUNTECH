@@ -227,6 +227,9 @@ export interface Me {
     /** Printed under "Sincerely Yours," on the quotations this user authors. */
     phone: string | null;
     isSuperAdmin: boolean;
+    /** Someone outside the company: the login opens Stock Availability only (2026-11-29). */
+    isExternal?: boolean;
+    externalCompany?: string | null;
     roles: string[];
     /** Attachment id — see components/ui.tsx's Avatar. */
     photoPath: string | null;

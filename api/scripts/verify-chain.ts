@@ -7832,6 +7832,108 @@ async function odooMigration() {
     await prisma.approvalWorkflow.deleteMany({ where: { id: { in: [localRoute.id, importRoute.id] } } });
     await prisma.quotationGroup.delete({ where: { id: importedGroup.id } });
   }
+  // ── Stock Availability, and the login for someone outside the company (2026-11-29) ──
+  {
+    console.log('\nStock Availability and the outside login');
+    const admin = await prisma.user.create({ data: { email: 'extadmin@verifyc.local', name: `${TAG} Ext Admin`, passwordHash: 'x', isSuperAdmin: true } });
+    const adminToken = signToken(admin.id, admin.email);
+    const made = await api(adminToken, 'POST', '/users/external', { name: `${TAG} Sister Buyer`, email: 'sister@verifyc.local', company: `${TAG} Gas Ion` });
+    const sister = await prisma.user.findUnique({ where: { email: 'sister@verifyc.local' }, include: { employee: true, roles: true } });
+    check(
+      'an outside login is made with no employee record and no role, invited like any login',
+      made.status === 201 && !!sister && sister.isExternal && sister.externalCompany === `${TAG} Gas Ion` && !sister.employee && sister.roles.length === 0 && sister.invitePending,
+      `${made.status} ${JSON.stringify(made.body).slice(0, 120)}`,
+    );
+    if (!sister) throw new Error('the outside login was not made');
+    // Even with a role ticked on it by mistake, it holds its one right.
+    const anyRole = await prisma.role.findFirst({ where: { key: { startsWith: 'zzchain_' }, permissions: { some: {} } } });
+    if (anyRole) await prisma.userRole.create({ data: { userId: sister.id, roleId: anyRole.id } });
+    const ext = signToken(sister.id, sister.email);
+    const me = await api(ext, 'GET', '/auth/me');
+    const meUser = me.body.user as { isExternal?: boolean; isSuperAdmin?: boolean } | undefined;
+    const menu = (me.body.menu ?? []) as { key: string; submodules: { key: string }[] }[];
+    check(
+      'it holds exactly one right and its menu is one screen, whatever role its row carries',
+      me.status === 200 &&
+        meUser?.isExternal === true &&
+        meUser?.isSuperAdmin === false &&
+        JSON.stringify(me.body.permissions) === JSON.stringify(['gchain.stock_availability.view_all']) &&
+        menu.length === 1 &&
+        menu[0].submodules.length === 1 &&
+        menu[0].submodules[0].key === 'stock_availability',
+      `${JSON.stringify(me.body.permissions)} ${menu.map((m) => `${m.key}:${m.submodules.map((x) => x.key)}`)}`,
+    );
+
+    const closed = ['/inventory', '/stock-movements', '/users/lookup', '/warehouses/lookup', '/items', '/my-work', '/customers/lookup', '/suppliers/lookup', '/employees/celebrations', '/help-tickets/mine', `/inventory/${pump.id}/card`];
+    const refusals = await Promise.all(closed.map((path) => api(ext, 'GET', path)));
+    const open = await Promise.all(['/notifications', '/stock-availability/options', '/saved-filters/stock-availability'].map((path) => api(ext, 'GET', path)));
+    check(
+      'every other route refuses it — inventory, movements, pickers, the item master, My Work — while its own screen, its bell and its saved views answer',
+      refusals.every((r) => r.status === 403) && open.every((r) => r.status === 200),
+      `${closed.map((path, i) => `${path} ${refusals[i].status}`).join(', ')}; open ${open.map((r) => r.status)}`,
+    );
+
+    const priceWas = await prisma.item.findUniqueOrThrow({ where: { id: pump.id }, select: { listPrice: true, listPriceCurrency: true } });
+    await prisma.item.update({ where: { id: pump.id }, data: { listPrice: 2345.67, listPriceCurrency: null } });
+    try {
+      const balances = await prisma.inventoryBalance.findMany({ where: { itemId: pump.id, warehouse: { isSite: false } } });
+      const shouldHave = Math.max(0, balances.reduce((n, b) => n + Number(b.quantity) - Number(b.borrowedQty), 0));
+      const raw = await fetch(`${BASE}/stock-availability?search=${encodeURIComponent(`${TAG} ODOO PUMP-1`)}&pageSize=50`, { headers: { Authorization: `Bearer ${ext}` } });
+      const text = await raw.text();
+      const list = JSON.parse(text) as { rows: { id: string; available: number; sellingPrice: number | null; currency: string | null }[] };
+      const row = list.rows.find((r) => r.id === pump.id);
+      const COST_KEYS = ['averageCost', 'standardCost', 'lastCost', 'unitCost', 'costAmount', '"value"', 'upplier'];
+      check(
+        'the stock list gives the available quantity of the company stock and the SELLING price, and its bytes carry no cost, value or supplier',
+        raw.status === 200 && !!row && Math.abs(row.available - shouldHave) < 0.0005 && row.sellingPrice === 2345.67 && row.currency === 'PHP' && COST_KEYS.every((k) => !text.includes(k)),
+        `${raw.status} available ${row?.available} of ${shouldHave}, price ${row?.sellingPrice} ${row?.currency}; found ${COST_KEYS.filter((k) => text.includes(k))}`,
+      );
+      const inOnly = await api(ext, 'GET', `/stock-availability?search=${encodeURIComponent(TAG)}&onHand=yes&pageSize=1`);
+      const outOnly = await api(ext, 'GET', `/stock-availability?search=${encodeURIComponent(TAG)}&onHand=no&pageSize=1`);
+      const sum = inOnly.body.summary as { inStock: number; notInStock: number; listed: number };
+      const badChoice = await api(ext, 'GET', '/stock-availability?onHand=maybe');
+      check(
+        'the In stock and Not in stock cards equal the lists they open, and an unknown choice is a 400',
+        inOnly.body.total === sum.inStock && outOnly.body.total === sum.notInStock && sum.inStock + sum.notInStock === sum.listed && badChoice.status === 400,
+        `in ${inOnly.body.total}/${sum.inStock}, out ${outOnly.body.total}/${sum.notInStock}, listed ${sum.listed}; ${badChoice.status}`,
+      );
+
+      const movesRaw = await fetch(`${BASE}/stock-availability/movements?itemId=${pump.id}&pageSize=100`, { headers: { Authorization: `Bearer ${ext}` } });
+      const movesText = await movesRaw.text();
+      const moved = JSON.parse(movesText) as { total: number; rows: { quantity: number; balanceBefore: number; balanceAfter: number }[] };
+      const companyMoves = await prisma.inventoryTransaction.count({ where: { itemId: pump.id, jobId: null, salesOrderId: null, quotationId: null, warehouse: { isSite: false } } });
+      const HIDDEN = ['unitCost', 'sourceNumber', 'sourceType', 'createdBy', 'notes', 'warehouse', '"from"', '"to"'];
+      check(
+        'its movements are the company stock alone, each adding up, with no cost, document, party or colleague named',
+        movesRaw.status === 200 &&
+          moved.total === companyMoves &&
+          companyMoves >= 1 &&
+          moved.rows.every((m) => Math.abs(m.balanceBefore + m.quantity - m.balanceAfter) < 0.0005) &&
+          HIDDEN.every((k) => !movesText.includes(k)),
+        `${movesRaw.status} ${moved.total} of ${companyMoves}; found ${HIDDEN.filter((k) => movesText.includes(k))}`,
+      );
+
+      const paper = await fetch(`${BASE}/stock-availability/pdf?search=${encodeURIComponent(`${TAG} ODOO PUMP-1`)}`, { headers: { Authorization: `Bearer ${ext}` } });
+      const movesPaper = await fetch(`${BASE}/stock-availability/pdf?view=movements&itemId=${pump.id}`, { headers: { Authorization: `Bearer ${ext}` } });
+      const noRight = await prisma.user.create({ data: { email: 'nostock@verifyc.local', name: `${TAG} No Stock Right`, passwordHash: 'x' } });
+      const refused = await api(signToken(noRight.id, noRight.email), 'GET', '/stock-availability');
+      const pickers = await api(signToken(noRight.id, noRight.email), 'GET', `/users/lookup?q=${encodeURIComponent(`${TAG} Sister`)}`);
+      const chart = await api(adminToken, 'GET', '/users/org-chart');
+      check(
+        'both lists print for it; a colleague without the right is refused; and it is on no people picker or chart',
+        paper.status === 200 &&
+          movesPaper.status === 200 &&
+          refused.status === 403 &&
+          pickers.status === 200 &&
+          !JSON.stringify(pickers.body).includes('Sister Buyer') &&
+          chart.status === 200 &&
+          !JSON.stringify(chart.body).includes('Sister Buyer'),
+        `papers ${paper.status}/${movesPaper.status}, no right ${refused.status}, picker ${pickers.status}, chart ${chart.status}`,
+      );
+    } finally {
+      await prisma.item.update({ where: { id: pump.id }, data: priceWas });
+    }
+  }
   await cleanupOdoo();
 }
 
