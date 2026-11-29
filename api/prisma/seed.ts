@@ -63,6 +63,7 @@ import { backfillOwnAuthors } from '../src/shared/ownBackfill';
 import { importBuilkTpsc } from '../src/shared/builkTpsc';
 import { importBuilkAjoya } from '../src/shared/builkAjoya';
 import { importBuilkAmherst } from '../src/shared/builkAmherst';
+import { AMHERST_RO_COSTING, attachCostingOnce } from '../src/shared/attachCosting';
 import { AMHERST_ENCLOSURE, moveStockPurchaseToProject } from '../src/shared/stockToProject';
 import { prisma as sharedPrisma } from '../src/prisma';
 import { ADMIN_EMAIL as SEEDED_ADMIN_EMAIL, OLD_ADMIN_EMAIL, moveAdminEmail } from '../src/shared/adminEmail';
@@ -1415,6 +1416,14 @@ async function main() {
     const moved = await moveStockPurchaseToProject(AMHERST_ENCLOSURE);
     if (moved?.done) console.log(`  ✓ Amherst enclosure moved onto its project: ${moved.moved.join(', ')}`);
     else if (moved) console.log(`  · Amherst enclosure move waits: ${moved.reason}`);
+  }
+
+  // ── GT-COST-2026-0074 in Jhon's name, behind approved quotation 0832610003 (2026-11-29) ──
+  // Once (shared/attachCosting.ts): the Amherst R.O. VFD costing made after the quotation was approved.
+  {
+    const attached = await attachCostingOnce(AMHERST_RO_COSTING);
+    if (attached?.done) console.log(`  ✓ ${AMHERST_RO_COSTING.costingNumber}: ${attached.summary}`);
+    else if (attached) console.log(`  · ${AMHERST_RO_COSTING.costingNumber} attach waits: ${attached.reason}`);
   }
 
   // ── "Who added it", for Edit Own (2026-10-18) ─────────────────────────────
