@@ -55,6 +55,7 @@ import { applyRoleRev1, refreshUserTitle } from '../src/shared/roleRev1';
 import { applyMoneyRoutes } from '../src/shared/moneyRoutes';
 import { seedSharedPosts } from '../src/shared/teamPosts';
 import { handOverUitPosts } from '../src/shared/uitPostsHandover';
+import { seedAlwaysStandIn } from '../src/shared/alwaysStandIn';
 import { dropOverrides } from '../src/shared/overridesDrop';
 import { applyEmployeeNumberList } from '../src/shared/employeeNumbersFromList';
 import { applyHrAccess } from '../src/shared/hrAccess';
@@ -1433,6 +1434,13 @@ async function main() {
     const uit = await handOverUitPosts();
     if (uit?.done) console.log(`  ✓ ${uit.summary}`);
     else if (uit) console.log(`  · UIT posts handover waits: ${uit.reason}`);
+  }
+
+  // ── Dina may decide whatever waits on Jeric (2026-12-01) ──
+  {
+    const jeric = await seedAlwaysStandIn();
+    if (jeric?.done) console.log('  ✓ Jeric Gasiong's approvals: his "Reports to" may decide them');
+    else if (jeric) console.log(`  · Jeric stand-in waits: ${jeric.reason}`);
   }
 
   // ── "Who added it", for Edit Own (2026-10-18) ─────────────────────────────

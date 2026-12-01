@@ -1,6 +1,7 @@
 import { Prisma, type ApprovalRequest, type ApprovalStep } from '@prisma/client';
 import { prisma } from '../prisma';
 import { projectTeamOf, teamOfRequester, teamPostHolders } from './teamPosts';
+import { alwaysStandInFor } from './alwaysStandIn';
 import { badRequest, conflict, forbidden, notFound } from '../http/kit';
 import { clearApprovalBells, notify } from './notifications';
 import { audit } from './audit';
@@ -821,9 +822,14 @@ export async function deciderFor(
   if (request.requesterId === userId) return { may: false, onBehalfOfId: null, reason: 'own' };
   const eligible = (await approversForStep(step, request.requesterId, tx, ctxOf(request))).filter((id) => id !== request.requesterId);
   if (eligible.includes(userId)) return { may: true, onBehalfOfId: null };
-  if (request.workflow?.standIns && eligible.length) {
+  const alwaysList = request.workflow?.standIns ? [] : await alwaysStandInFor(tx);
+  // On a route with stand-ins, any approver's "Reports to"; on every route,
+  // the "Reports to" of an approver listed in `approvals.alwaysStandIn`
+  // (2026-12-01: Dina for Jeric).
+  const coverable = request.workflow?.standIns ? eligible : eligible.filter((id) => alwaysList.includes(id));
+  if (coverable.length) {
     const report = await tx.user.findFirst({
-      where: { id: { in: eligible }, supervisorId: userId },
+      where: { id: { in: coverable }, supervisorId: userId },
       select: { id: true },
       orderBy: { name: 'asc' },
     });
