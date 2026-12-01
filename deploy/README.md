@@ -330,6 +330,48 @@ docker cp C:\backups\gcore-gruntech\gcore_<stamp>.dump gcore-gruntech-db:/tmp/r.
 docker exec gcore-gruntech-db pg_restore -U gcore -d gcore --clean --if-exists /tmp/r.dump
 ```
 
+That replaces the WHOLE database with the night's copy — everything entered
+since is lost. Never use it to bring back one record.
+
+---
+
+## Restoring one deleted quotation
+
+A deleted quotation is gone from the live database. Bring back just that one
+from a nightly dump taken AFTER its last change and BEFORE the delete
+(`dir C:\backups\gcore-gruntech`), through a scratch database beside the live
+one — the live database is only written by the script, in one transaction.
+
+```powershell
+cd C:\G-CORE-GRUNTECH
+docker exec gcore-gruntech-db createdb -U gcore gcore_restore
+docker cp C:\backups\gcore-gruntech\gcore_<stamp>.dump gcore-gruntech-db:/tmp/r.dump
+docker exec gcore-gruntech-db pg_restore -U gcore -d gcore_restore --no-owner /tmp/r.dump
+```
+
+If it had attachments, unpack the same night's uploads:
+
+```powershell
+Expand-Archive C:\backups\gcore-gruntech\uploads_<stamp>.zip C:\backups\gcore-gruntech\uploads_restore
+```
+
+Then the dry run, read it, and only then `--apply`:
+
+```powershell
+cd C:\G-CORE-GRUNTECH\api
+npx tsx scripts/restore-deleted-quotation.ts --number <quotation no.> --from-db gcore_restore --uploads C:\backups\gcore-gruntech\uploads_restore
+npx tsx scripts/restore-deleted-quotation.ts --number <quotation no.> --from-db gcore_restore --uploads C:\backups\gcore-gruntech\uploads_restore --apply
+```
+
+It lists anything changed on the quotation after the dump (redo those by
+hand). Clean up after:
+
+```powershell
+docker exec gcore-gruntech-db dropdb -U gcore gcore_restore
+docker exec gcore-gruntech-db rm -f /tmp/r.dump
+Remove-Item -Recurse C:\backups\gcore-gruntech\uploads_restore
+```
+
 ---
 
 ## Before you let anyone in
