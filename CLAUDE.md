@@ -10490,3 +10490,43 @@ Cost Estimate" PDF) in G-CORE's own style.
   false` zeroes every unit cost. Author or `edit_all` renames/deletes; anyone
   who reads costings uses it. No new permission keys — `gops.costing.*` covers it.
 
+
+## The recycle bin (2026-12-02)
+
+The owner's call: "make the system admin can restore what every user
+accidentally deleted" (after quotation 1242611024 had to be fished out of a
+backup). Shipped untested on the owner's say-so: watch the seed's "✓ Recycle
+bin" line and delete and restore a throwaway record once.
+
+- **It lives in the DATABASE, so no delete can forget it**:
+  `installRecycleBin()` (`shared/recycleBin.ts`, the seed, every deploy, after
+  db push) puts an AFTER DELETE trigger on every table but `NOT_KEPT`
+  (DeletedRow, AuditLog, Notification, AccountToken, FaceEnrollment) that
+  copies the row whole (`to_jsonb(OLD)`) into `DeletedRow`, cascades included,
+  and an AFTER UPDATE trigger on every ON DELETE SET NULL column that keeps the
+  link it lost (`kind` link). One delete = one database transaction (`txid`).
+  Both trigger functions catch their own errors (a WARNING): the bin never
+  blocks a delete. Kept `RETENTION_DAYS` (90), purged by the seed and on
+  reading the bin.
+- **Files**: `deleteAttachment()` moves the bytes to `<UPLOAD_DIR>/.trash`
+  (`trashFile()`) instead of unlinking — except face samples and clock
+  captures (`NEVER_TRASHED`). Removing a file from a record now writes a
+  DELETED audit row on that record (`after.attachmentId`).
+- **What a person deleted** is told from a save's own churn (lines replaced
+  whole) by the DELETED audit row naming one of the transaction's rows; the
+  bin lists those and every removed file (`listBin()`), "Show: every
+  deletion" the rest. A record's files, removed after its delete commits, are
+  joined to it within ten minutes.
+- **Restore** (`restoreGroup()`): the System Administrator alone (`POST
+  /recycle-bin/:txid/restore`, `requireSuperAdmin`) — one transaction, parents
+  before children (the live foreign keys), a row whose id is on file again
+  left alone, links reconnected where still empty, files moved back; a
+  number taken since is a 409, a parent deleted since a 400. Side effects of
+  the delete outside rows (a lead stepped back) are not undone. One audit row
+  on the record that came back.
+- **Screen**: Admin › Records › **Recycle Bin** (`admin.recycle_bin`, READ;
+  `/admin/recycle-bin[/:txid]`, `routes/recycleBin.ts`,
+  `pages/admin/RecycleBin.tsx`), its paper `GET /recycle-bin/pdf`.
+- Deletions before 2026-12-02 are not in it: `scripts/restore-deleted-quotation.ts`
+  and deploy/README.md's "Restoring one deleted quotation" bring one back
+  from a nightly dump.

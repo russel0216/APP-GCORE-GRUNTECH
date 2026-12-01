@@ -979,6 +979,18 @@ attachmentRoutes.delete(
       throw forbidden('Files on this record are added and removed through its own screen');
     }
     await deleteAttachment(req.params.id);
+    // Filed under the record it came off, so its history says so; the
+    // recycle bin finds it by `after.attachmentId`.
+    await audit(
+      {
+        entityType: row.entityType,
+        entityId: row.entityId,
+        action: 'DELETED',
+        summary: `Removed file ${row.fileName}`,
+        after: { attachmentId: row.id, fileName: row.fileName },
+      },
+      req,
+    );
     res.json({ ok: true });
   }),
 );

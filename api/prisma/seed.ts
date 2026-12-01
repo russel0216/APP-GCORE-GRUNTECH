@@ -50,6 +50,7 @@ import { backfillLoginMirrors, linkAdminEmployees } from '../src/shared/personMi
 import { CHART_DEPARTMENTS, applyOrgChart, grantSupervisorRole } from '../src/shared/orgChart';
 import { applyEmployeeNumbering, clearEmployeeNumbers } from '../src/shared/employeeNumbers';
 import { clearRoles, rolesCleared } from '../src/shared/rolesClear';
+import { installRecycleBin, purgeRecycleBin, RETENTION_DAYS } from '../src/shared/recycleBin';
 import { replaceRolesWithChart } from '../src/shared/rolesFromChart';
 import { applyRoleRev1, refreshUserTitle } from '../src/shared/roleRev1';
 import { applyMoneyRoutes } from '../src/shared/moneyRoutes';
@@ -1449,6 +1450,14 @@ async function main() {
     if (filled && Object.keys(filled).length) {
       console.log(`  ✓ "Who added it" filled from the audit trail: ${Object.entries(filled).map(([t, n]) => `${t} ${n}`).join(', ')}`);
     }
+  }
+
+  // ── The recycle bin's triggers, on every table (2026-12-02) ──
+  // Every deploy, after db push, so a table added since gets one too.
+  {
+    const bin = await installRecycleBin();
+    const purged = await purgeRecycleBin(true);
+    console.log(`  ✓ Recycle bin: ${bin.tables} tables and ${bin.links} links kept on delete${purged ? `, ${purged} row(s) past ${RETENTION_DAYS} days purged` : ''}`);
   }
 
   console.log('Seed complete.');

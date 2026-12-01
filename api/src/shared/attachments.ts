@@ -6,6 +6,7 @@ import { env } from '../env';
 import { prisma } from '../prisma';
 import { badRequest } from '../http/kit';
 import type { ResolvedUser } from '../permissions/resolve';
+import { trashFile } from './recycleBin';
 
 /**
  * One attachment service for every module (model §7).
@@ -170,12 +171,21 @@ export async function deleteAttachmentsOf(entityType: string, entityIds: string[
   for (const r of rows) await deleteAttachment(r.id);
 }
 
+/**
+ * Face samples and clock captures are never kept in the recycle bin: their
+ * removal is a person's or HR's deliberate act on biometric evidence.
+ */
+const NEVER_TRASHED = new Set(['face_enrollment', 'attendance']);
+
 export async function deleteAttachment(id: string): Promise<void> {
   const row = await prisma.attachment.findUnique({ where: { id } });
   if (!row) return;
   await prisma.attachment.delete({ where: { id } });
   try {
-    fs.unlinkSync(attachmentPath(row.storedName));
+    // The recycle bin keeps the row (its trigger); the bytes wait in the trash
+    // so a restore finds them (shared/recycleBin.ts).
+    if (NEVER_TRASHED.has(row.entityType)) fs.unlinkSync(attachmentPath(row.storedName));
+    else trashFile(row.storedName);
   } catch {
     /* the row is gone; a stray file on disk is not worth failing the request */
   }

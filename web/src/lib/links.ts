@@ -80,6 +80,7 @@ const DETAIL: Record<string, string> = {
   approved_plan: '/g-ops/plans',
   plan_approval: '/g-ops/plans',
   help_ticket: '/admin/help-tickets',
+  recycle_bin: '/admin/recycle-bin',
   // HR
   leave_request: '/g-hr/leave',
   overtime_request: '/g-hr/overtime',

@@ -458,6 +458,8 @@ export const REGISTRY: ModuleDef[] = [
       { key: 'audit', group: 'Records', label: 'Audit Logs', path: '/admin/audit', actions: READ, phase: 1 },
       { key: 'help_tickets', own: 'tickets you raised', group: 'Records', label: 'Help Tickets', path: '/admin/help-tickets', actions: SETTINGS, phase: 10,
         note: 'What people raised from the Help box: improvements, faults and questions, with their screenshots' },
+      { key: 'recycle_bin', group: 'Records', label: 'Recycle Bin', path: '/admin/recycle-bin', actions: READ, phase: 10,
+        note: 'What people deleted, kept 90 days; only the System Administrator puts something back' },
       { key: 'settings', own: 'the page itself — it keeps no record of anybody’s', group: 'Configuration', label: 'System Settings', path: '/admin/settings', actions: ['view_own', 'view_all'] /* read-only: no Edit box does anything (2026-10-18) */, phase: 1 },
       { key: 'appearance', own: 'the page itself — it keeps no record of anybody’s', group: 'Configuration', label: 'Appearance & Layout', path: '/admin/appearance', actions: SETTINGS, phase: 1, note: 'Spacing, type, colour and layout of every screen' },
     ],

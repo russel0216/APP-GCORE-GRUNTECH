@@ -7323,3 +7323,27 @@ model InvoiceRequestPart {
   @@index([requestId])
   @@index([salesOrderId])
 }
+
+/// The recycle bin (2026-12-02, the owner's call: "the system admin can
+/// restore what every user accidentally deleted"). Written ONLY by database
+/// triggers that `installRecycleBin()` (shared/recycleBin.ts) puts on every
+/// table: an AFTER DELETE trigger keeps each deleted row whole (`kind` row),
+/// cascades included, and an AFTER UPDATE trigger on every ON DELETE SET NULL
+/// column keeps the link it lost (`kind` link). One delete is one database
+/// transaction (`txid`); restoring puts that transaction's rows back. Kept 90
+/// days (`purgeRecycleBin()`).
+model DeletedRow {
+  id           BigInt    @id @default(autoincrement())
+  txid         BigInt
+  kind         String    @default("row")
+  tableName    String
+  rowId        String?
+  data         Json
+  deletedAt    DateTime  @default(now())
+  restoredAt   DateTime?
+  restoredById String?
+
+  @@index([txid])
+  @@index([deletedAt])
+  @@index([rowId])
+}

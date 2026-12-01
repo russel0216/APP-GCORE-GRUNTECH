@@ -19,6 +19,7 @@ import { Workflows } from './pages/admin/Workflows';
 import { ApprovalHealth } from './pages/admin/ApprovalHealth';
 import { Audit } from './pages/admin/Audit';
 import { HelpTickets, HelpTicketPage } from './pages/admin/HelpTickets';
+import { RecycleBin, RecycleBinEntry } from './pages/admin/RecycleBin';
 import { PdfTemplates } from './pages/admin/PdfTemplates';
 import { PipelineStages } from './pages/admin/PipelineStages';
 import { Customers } from './pages/masters/Customers';
@@ -324,6 +325,22 @@ function Routed() {
         />
         {/* A ticket's page is its raiser's as well as the administrators': the API decides who may open it. */}
         <Route path="/admin/help-tickets/:id" element={<HelpTicketPage />} />
+        <Route
+          path="/admin/recycle-bin"
+          element={
+            <Guard permission="admin.recycle_bin.view_all">
+              <RecycleBin />
+            </Guard>
+          }
+        />
+        <Route
+          path="/admin/recycle-bin/:txid"
+          element={
+            <Guard permission="admin.recycle_bin.view_all">
+              <RecycleBinEntry />
+            </Guard>
+          }
+        />
         <Route
           path="/admin/pdf-templates"
           element={
