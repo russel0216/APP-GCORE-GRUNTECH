@@ -303,6 +303,20 @@ async function main() {
     (await prisma.role.findMany({ select: { id: true, key: true } })).map((r) => [r.key, r.id]),
   );
   const alsoRoles = (st: SeedStep) => (st.alsoRoleKeys ?? []).map((k) => roleByKey.get(k)).filter((id): id is string => !!id);
+  // A step naming a person by email is a USER step on their active login,
+  // else the ROLE step it names (2026-12-02).
+  const stepUserByEmail = new Map<string, string>();
+  for (const w of WORKFLOWS) for (const st of w.steps) {
+    if (!st.userEmail || stepUserByEmail.has(st.userEmail)) continue;
+    const u = await prisma.user.findFirst({ where: { email: { equals: st.userEmail, mode: 'insensitive' }, isActive: true }, select: { id: true } });
+    if (u) stepUserByEmail.set(st.userEmail, u.id);
+  }
+  const stepTarget = (st: SeedStep) => {
+    const userId = st.userEmail ? stepUserByEmail.get(st.userEmail) : undefined;
+    return userId
+      ? { approverType: 'USER' as const, userId, roleId: null }
+      : { approverType: st.approverType, roleId: st.roleKey ? (roleByKey.get(st.roleKey) ?? null) : null };
+  };
 
   // Seeded workflows that were superseded by a corrected version. Left in place
   // but deactivated, so they stop matching new documents while any history
@@ -372,6 +386,9 @@ async function main() {
     // Technical Manager › Team Leader, whatever the project's value.
     'Request for Approval — technical manager, team leader',
     'Request for Approval — technical manager, team leader, then CEO / President over ₱1,000,000',
+    // The commission takes the owner's four signatures (2026-12-02):
+    // Princess Martinez, the Team Leader, the Finance Manager, the CEO.
+    'Commission — finance manager, CEO / President',
   ];
   for (const name of RETIRED) {
     const stale = await prisma.approvalWorkflow.findFirst({ where: { name, isActive: true } });
@@ -440,8 +457,7 @@ async function main() {
               workflowId: already.id,
               sequence: s.sequence,
               name: s.name,
-              approverType: s.approverType,
-              roleId: s.roleKey ? (roleByKey.get(s.roleKey) ?? null) : null,
+              ...stepTarget(s),
               alsoRoleIds: alsoRoles(s),
             })),
           });
@@ -464,8 +480,7 @@ async function main() {
           create: seed.steps.map((s) => ({
             sequence: s.sequence,
             name: s.name,
-            approverType: s.approverType,
-            roleId: s.roleKey ? (roleByKey.get(s.roleKey) ?? null) : null,
+            ...stepTarget(s),
             alsoRoleIds: alsoRoles(s),
           })),
         },
@@ -1440,7 +1455,7 @@ async function main() {
   // ── Dina may decide whatever waits on Jeric (2026-12-01) ──
   {
     const jeric = await seedAlwaysStandIn();
-    if (jeric?.done) console.log('  ✓ Jeric Gasiong's approvals: his "Reports to" may decide them');
+    if (jeric?.done) console.log('  ✓ Jeric Gasiong’s approvals: his "Reports to" may decide them');
     else if (jeric) console.log(`  · Jeric stand-in waits: ${jeric.reason}`);
   }
 

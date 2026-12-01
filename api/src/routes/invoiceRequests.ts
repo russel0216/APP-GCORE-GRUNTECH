@@ -23,7 +23,7 @@ import {
   type ApprovalOutcome,
 } from '../shared/approvals';
 import { registerAttachmentGuard, deleteAttachmentsOf } from '../shared/attachments';
-import { attachedFiles, withAttachments } from '../shared/pdfAttachments';
+import { attachedFiles, withAttachments, copyAttachments } from '../shared/pdfAttachments';
 import { registerSearch } from '../shared/search';
 import {
   renderDocument,
@@ -39,7 +39,7 @@ import {
 import { LIST_CAP, listReference, recordNamed, choice, sendListPdf, rangeNamed, filterDay } from '../shared/listPaper';
 import { ratePct } from '../shared/listPaper';
 import { contentDisposition, paperFileName } from '../shared/paperName';
-import { cents, num, financeSettings, taxBreakdown, currentRates } from '../shared/finance';
+import { cents, num, financeSettings, taxBreakdown, currentRates, INVOICE_EWT_RATE } from '../shared/finance';
 import { dayKey, manilaDayStart, manilaDayEnd } from '../shared/day';
 import { expectedCollection, invoiceCredit, termsLabel } from '../shared/receivables';
 import { quotationTeamOf, reportsTo, teamOf, visibleOwners } from '../shared/team';
@@ -215,10 +215,12 @@ const mayEdit = (me: ResolvedUser, row: { requestedById: string }) => canEditRec
 async function moneyOf(row: RequestRow) {
   if (row.progressBilling) {
     const carried = billingMoney(row.progressBilling);
+    // No EWT on the invoice it raises unless one was named (2026-12-02).
+    if (row.ewtRate == null) return taxBreakdown(carried.grossAmount, carried.vatRate, INVOICE_EWT_RATE);
     return row.ewtRate == null ? carried : taxBreakdown(carried.grossAmount, carried.vatRate, num(row.ewtRate));
   }
   const rates = await currentRates();
-  return taxBreakdown(num(row.grossAmount), num(row.salesOrder.vatRate), row.ewtRate == null ? rates.ewtRate : num(row.ewtRate));
+  return taxBreakdown(num(row.grossAmount), num(row.salesOrder.vatRate), row.ewtRate == null ? INVOICE_EWT_RATE : num(row.ewtRate));
 }
 
 function billingMoney(b: NonNullable<RequestRow['progressBilling']>) {
@@ -532,7 +534,7 @@ invoiceRequestRoutes.get(
         kind: 'order',
         salesOrder: { id: order.id, number: order.number, poNumber: order.poNumber, termsDays: order.termsDays, orderDate: order.orderDate, vatRate: num(order.vatRate), subject: order.quotation.subject, ...left },
         customer: order.customer,
-        ewtRate: (await currentRates()).ewtRate,
+        ewtRate: INVOICE_EWT_RATE,
         problem:
           order.status !== 'ISSUED'
             ? `${order.number} is ${statusLabel(order.status).toLowerCase()} — only an issued sales order is invoiced`
@@ -1068,6 +1070,14 @@ export async function settleInvoiceRequest(approval: ApprovalRequest, outcome: A
   await audit({ entityType: 'invoice_request', entityId: row.id, action: 'APPROVED', summary: `${row.number} approved — draft invoice ${invoiceNumber} raised in Accounts Receivable` });
   const finance = await usersHolding('gfin.ar.edit_all');
   const fresh = await prisma.invoiceRequest.findUnique({ where: { id: row.id }, select: { invoiceId: true } });
+  // The request's papers (the customer's PO, the signed DR …) follow it into
+  // Accounts Receivable, so they stay with the money until it is collected
+  // (2026-12-02). A copy: a failed one never undoes the approval.
+  if (fresh?.invoiceId) {
+    await copyAttachments({ entityType: 'invoice_request', entityId: row.id }, { entityType: 'invoice', entityId: fresh.invoiceId }, `From invoice request ${row.number}`, row.requestedById).catch((err) =>
+      console.error('[invoice-request] could not copy its files onto the invoice', err),
+    );
+  }
   await notify([
     {
       userId: row.requestedById,

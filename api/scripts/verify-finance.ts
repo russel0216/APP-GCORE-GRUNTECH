@@ -1765,8 +1765,11 @@ async function main() {
       `${overApply.status} ${JSON.stringify(overApply.body).slice(0, 140)}`,
     );
 
+    // An invoice raised with an EWT named (an API caller may still name one;
+    // the screens raise none since 2026-12-02).
     const fourth = await api('POST', '/invoices', {
       customerId: customer.id,
+      ewtRate: 0.02,
       lines: [{ description: `${TAG} standalone`, amount: 10_000 }],
     });
     check('a standalone invoice can be raised', fourth.status === 201, String(fourth.status));
@@ -1801,7 +1804,7 @@ async function main() {
     // (2026-10-20): the invoice's EWT becomes it, the net collectible follows,
     // and deleting the collection puts the EWT it was raised with back.
     {
-      const fifth = await api('POST', '/invoices', { customerId: customer.id, lines: [{ description: `${TAG} withheld differently`, amount: 10_000 }] });
+      const fifth = await api('POST', '/invoices', { customerId: customer.id, ewtRate: 0.02, lines: [{ description: `${TAG} withheld differently`, amount: 10_000 }] });
       await api('POST', `/invoices/${fifth.body.id}/issue`);
       const tooMuchEwt = await api('POST', '/payments', {
         kind: 'RECEIPT',
@@ -1851,7 +1854,7 @@ async function main() {
     {
       type Ewt = { amount: number; status: string | null };
       const raise = async (label: string, extra: Record<string, unknown> = {}) => {
-        const inv = await api('POST', '/invoices', { customerId: customer.id, lines: [{ description: `${TAG} ${label}`, amount: 10_000 }], ...extra });
+        const inv = await api('POST', '/invoices', { customerId: customer.id, lines: [{ description: `${TAG} ${label}`, amount: 10_000 }], ewtRate: 0.02, ...extra });
         await api('POST', `/invoices/${inv.body.id}/issue`);
         return String(inv.body.id);
       };
@@ -1993,7 +1996,9 @@ async function main() {
       check(
         'Accounts Receivable opens on what is still to collect — draft, issued, partly paid — and the paid and cancelled ones are the other half',
         toCollect.total > 0 && closed.total > 0 && toCollect.total + closed.total === all.total &&
-          toCollect.rows.every((r) => ['DRAFT', 'ISSUED', 'PARTIALLY_PAID'].includes(r.status)) && closed.rows.every((r) => ['PAID', 'CANCELLED'].includes(r.status)) && bogusStage.status === 400,
+          // A paid invoice whose EWT waits for its 2307 stays on the open half (2026-12-02).
+          toCollect.rows.every((r) => ['DRAFT', 'ISSUED', 'PARTIALLY_PAID'].includes(r.status) || (r.status === 'PAID' && (r as { ewtAwaiting2307?: boolean }).ewtAwaiting2307)) &&
+          closed.rows.every((r) => ['PAID', 'CANCELLED'].includes(r.status)) && bogusStage.status === 400,
         `${toCollect.total} + ${closed.total} = ${all.total} ${bogusStage.status}`,
       );
       type Req = { status: string };
@@ -3733,7 +3738,8 @@ async function main() {
         String(fbHeader.body.dueDate).slice(0, 10) === iDue &&
         fbHeader.body.poReference === `${TAG}-PO-90` &&
         money(fbHeader.body.grossAmount, 100_000) &&
-        money(fbHeader.body.netCollectible, billing2Tax.netCollectible) &&
+        // Raised with no EWT (2026-12-02): owed in full, the billing's total.
+        money(fbHeader.body.netCollectible, billing2Tax.invoiceTotal) &&
         fbHeader.body.lines?.length === fbRaised.body.lines?.length,
       `${fbHeader.status} ${JSON.stringify(fbHeader.body).slice(0, 200)}`,
     );
@@ -5437,7 +5443,8 @@ async function main() {
         irDone.invoice.poReference === `${TAG}-PO-IR` &&
         irDone.invoice.termsDays === 60 &&
         irDone.invoice.salespersonId === irSeller.id &&
-        money(Number(irDone.invoice.netCollectible), Number(irB1.netCollectible)) &&
+        // No EWT on the invoice it raises (2026-12-02): the billing's total.
+        money(Number(irDone.invoice.netCollectible), Number(irB1.invoiceTotal)) &&
         irB1After.status === 'INVOICED' &&
         (await prisma.invoice.count({ where: { progressBillingId: irB1.id } })) === 1,
       `${irDone.status} ${irDone.invoice?.status} ${irDone.invoice?.poReference} ${irB1After.status}`,
@@ -5613,7 +5620,8 @@ async function main() {
         soIr.body.progressBilling === null &&
         money(soIr.body.grossAmount, 25_000) &&
         money(soIr.body.vatAmount, 3_000) &&
-        money(soIr.body.netCollectible, 27_500) &&
+        // No EWT on the invoice it will raise (2026-12-02).
+        money(soIr.body.netCollectible, 28_000) &&
         soIr.body.poReference === `${TAG}-PO-IR` &&
         soIr.body.termsDays === 60 &&
         soIr.body.salesperson?.id === irSeller.id,
@@ -5782,6 +5790,38 @@ async function main() {
     } else {
       check('the issued invoice could be cancelled for the next case', false, cancelledInv.status);
     }
+    // ══ No EWT on the invoice; the collection states it (2026-12-02) ══════
+    console.log('\nAccounts Receivable — no EWT on the invoice, the shortfall as EWT, awaiting the 2307');
+    {
+      const raiseInv = (extra: Record<string, unknown>) =>
+        fin('POST', '/invoices', { customerId: customer.id, termsDays: 30, lines: [{ description: `${TAG} AR 1202`, amount: 10_000 }], ...extra });
+      const plain = await raiseInv({});
+      check('a new invoice carries no EWT — it is owed in full', plain.status === 201 && money(plain.body.ewtAmount, 0) && money(plain.body.netCollectible, 11_200), `${plain.status} ${plain.body.ewtAmount} ${plain.body.netCollectible}`);
+      const old = await raiseInv({ ewtRate: 0.02 });
+      const received = await fin('POST', `/invoices/${old.body.id}/counter`, { termsDays: 30 });
+      check(
+        'marked received with nothing collected: the EWT it was raised with is cleared',
+        old.status === 201 && money(old.body.ewtAmount, 200) && received.status === 200 && received.body.status === 'ISSUED' && money(received.body.ewtAmount, 0) && money(received.body.netCollectible, 11_200),
+        `${old.status} ${old.body.ewtAmount} → ${received.status} ${received.body.ewtAmount} ${received.body.netCollectible}`,
+      );
+      // ₱11,000 received of ₱11,200; the ₱200 short is the EWT withheld.
+      const short = await fin('POST', '/payments', { kind: 'RECEIPT', method: 'CHECK', reference: `${TAG}-AR1202`, allocations: [{ kind: 'invoice', id: old.body.id, amount: 11_000, ewtWithheld: 200 }] });
+      const after = await prisma.invoice.findUniqueOrThrow({ where: { id: String(old.body.id) } });
+      const openList = await fin('GET', `/invoices?stage=open&search=${encodeURIComponent(String(old.body.number))}`);
+      const awaiting = await fin('GET', `/invoices?ewt=awaiting&search=${encodeURIComponent(String(old.body.number))}`);
+      const row = (openList.body.rows as { id: string; ewtAwaiting2307?: boolean }[] | undefined)?.find((r) => r.id === old.body.id);
+      check(
+        'collected short with the rest as EWT: PAID, collected the actual 11,000, and kept on A/R awaiting its 2307',
+        short.status === 201 && after.status === 'PAID' && money(num(after.amountCollected), 11_000) && money(num(after.ewtAmount), 200) &&
+          !!row?.ewtAwaiting2307 && (awaiting.body.rows as { id: string }[]).some((r) => r.id === old.body.id) && (openList.body.summary?.ewtAwaiting?.count ?? 0) >= 1,
+        `${short.status} ${JSON.stringify(short.body).slice(0, 120)} ${after.status} ${after.amountCollected} ${after.ewtAmount} ${row?.ewtAwaiting2307}`,
+      );
+      // The payment's own papers attach (OR/CR, cheque, deposit slip).
+      const guardOk = short.status === 201 ? (await fin('GET', `/attachments/payment/${short.body.id}`)).status : 0;
+      check('a collection takes its OR, cheque and deposit slip as attachments', guardOk === 200, String(guardOk));
+      if (short.status === 201) await fin('DELETE', `/payments/${short.body.id}`);
+      for (const id of [plain.body.id, old.body.id]) if (id) await prisma.invoice.deleteMany({ where: { id: String(id) } });
+    }
     // ══ Commissions (2026-10-16) ══════════════════════════════════════════
     console.log('\nCommissions — fully collected first, Finance Manager then CEO, paid with the CA deduction repaid');
     const cmSeller = await makeUser('ZZ CM Seller', 'cmseller@verifyf.local', ['sales']);
@@ -5840,6 +5880,13 @@ async function main() {
     );
     const collect = await fin('POST', '/payments', { kind: 'RECEIPT', method: 'CHECK', reference: `${TAG}-CHK`, allocations: [{ kind: 'invoice', id: cmInvoice.id, amount: 1_120_000 }] });
     const src = await cmAs('GET', `/commissions/source?salesOrderId=${cmOrder.id}`);
+    // The salesperson is told the order is fully collected, once (2026-12-02).
+    let readyBells = 0;
+    for (let i = 0; i < 20 && !readyBells; i++) {
+      readyBells = await prisma.notification.count({ where: { userId: cmSeller.id, link: `/g-fin/commissions/new?salesOrder=${cmOrder.id}` } });
+      if (!readyBells) await new Promise((r) => setTimeout(r, 250));
+    }
+    check('fully collected: the salesperson gets one bell to file the commission', collect.status === 201 && readyBells === 1, `${collect.status} bells ${readyBells}`);
     check(
       'collected in full: the source reads margin 350,000, the OR number, and offers the order’s author',
       collect.status === 201 && src.body.fullyCollected === true && money(src.body.margin, 350_000) &&
@@ -5847,6 +5894,37 @@ async function main() {
         (src.body.people as { id: string; roles: string[] }[]).some((p) => p.id === cmSeller.id && p.roles.includes('Sales order')),
       `${collect.status} ${src.body.fullyCollected} ${src.body.margin} ${JSON.stringify(src.body.orNumbers)}`,
     );
+    // Collected with EWT withheld (2026-12-02, the owner's call): fully collected
+    // at once, no 2307 waited for, and the margin is not reduced by the EWT.
+    {
+      const ewtQuote = await prisma.quotation.create({ data: { number: `${TAG}-Q-CM2`, customerId: customer.id, ownerId: cmSeller.id, subject: `${TAG} CM EWT DEAL` } });
+      const ewtOrder = await prisma.salesOrder.create({
+        data: {
+          number: `${TAG}-SO-CM2`, status: 'ISSUED', quotationId: ewtQuote.id, customerId: customer.id, ownerId: cmSeller.id, orderDate: dayKey(new Date()),
+          vatRate: D(0.12), subtotal: D(100_000), vatAmount: D(12_000), total: D(112_000),
+          lines: { create: [{ title: 'DRYER', quantity: D(1), unitPrice: D(100_000), amount: D(100_000), unitCost: D(60_000), costAmount: D(60_000) }] },
+        },
+      });
+      const ewtInv = await prisma.invoice.create({
+        data: {
+          number: await nextNumber('invoice'), customerId: customer.id, salesOrderId: ewtOrder.id, invoiceDate: dayKey(new Date()), counteredDate: dayKey(new Date()),
+          dueDate: addDays(dayKey(new Date()), 30), grossAmount: D(100_000), vatRate: D(0.12), vatAmount: D(12_000), ewtRate: D(0), ewtAmount: D(0),
+          invoiceTotal: D(112_000), netCollectible: D(112_000), status: 'ISSUED', issuedAt: new Date(), createdById: finance.id,
+        },
+      });
+      const shortPay = await fin('POST', '/payments', { kind: 'RECEIPT', method: 'CHECK', reference: `${TAG}-CHK2`, allocations: [{ kind: 'invoice', id: ewtInv.id, amount: 110_000, ewtWithheld: 2_000 }] });
+      const ewtSrc = await cmAs('GET', `/commissions/source?salesOrderId=${ewtOrder.id}`);
+      check(
+        'collected with 2,000 EWT withheld: fully collected at once (no 2307 waited for) and the margin is 40,000 — not reduced by the EWT',
+        shortPay.status === 201 && ewtSrc.body.fullyCollected === true && money(ewtSrc.body.collectedAmount, 112_000) && money(ewtSrc.body.margin, 40_000),
+        `${shortPay.status} ${ewtSrc.body.fullyCollected} ${ewtSrc.body.collectedAmount} ${ewtSrc.body.margin} ${ewtSrc.body.problem ?? ''}`,
+      );
+      if (shortPay.status === 201) await fin('DELETE', `/payments/${shortPay.body.id}`);
+      await prisma.notification.deleteMany({ where: { link: `/g-fin/commissions/new?salesOrder=${ewtOrder.id}` } });
+      await prisma.invoice.delete({ where: { id: ewtInv.id } });
+      await prisma.salesOrder.delete({ where: { id: ewtOrder.id } });
+      await prisma.quotation.delete({ where: { id: ewtQuote.id } });
+    }
     const engLoan = await prisma.cashAdvance.findFirst({ where: { requestedById: engineer.id, repayable: true, status: 'RELEASED' } });
     const engOwed = engLoan ? cents(num(engLoan.amountReleased) - num(engLoan.amountRefunded)) : 0;
     const tooBig = await cmAs('POST', '/commissions', cmBody(cents(engOwed + 100)));
@@ -5860,10 +5938,44 @@ async function main() {
         money(rfc.body.shares?.[0]?.net, 18_900) && money(rfc.body.shares?.[1]?.net, cents(12_600 - caTake)) && twice.status === 400,
       `${rfc.status} ${rfc.body.error ?? ''} ${rfc.body.number} ${rfc.body.grossCommission} · ${twice.status}`,
     );
+    // The money's papers on the commission (2026-12-02): the collection's OR is
+    // filed in Collections, and the salesperson — no A/R right — sees and opens it there.
+    {
+      const finTok = signToken(finance.id, finance.email);
+      const form = new FormData();
+      form.append('files', new Blob([Buffer.from('%PDF-1.4\n%verify OR\n')], { type: 'application/pdf' }), `${TAG}-OR.pdf`);
+      const up = await fetch(`${BASE}/attachments/payment/${collect.body.id}`, { method: 'POST', headers: { Authorization: `Bearer ${finTok}` }, body: form });
+      const seen = await cmAs('GET', `/commissions/${rfc.body.id}`);
+      const docs = seen.body.moneyDocs as { invoices: { id: string }[]; collections: { id: string; files: { id: string }[] }[] } | undefined;
+      const fileId = docs?.collections.find((c) => c.id === collect.body.id)?.files[0]?.id;
+      const sellerTok = signToken(cmSeller.id, cmSeller.email);
+      const opened = fileId ? (await fetch(`${BASE}/attachments/file/${fileId}`, { headers: { Authorization: `Bearer ${sellerTok}` } })).status : 0;
+      const direct = (await fetch(`${BASE}/payments/${collect.body.id}`, { headers: { Authorization: `Bearer ${sellerTok}` } })).status;
+      check(
+        'the commission shows its invoice and its collection with the OR filed in Collections, and its readers open the file there',
+        up.status === 201 && seen.status === 200 && !!docs?.invoices.some((i) => i.id === cmInvoice.id) && !!fileId && opened === 200,
+        `${up.status} ${seen.status} ${JSON.stringify(docs).slice(0, 200)} opened ${opened} (payment page ${direct})`,
+      );
+    }
     await cmAs('POST', `/commissions/${rfc.body.id}/submit`);
     const cmReq = await prisma.approvalRequest.findFirst({ where: { documentType: 'commission', documentId: String(rfc.body.id), status: 'PENDING' } });
     const cmRoute = await stepNames(cmReq?.workflowId ?? null, cmReq?.jobIds ?? []);
-    check('the route is the Finance Manager, then the CEO / President', JSON.stringify(cmRoute) === JSON.stringify(['FINANCE MANAGER', 'CEO / PRESIDENT']), JSON.stringify(cmRoute));
+    check(
+      'the route is the collection check (Princess), the Team Leader, the Finance Manager, then the CEO / President',
+      JSON.stringify(cmRoute) === JSON.stringify(['COLLECTION CHECK (PRINCESS MARTINEZ)', 'TEAM LEADER', 'FINANCE MANAGER', 'CEO / PRESIDENT']),
+      JSON.stringify(cmRoute),
+    );
+    // The CEO's own commission (2026-12-02): the collection check, then the Finance Manager alone.
+    {
+      const ceoId = (await prisma.userRole.findFirst({ where: { role: { key: 'ceo' }, user: { isActive: true } }, select: { userId: true } }))?.userId;
+      const own = ceoId ? await routePreview('commission', 35_000, ceoId, null, { documentType: 'commission' }) : null;
+      const ownNames = (own?.steps ?? []).map((st) => st.name.toUpperCase());
+      check(
+        'filed by the CEO / President: the collection check, then the Finance Manager',
+        JSON.stringify(ownNames) === JSON.stringify(['COLLECTION CHECK (PRINCESS MARTINEZ)', 'FINANCE MANAGER']),
+        JSON.stringify(ownNames),
+      );
+    }
     const earlyPay = await fin('POST', `/commissions/${rfc.body.id}/pay`, {});
     await settle(cmReq!.id);
     const approvedCm = await prisma.commissionRequest.findUniqueOrThrow({ where: { id: String(rfc.body.id) } });

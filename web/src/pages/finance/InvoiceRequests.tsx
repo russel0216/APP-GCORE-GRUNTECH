@@ -9,7 +9,7 @@ import { ApprovalStepper, DocumentApproval, DecisionNote, previewSteps } from '.
 import { Attachments } from '../../components/Attachments';
 import { Stat } from '../../components/charts';
 import { ErrorBox, Field, Loading, Modal, ModalFoot, StatusBadge, formatDate, formatMoney, useToast, type Tone } from '../../components/ui';
-import { EwtPicker, TermsPicker } from './Receivables';
+import { TermsPicker } from './Receivables';
 import { NumberInput } from '../../components/NumberInput';
 import { SearchSelect } from '../../components/SearchSelect';
 
@@ -322,15 +322,9 @@ export function InvoiceRequestModal({
   const gross = source?.kind === 'billing' ? source.billing.grossAmount : form.grossAmount;
   const over = !!order && gross > left + 0.005;
   const vatRate = source?.kind === 'order' ? source.salesOrder.vatRate : 0;
-  // The source's own withholding rate: the order's company rate, or what the
-  // billing carries (its invoice total less its net collectible, over its gross).
-  const sourceEwt =
-    source?.kind === 'order'
-      ? source.ewtRate
-      : source?.kind === 'billing' && source.billing.grossAmount > 0
-        ? Math.round(((source.billing.invoiceTotal - source.billing.netCollectible) / source.billing.grossAmount) * 10000) / 10000
-        : 0;
-  const ewtRate = form.ewtRate ?? sourceEwt;
+  // No EWT on the invoice it raises (2026-12-02, the owner's call): what the
+  // customer withholds is stated on the collection.
+  const ewtRate = 0;
   const vat = cents(gross * vatRate);
   const ewt = cents(gross * ewtRate);
 
@@ -351,7 +345,7 @@ export function InvoiceRequestModal({
         poReference: form.poReference || null,
         siNumber: form.siNumber.trim() || null,
         notes: form.notes || null,
-        ewtRate: form.ewtRate,
+        ewtRate: null,
         ...(fromOrder ? { grossAmount: form.grossAmount, description: form.description || null } : {}),
       };
       const saved = existing
@@ -475,9 +469,6 @@ export function InvoiceRequestModal({
           </Field>
           <Field label="Payment terms">
             <TermsPicker value={form.termsDays} onChange={(days) => setForm((f) => ({ ...f, termsDays: days }))} />
-          </Field>
-          <Field label="Withholding tax (EWT)" hint={`Withheld by the customer on the amount before VAT — ${formatMoney(cents(gross * ewtRate))}`}>
-            <EwtPicker value={ewtRate} onChange={(rate) => setForm((f) => ({ ...f, ewtRate: rate }))} />
           </Field>
           <Field label="Notes for Back Support and finance">
             <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />

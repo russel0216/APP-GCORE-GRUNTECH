@@ -9156,6 +9156,79 @@ salesperson, team, customer and terms.
   `mountReports`). Report buttons: A/R → receivables, Payments →
   collections, A/P → payables aging.
 
+## Money in as Princess works it, and the commission's four signatures (2026-12-02)
+
+The owner's walk-through of A/R (invoice request › BIR SI typed by finance,
+or a DR sale countered on G-CORE's own invoice › countered with its terms ›
+collected once the cheque clears, sometimes short by the EWT) and of the
+commission. Where this section and an older one disagree, this one holds.
+
+- **No EWT on an invoice.** `INVOICE_EWT_RATE` (0, `shared/finance.ts`) is
+  what every invoice is raised with — manual, from a billing, from one or
+  several sales orders, from an invoice request — unless an API caller names
+  a rate. The EWT pickers are gone from the New / Modify invoice, the amend
+  panel and the invoice request form. **"Mark as received"** (`POST
+  /invoices/:id/counter`) clears the EWT an older invoice was raised with
+  while nothing is collected on it (audited, before and after).
+- **The collection states it**: the Record collection form starts each
+  invoice BLANK (the actual money received is typed, never pre-filled with
+  what is owed); its EWT cell takes a value or a % of the amount before VAT,
+  and "Rest is EWT" takes what is still owed after the amount received —
+  ₱980 of ₱1,000 settles it PAID with ₱20 EWT (`ewtWithheld`, the rule of
+  2026-10-20). `amountCollected` stays the actual cash.
+- **The EWT floats on A/R until its 2307**: `EWT_AWAITING_2307` (routes/
+  finance.ts) — a PAID invoice with EWT whose collection has no certificate
+  recorded (SCORO history aside). A/R's `stage=open` includes it (`closed`
+  leaves it out), `?ewt=awaiting` lists it, rows carry `ewtAwaiting2307`, and
+  the summary's `ewtAwaiting` is the "EWT awaiting 2307" card. Recording the
+  2307 with its scan on the collection (2026-11-13) closes it.
+- **Every money paper attaches**: `payment` attachments (the payment's id) —
+  the OR / collection receipt, the customer's cheque, the deposit slip; read
+  as the payment, written by A/R (A/P too for money out); deleted with the
+  payment. The invoice's card names the issued and the countered copy.
+- **Back-entering this year's invoices**: the New invoice form has the BIR
+  invoice date (blank: the countered date, else today) beside the countered
+  date and terms; the SI no. is left empty for a DR sale.
+- **The commission is never reduced by EWT** (the owner's follow-up the same
+  day): `orderSource()`'s `collected` is the invoices' `amountCollected` plus
+  the EWT withheld on each PAID invoice. A collection that states the EWT
+  makes the invoice PAID, so the order is fully collected at once — the 2307
+  is never waited for, and no separate filing for the EWT. Margin =
+  collected − VAT − the order's declared cost.
+- **Its route** (`workflowSeeds.ts`, "Commission — collection check, team
+  leader, finance manager, CEO / President"; the two-step route RETIRED):
+  Collection check (Princess Martinez — a USER step: `SeedStep.userEmail`,
+  resolved by the seed to her active login, else the `finance` ROLE), Team
+  Leader (SUPERVISOR, team-first), Finance Manager, CEO / President;
+  `preparerSigns`, `standIns`. `commission` joined `MONEY_DOCUMENTS`, so the
+  CEO's own is Princess › Finance Manager and nobody signs their own step at
+  submit. The verify copy of the route has the ROLE step.
+- **"Ready to file"**: `ordersReadyToFile()` (routes/commissions.ts) is the
+  one reading of an order fully invoiced and collected with no standing
+  request. A collection calls `invoicesCollected()` (`shared/
+  collectionEvents.ts`) after its commit; the commission listens and tells the
+  order's author and the quotation's owner once (a bell linking
+  `/g-fin/commissions/new?salesOrder=`, an audit row on the order). My Work
+  lists one's own (`commissionsToFile`), and the Commissions list has a
+  "Ready to file" card.
+- **Which papers travel** (the owner's question the same day): lead and
+  costing › quotation › sales order (copies, as before); now also the invoice
+  request › the invoice it raises (`copyAttachments` after the approval,
+  captioned "From invoice request …"; a pull-back deletes the draft and its
+  files). The collection keeps its own (`payment`, `payment_ewt`) — nothing
+  is copied onto a payment.
+- **The commission shows the money's papers**: `GET /commissions/:id` sends
+  `moneyDocs` (`moneyDocsOf()`): each invoice of its order with its files (and
+  a request's not yet copied), each customer collection on them — OR, date,
+  amount, cleared, EWT withheld, the 2307 recorded — with its `payment` and
+  `payment_ewt` files. Read only. **`registerAttachmentReader(type, fn)`**
+  (`shared/attachments.ts`) is a second READ door beside a type's guard: the
+  commission opens `invoice`, `invoice_request`, `payment` and `payment_ewt`
+  files to whoever may read or decide a commission standing on them, so an
+  approver with no A/R right opens them through the ordinary file route. The
+  page's "Billed and collected — the papers" card (`MoneyDocs`).
+- verify-finance pins it.
+
 ## Invoice Requests: from progress billing to A/R (2026-10-15)
 
 The owner's call: "below the progress report build the Progress billing;

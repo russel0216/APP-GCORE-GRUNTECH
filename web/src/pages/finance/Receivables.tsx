@@ -81,6 +81,8 @@ export interface Invoice {
   termsDays: number | null;
   termsLabel: string;
   awaitingCounter: boolean;
+  /** Paid, its withheld EWT waiting for the customer's BIR 2307 (on the list only, 2026-12-02). */
+  ewtAwaiting2307?: boolean;
   /** Files on the invoice — the list's "Invoice copy" column. */
   attachments?: number;
   customer: { id: string; code: string; name: string };
@@ -142,6 +144,8 @@ interface ReceivablesSummary {
   awaiting: number;
   awaitingCount: number;
   collected: number;
+  /** Paid invoices whose withheld EWT waits for the customer's BIR 2307 (2026-12-02). */
+  ewtAwaiting?: { amount: number; count: number };
   teams: TeamShare[];
 }
 
@@ -329,7 +333,12 @@ export function Receivables() {
     {
       key: 'status',
       label: 'Status',
-      render: (r) => <StatusBadge status={r.status} />,
+      render: (r) => (
+        <>
+          <StatusBadge status={r.status} />
+          {r.ewtAwaiting2307 && <div className="warn">EWT {formatMoney(r.ewtAmount)} — awaiting 2307</div>}
+        </>
+      ),
     },
     { key: 'invoiceDate', label: 'Dated', sortKey: 'invoiceDate', render: (r) => formatDate(r.invoiceDate), optional: true },
     {
@@ -357,13 +366,14 @@ export function Receivables() {
       key: 'stage',
       label: 'Stage',
       options: [
-        { value: 'open', label: 'To collect — draft, issued, partly paid' },
+        { value: 'open', label: 'To collect — draft, issued, partly paid, EWT awaiting 2307' },
         { value: 'closed', label: 'Paid or cancelled' },
       ],
     },
     { key: 'status', label: 'Status', options: INVOICE_STATUSES },
     { key: 'outstanding', label: 'Balance', options: [{ value: 'true', label: 'Outstanding only' }] },
     { key: 'overdue', label: 'Overdue', options: [{ value: 'true', label: 'Overdue only' }] },
+    { key: 'ewt', label: 'EWT', options: [{ value: 'awaiting', label: 'Paid — EWT awaiting the BIR 2307' }] },
     {
       key: 'countered',
       label: 'Countered',
@@ -519,7 +529,17 @@ export function Receivables() {
                 sub={`${sum.awaitingCount} not yet received by the customer`}
                 to="/g-fin/ar?countered=no"
               />
-              <Stat label="Collected" value={formatMoney(sum.collected)} figure accent="ok" sub="on the invoices listed" />
+              <Stat label="Collected" value={formatMoney(sum.collected)} figure accent="ok" sub="actual money received on the invoices listed" />
+              {sum.ewtAwaiting && (
+                <Stat
+                  label="EWT awaiting 2307"
+                  value={formatMoney(sum.ewtAwaiting.amount)}
+                  figure
+                  accent={sum.ewtAwaiting.count > 0 ? 'warn' : undefined}
+                  sub={`${sum.ewtAwaiting.count} paid invoice${sum.ewtAwaiting.count === 1 ? '' : 's'} — the customer's certificate still to come`}
+                  to="/g-fin/ar?ewt=awaiting"
+                />
+              )}
               {teamCards(sum.teams, formatMoney, 'invoice')}
             </>
           );
@@ -693,6 +713,9 @@ function InvoiceModal({
   // it; blank, it is dated today and countered later. The printed sales
   // invoice number stands in for the PO reference, which the order lends.
   const [form, setForm] = useState({
+    // The BIR invoice's own date (2026-12-02): back-entering this year's
+    // invoices on imported sales orders. Blank: the countered day, else today.
+    invoiceDate: existing?.invoiceDate?.slice(0, 10) ?? '',
     counteredDate: existing?.counteredDate?.slice(0, 10) ?? '',
     siNumber: existing?.siNumber ?? '',
     poReference: existing?.poReference ?? '',
@@ -765,19 +788,18 @@ function InvoiceModal({
   // call), at the rate the invoice will carry: the order's, the draft's own,
   // else the company's. Either amount may be typed; the other follows.
   const [companyVat, setCompanyVat] = useState(0.12);
-  const [companyEwt, setCompanyEwt] = useState(0.02);
   useEffect(() => {
     api
-      .get<{ vatRate: number; ewtRate: number }>('/finance-settings')
+      .get<{ vatRate: number }>('/finance-settings')
       .then((s) => {
         if (typeof s.vatRate === 'number') setCompanyVat(s.vatRate);
-        if (typeof s.ewtRate === 'number') setCompanyEwt(s.ewtRate);
       })
       .catch(() => {});
   }, []);
-  // The withholding rate: the draft's own, else the company's until one is picked.
-  const [ewtPicked, setEwtPicked] = useState<number | null>(existing ? existing.ewtRate : null);
-  const ewtRate = ewtPicked ?? companyEwt;
+  // No EWT on an invoice (2026-12-02, the owner's call): what the customer
+  // withholds is stated on the collection. A draft raised with one keeps it
+  // until it is marked received.
+  const ewtRate = existing ? existing.ewtRate : 0;
   const lineVatRate = existing?.vatRate ?? order?.vatRate ?? companyVat;
   const withVat = (before: number) => toCents(before + toCents(before * lineVatRate));
   const beforeVat = (incl: number) => toCents(incl / (1 + lineVatRate));
@@ -792,7 +814,7 @@ function InvoiceModal({
     : billing
       ? {
           invoiceTotal: billing.invoiceTotal,
-          netCollectible: ewtPicked == null ? billing.netCollectible : toCents(billing.invoiceTotal - toCents(billing.grossAmount * ewtPicked)),
+          netCollectible: billing.invoiceTotal,
         }
       : null;
   const overOrder = !!order && gross > order.left + 0.005;
@@ -803,12 +825,12 @@ function InvoiceModal({
     setBusy(true);
     setError(null);
     const header = {
+      ...(form.invoiceDate && (!existing || form.invoiceDate !== existing.invoiceDate.slice(0, 10)) ? { invoiceDate: form.invoiceDate } : {}),
       counteredDate: form.counteredDate || null,
       siNumber: form.siNumber.trim() || null,
       termsDays: terms,
       ...(existing ? {} : { poReference: form.poReference || null }),
       notes: form.notes || null,
-      ...(ewtPicked != null ? { ewtRate: ewtPicked } : {}),
     };
     const payloadLines = lines
       .filter((l) => l.description.trim() && l.amount)
@@ -961,18 +983,19 @@ function InvoiceModal({
         <Field label="Payment terms" hint={terms === 0 ? 'Due when the customer counters it' : `Due ${terms} days after the customer counters it`}>
           <TermsPicker value={terms} onChange={setTerms} />
         </Field>
-        <Field
-          label="Withholding tax (EWT)"
-          hint={`Withheld by the customer on the amount before VAT${manual && gross > 0 ? ` — ${formatMoney(toCents(gross * ewtRate))}` : ''}`}
-        >
-          <EwtPicker value={ewtRate} onChange={setEwtPicked} />
+        <Field label="Invoice date" hint="The date on the BIR invoice. Blank: the countered date, else today">
+          <input type="date" value={form.invoiceDate} max={todayLocal()} onChange={(e) => setForm({ ...form, invoiceDate: e.target.value })} />
         </Field>
+        <p className="faint">
+          No EWT is set on an invoice — when the customer pays less because they withheld tax, record the shortfall as EWT on the
+          collection, with their BIR 2307.
+        </p>
       </div>
 
       <div className="grid grid-2">
         <Field
           label="Invoice no."
-          hint={form.poReference ? `The printed sales invoice number · Customer PO ${form.poReference} (from the order)` : 'The printed sales invoice number'}
+          hint={`The BIR sales invoice number — leave it empty for a DR sale (the G-CORE invoice is countered instead)${form.poReference ? ` · Customer PO ${form.poReference} (from the order)` : ''}`}
         >
           <input value={form.siNumber} maxLength={60} onChange={(e) => setForm({ ...form, siNumber: e.target.value })} placeholder="e.g. 0012345" />
         </Field>
@@ -1473,7 +1496,7 @@ export function InvoiceDetail() {
         entityType="invoice"
         entityId={row.id}
         title="Invoice copy and files"
-        hint="The customer's countered copy, the signed delivery — printed behind the invoice"
+        hint="The invoice as issued, the customer's countered copy, the signed delivery receipt — printed behind the invoice"
         canEdit={can('gfin.ar.create') || editable}
       />
 
@@ -1481,7 +1504,7 @@ export function InvoiceDetail() {
         <RecordPaymentModal
           kind="RECEIPT"
           party={{ id: row.customer.id, name: row.customer.name }}
-          target={{ kind: 'invoice', id: row.id, number: row.number, outstanding: row.outstanding }}
+          target={{ kind: 'invoice', id: row.id, number: row.number, outstanding: row.outstanding, grossAmount: row.grossAmount, siNumber: row.siNumber }}
           onClose={() => setPaying(false)}
           onSaved={() => {
             setPaying(false);
@@ -1586,7 +1609,8 @@ function AmendPanel({ invoice, onClose, onSaved }: { invoice: Invoice; onClose: 
   const [terms, setTerms] = useState(invoice.termsDays ?? daysFrom(invoice.invoiceDate, invoice.dueDate));
   const [po, setPo] = useState(invoice.poReference ?? '');
   const [notes, setNotes] = useState(invoice.notes ?? '');
-  const [ewtRate, setEwtRate] = useState(invoice.ewtRate);
+  // The EWT is the collections' to state (2026-12-02) — never changed here.
+  const ewtRate = invoice.ewtRate;
   const [vatPct, setVatPct] = useState(String(Math.round(invoice.vatRate * 10000) / 100));
   const [lines, setLines] = useState(invoice.lines.map((l) => ({ description: l.description, detail: l.detail ?? '', amount: String(l.amount) })));
   const [linesTouched, setLinesTouched] = useState(false);
@@ -1615,7 +1639,6 @@ function AmendPanel({ invoice, onClose, onSaved }: { invoice: Invoice; onClose: 
       if (terms !== invoice.termsDays) body.termsDays = terms;
       if (po.trim() !== (invoice.poReference ?? '')) body.poReference = po.trim() || null;
       if (notes.trim() !== (invoice.notes ?? '')) body.notes = notes.trim() || null;
-      if (Math.abs(ewtRate - invoice.ewtRate) > 0.000001) body.ewtRate = ewtRate;
       if (amounts) {
         if (invoiceDate !== invoice.invoiceDate.slice(0, 10)) body.invoiceDate = invoiceDate;
         if (Math.abs(vatRate - invoice.vatRate) > 0.000001) body.vatRate = vatRate;
@@ -1660,9 +1683,6 @@ function AmendPanel({ invoice, onClose, onSaved }: { invoice: Invoice; onClose: 
         </Field>
         <Field label="Payment terms">
           <TermsPicker value={terms} onChange={setTerms} />
-        </Field>
-        <Field label="Withholding tax (EWT)" hint="Withheld on the amount before VAT">
-          <EwtPicker value={ewtRate} onChange={setEwtRate} />
         </Field>
         {amounts && (
           <Field label="VAT rate (%)">
@@ -1901,6 +1921,9 @@ export interface PayTarget {
   id: string;
   number: string;
   outstanding: number;
+  /** On an invoice: its amount before VAT (the EWT's percentage is of it) and its printed SI no. */
+  grossAmount?: number;
+  siNumber?: string | null;
 }
 
 /** Cash handed to a person, all of it in one voucher. */
@@ -1926,6 +1949,59 @@ function partyFields(kind: PayTarget['kind'], partyId: string | undefined) {
  * Opened against one document but able to take on others, because a customer
  * paying three billings with one cheque is the normal case, not the exception.
  */
+/**
+ * The EWT a customer withheld on one invoice of a collection, as a VALUE and
+ * as a PERCENTAGE of the invoice's amount before VAT (2026-12-02, the owner's
+ * call) — either may be typed. "Rest is EWT" takes what is still owed after
+ * the amount received as the EWT. Blank says nothing (none withheld).
+ */
+function EwtCell({
+  target,
+  applying,
+  value,
+  onChange,
+}: {
+  target: PayTarget;
+  applying: number;
+  value: string | undefined;
+  onChange: (v: string | undefined) => void;
+}) {
+  const gross = target.grossAmount ?? 0;
+  const amount = value === undefined || value === '' ? null : Number(value);
+  const pct = amount != null && gross > 0 ? Math.round((amount / gross) * 10000) / 100 : null;
+  const rest = toCents(target.outstanding - applying);
+  return (
+    <div className="fin-ewt-cell">
+      <NumberInput
+        kind="money"
+        min={0}
+        aria-label={`EWT withheld on ${target.number}`}
+        className="fin-amount-input"
+        placeholder="none"
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
+      />
+      {gross > 0 && (
+        <NumberInput
+          kind="percent"
+          min={0}
+          max={15}
+          aria-label={`EWT on ${target.number} as a percentage`}
+          className="fin-amount-input"
+          placeholder="%"
+          value={pct == null ? '' : String(pct)}
+          onChange={(e) => onChange(e.target.value === '' ? undefined : String(toCents((Number(e.target.value) / 100) * gross)))}
+        />
+      )}
+      {applying > 0 && rest > 0.005 && (
+        <button type="button" className="btn btn-sm" onClick={() => onChange(String(rest))} title="The rest still owed is tax the customer withheld">
+          Rest is EWT ({formatMoney(rest)})
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function RecordPaymentModal({
   kind,
   party: givenParty,
@@ -1947,8 +2023,12 @@ export function RecordPaymentModal({
   const [picked, setPicked] = useState<CustomerRef | null>(null);
   const party = givenParty ?? (picked ? { id: picked.id, name: picked.name } : undefined);
   const targetKind: PayTarget['kind'] = target?.kind ?? 'invoice';
-  const [allocations, setAllocations] = useState<Record<string, number>>(target ? { [target.id]: target.outstanding } : {});
   const person = PERSON_KINDS.includes(targetKind);
+  // A collection is typed at what was ACTUALLY received (2026-12-02, the
+  // owner's call: "amount collected should be actual") — never pre-filled
+  // with what the invoice says is owed. Everything else starts at what is owed.
+  const startsBlank = kind === 'RECEIPT' && targetKind === 'invoice';
+  const [allocations, setAllocations] = useState<Record<string, number>>(target && !startsBlank ? { [target.id]: target.outstanding } : {});
   const release = RELEASE_KINDS.includes(targetKind);
   const refund = REFUND_KINDS.includes(targetKind);
   const collection = kind === 'RECEIPT' && targetKind === 'invoice';
@@ -1970,12 +2050,12 @@ export function RecordPaymentModal({
       return;
     }
     api
-      .get<{ id: string; number: string; outstanding: number }[]>(`/payments/open/${targetKind}${partyId ? `?partyId=${partyId}` : ''}`)
+      .get<{ id: string; number: string; outstanding: number; grossAmount?: number; siNumber?: string | null }[]>(`/payments/open/${targetKind}${partyId ? `?partyId=${partyId}` : ''}`)
       .then((rows) =>
         setOthers(
           rows
             .filter((r) => r.id !== target?.id)
-            .map((r) => ({ kind: targetKind, id: r.id, number: r.number, outstanding: r.outstanding })),
+            .map((r) => ({ kind: targetKind, id: r.id, number: r.number, outstanding: r.outstanding, grossAmount: r.grossAmount, siNumber: r.siNumber })),
         ),
       )
       .catch(() => {});
@@ -2149,29 +2229,29 @@ export function RecordPaymentModal({
             <tr>
               <th>Document</th>
               <th className="right">Outstanding</th>
-              {collection && <th className="right">EWT withheld</th>}
-              <th className="right">Applying</th>
+              {collection && <th className="right">EWT withheld (value · %)</th>}
+              <th className="right">{collection ? 'Amount received' : 'Applying'}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((t) => (
               <tr key={t.id}>
-                <td className="mono">{t.number}</td>
+                <td className="mono">
+                  {t.number}
+                  {t.siNumber && <div className="faint">SI {t.siNumber}</div>}
+                </td>
                 <td className="right mono">{formatMoney(t.outstanding)}</td>
                 {collection && (
                   <td className="right">
-                    <NumberInput
-                      kind="money"
-                      min={0}
-                      aria-label={`EWT withheld on ${t.number}`}
-                      className="fin-amount-input"
-                      placeholder="as billed"
-                      value={ewt[t.id] ?? ''}
-                      onChange={(e) =>
+                    <EwtCell
+                      target={t}
+                      applying={allocations[t.id] ?? 0}
+                      value={ewt[t.id]}
+                      onChange={(v) =>
                         setEwt((w) => {
                           const next = { ...w };
-                          if (e.target.value === '') delete next[t.id];
-                          else next[t.id] = e.target.value;
+                          if (v === undefined) delete next[t.id];
+                          else next[t.id] = v;
                           return next;
                         })
                       }
@@ -2246,10 +2326,11 @@ export function RecordPaymentModal({
           + Add line
         </button>
       )}
-      {collection && Object.keys(ewt).length > 0 && (
+      {collection && (
         <p className="faint fin-gap-top">
-          The EWT typed is what the customer withheld on this collection. Once a collection says it, the invoice’s EWT is the sum
-          its collections withheld — what is still owed moves with it.
+          Type what was actually received. When the customer paid less because they withheld tax (₱980 of a ₱1,000 invoice), put
+          the difference as EWT — “Rest is EWT” does it — and the invoice is settled, its EWT waiting on Accounts Receivable until
+          their BIR 2307 is scanned onto this collection. Attach the OR/CR and the cheque or deposit slip on the collection’s page.
         </p>
       )}
       {manual.length > 0 && (
@@ -3042,6 +3123,19 @@ export function PaymentDetail() {
       </div>
 
       {row.ewt?.status && <EwtCertificateCard row={row} onChanged={load} />}
+
+      {/* Every paper of the money (2026-12-02, the owner's call: "OR/CR, cheque or deposit slip … attached for traceability"). */}
+      <Attachments
+        entityType="payment"
+        entityId={row.id}
+        title={row.kind === 'RECEIPT' ? 'Official receipt, cheque and deposit slip' : 'Voucher and proof of payment'}
+        hint={
+          row.kind === 'RECEIPT'
+            ? 'Scan the OR / collection receipt issued, the customer’s cheque and the bank’s deposit slip.'
+            : 'Scan the signed voucher and the bank’s proof of transfer or the cheque issued.'
+        }
+        canEdit={row.kind === 'RECEIPT' ? can('gfin.ar.create') || can('gfin.ar.edit_all') : can('gfin.ap.create') || can('gfin.ap.edit_all') || can('gfin.ar.create')}
+      />
     </div>
   );
 }

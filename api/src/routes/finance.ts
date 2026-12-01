@@ -17,6 +17,7 @@ import { authenticate, require_, requireAny, requireAnyOrDecider, currentUser } 
 import { can, canEditRecord, type ResolvedUser } from '../permissions/resolve';
 import { requireView, requireEdit, ownOnly, assertCanView, assertCanEdit, mayEdit, viewScope, onMyTeam } from '../shared/ownScope';
 import { registerAttachmentGuard, deleteAttachmentsOf } from '../shared/attachments';
+import { invoicesCollected } from '../shared/collectionEvents';
 import { assertSiNumberFree } from '../shared/siNumbers';
 import { audit } from '../shared/audit';
 import { nextNumber } from '../shared/numbering';
@@ -73,6 +74,7 @@ import {
   num,
   taxBreakdown,
   currentRates,
+  INVOICE_EWT_RATE,
   financeSettings,
   saveFinanceSettings,
   addDays,
@@ -400,6 +402,24 @@ const BILL_OWED: BillStatus[] = ['APPROVED', 'PARTIALLY_PAID'];
  * printed list read the same set; `?ids=` narrows to the rows ticked. A View
  * Own holder reads the invoices they raised (2026-10-18, `ownOnly`).
  */
+/**
+ * A paid invoice whose customer withheld EWT on a collection that has no BIR
+ * 2307 recorded yet (2026-12-02, the owner's call: "float hanging on
+ * Accounts Receivable the EWT" — some customers remit it monthly or
+ * quarterly). It stays on A/R's open list until the certificate is filed on
+ * the collection. A SCORO history collection never counts.
+ */
+export const EWT_AWAITING_2307: Prisma.InvoiceWhereInput = {
+  status: 'PAID',
+  ewtAmount: { gt: 0 },
+  allocations: {
+    some: {
+      payment: { kind: 'RECEIPT', customerId: { not: null }, ewtCertificateAt: null, importedFrom: null },
+      OR: [{ ewtWithheld: { gt: 0 } }, { ewtWithheld: null, invoice: { ewtAsBilled: null } }],
+    },
+  },
+};
+
 function invoiceListWhere(me: ResolvedUser, q: ListQuery): Prisma.InvoiceWhereInput {
   return ownOnly(me, 'gfin', 'ar', invoiceListWhereAll(q), (ids) => ({ createdById: { in: ids } }));
 }
@@ -442,7 +462,11 @@ function invoiceListWhereAll(q: ListQuery): Prisma.InvoiceWhereInput {
   // request, an issued and a partly paid one. A paid invoice is its
   // collection's, under Collections; a cancelled one is history.
   const stage = choice(f.stage, { open: 'open', closed: 'closed' }, 'Stage', (v) => (v === 'open' ? 'To collect' : 'Paid or cancelled'));
-  if (stage) and.push({ status: stage === 'open' ? { in: ['DRAFT', 'ISSUED', 'PARTIALLY_PAID'] } : { in: ['PAID', 'CANCELLED'] } });
+  // A paid invoice still waiting for its 2307 stays on the open list (2026-12-02).
+  if (stage === 'open') and.push({ OR: [{ status: { in: ['DRAFT', 'ISSUED', 'PARTIALLY_PAID'] } }, EWT_AWAITING_2307] });
+  if (stage === 'closed') and.push({ status: { in: ['PAID', 'CANCELLED'] } }, { NOT: EWT_AWAITING_2307 });
+  const ewt2307 = choice(f.ewt, { awaiting: 'awaiting' }, 'EWT', () => 'EWT awaiting the BIR 2307');
+  if (ewt2307) and.push(EWT_AWAITING_2307);
   // Overdue only once countered: an invoice the customer has not received
   // has not started its terms.
   if (f.overdue === 'true') and.push(overdueWhere());
@@ -472,12 +496,13 @@ function invoiceListWhereAll(q: ListQuery): Prisma.InvoiceWhereInput {
  */
 async function invoiceListSummary(where: Prisma.InvoiceWhereInput) {
   const today = dayKey(new Date());
-  const [owed, collected] = await Promise.all([
+  const [owed, collected, ewtAwaiting] = await Promise.all([
     prisma.invoice.findMany({
       where: { AND: [where, { status: { in: INVOICE_OWED } }] },
       select: { status: true, counteredDate: true, dueDate: true, netCollectible: true, amountCollected: true, team: TEAM_REF_SELECT },
     }),
     prisma.invoice.aggregate({ where: { AND: [where, { status: { not: 'CANCELLED' } }] }, _sum: { amountCollected: true } }),
+    prisma.invoice.aggregate({ where: { AND: [where, EWT_AWAITING_2307] }, _sum: { ewtAmount: true }, _count: { _all: true } }),
   ]);
   let receivable = 0;
   let overdue = 0;
@@ -505,7 +530,9 @@ async function invoiceListSummary(where: Prisma.InvoiceWhereInput) {
     overdueCount,
     awaiting: awaiting / 100,
     awaitingCount,
+    // Actual money received — never the EWT a customer withheld (2026-12-02).
     collected: num(collected._sum.amountCollected),
+    ewtAwaiting: { amount: num(ewtAwaiting._sum.ewtAmount), count: ewtAwaiting._count._all },
     teams: await teamShares(shares),
   };
 }
@@ -530,10 +557,15 @@ invoiceRoutes.get(
       }),
       prisma.invoice.count({ where }),
     ]);
-    const [files, summary] = await Promise.all([attachmentCounts(rows.map((r) => r.id)), invoiceListSummary(where)]);
+    const [files, summary, awaiting] = await Promise.all([
+      attachmentCounts(rows.map((r) => r.id)),
+      invoiceListSummary(where),
+      prisma.invoice.findMany({ where: { AND: [{ id: { in: rows.map((r) => r.id) } }, EWT_AWAITING_2307] }, select: { id: true } }),
+    ]);
+    const awaitingIds = new Set(awaiting.map((a) => a.id));
 
     res.json({
-      ...listResult(rows.map((r) => ({ ...presentInvoice(r, files.get(r.id) ?? 0), canEdit: mayEdit(me, 'gfin', 'ar', r.createdById === me.id, r.createdById) })), total, q),
+      ...listResult(rows.map((r) => ({ ...presentInvoice(r, files.get(r.id) ?? 0), ewtAwaiting2307: awaitingIds.has(r.id), canEdit: mayEdit(me, 'gfin', 'ar', r.createdById === me.id, r.createdById) })), total, q),
       summary,
     });
   }),
@@ -1365,7 +1397,7 @@ invoiceRoutes.post(
     if (!body.customerId) throw badRequest('Which customer?');
     const customerId = body.customerId;
 
-    const money = manualInvoiceMoney(body.lines, body.vatRate ?? rates.vatRate, body.ewtRate ?? rates.ewtRate);
+    const money = manualInvoiceMoney(body.lines, body.vatRate ?? rates.vatRate, body.ewtRate ?? INVOICE_EWT_RATE);
     const { invoiceDate, counteredDate } = datesFrom(body, dayKey(new Date()));
     const termsDays = body.termsDays ?? parseTermsDays(body.terms) ?? settings.defaultTermsDays;
     const dueDate = dueFrom(body, invoiceDate, counteredDate, termsDays);
@@ -1833,9 +1865,20 @@ invoiceRoutes.post(
 
     // Claimed on what was read, so two people countering at once do not
     // both write a trail row over the other's day.
+    // No EWT once received (2026-12-02, the owner's call: "remove EWT on
+    // invoice mark received so it will not conflict"): an invoice raised with
+    // one before, with nothing collected on it yet, is owed in full — what the
+    // customer withholds is stated on the collection and becomes the EWT then.
+    const clearEwt = num(invoice.ewtAmount) > 0 && num(invoice.amountCollected) <= 0 && !(await prisma.paymentAllocation.count({ where: { invoiceId: invoice.id } }));
     const claimed = await prisma.invoice.updateMany({
       where: { id: invoice.id, status: invoice.status, counteredDate: invoice.counteredDate },
-      data: { counteredDate, termsDays, dueDate, ...(issuing ? { status: 'ISSUED' as const, issuedAt: new Date() } : {}) },
+      data: {
+        counteredDate,
+        termsDays,
+        dueDate,
+        ...(issuing ? { status: 'ISSUED' as const, issuedAt: new Date() } : {}),
+        ...(clearEwt ? { ewtRate: D(0), ewtAmount: D(0), ewtAsBilled: null, netCollectible: invoice.invoiceTotal } : {}),
+      },
     });
     if (!claimed.count) throw badRequest('It changed a moment ago — reload to see where it stands');
     const updated = await prisma.invoice.findUniqueOrThrow({ where: { id: invoice.id }, include: invoiceInclude });
@@ -1845,9 +1888,9 @@ invoiceRoutes.post(
         entityType: 'invoice',
         entityId: invoice.id,
         action: 'UPDATED',
-        summary: `${invoice.number} ${issuing ? 'issued and ' : ''}received by the customer on ${formatDate(counteredDate)} — ${termsLabel(termsDays)}, expected ${formatDate(dueDate)}`,
-        before: { counteredDate: invoice.counteredDate, dueDate: invoice.dueDate, termsDays: invoice.termsDays },
-        after: { counteredDate, dueDate, termsDays },
+        summary: `${invoice.number} ${issuing ? 'issued and ' : ''}received by the customer on ${formatDate(counteredDate)} — ${termsLabel(termsDays)}, expected ${formatDate(dueDate)}${clearEwt ? ` — the EWT it was raised with (${formatAmount(num(invoice.ewtAmount))}) cleared; the collection states what is withheld` : ''}`,
+        before: { counteredDate: invoice.counteredDate, dueDate: invoice.dueDate, termsDays: invoice.termsDays, ...(clearEwt ? { ewtAmount: num(invoice.ewtAmount), netCollectible: num(invoice.netCollectible) } : {}) },
+        after: { counteredDate, dueDate, termsDays, ...(clearEwt ? { ewtAmount: 0, netCollectible: num(invoice.invoiceTotal) } : {}) },
       },
       req,
     );
@@ -5313,6 +5356,28 @@ registerAttachmentGuard(
 );
 
 /**
+ * A payment's own papers (2026-12-02, the owner's call: "all issued documents
+ * on money in — OR/CR, cheque or deposit slip — attached for traceability"):
+ * `payment`, the payment's id. Read as the payment is; written by whoever
+ * records that direction of money (A/R for a collection, A/P for money out).
+ */
+registerAttachmentGuard(
+  'payment',
+  async (user, id) => {
+    const row = await prisma.payment.findUnique({ where: { id }, select: { kind: true, customerId: true } });
+    return !!row && mayReadPayment(user, row);
+  },
+  {
+    write: async (user, id) => {
+      const row = await prisma.payment.findUnique({ where: { id }, select: { kind: true, customerId: true } });
+      if (!row) return false;
+      const keys = row.kind === 'RECEIPT' && row.customerId ? ['gfin.ar.create', 'gfin.ar.edit_all'] : ['gfin.ap.create', 'gfin.ap.edit_all', 'gfin.ar.create', 'gfin.ar.edit_all'];
+      return keys.some((k) => can(user, k));
+    },
+  },
+);
+
+/**
  * Ticking company-card charges off the monthly statement (2026-11-21, the
  * owner's call): finance lists a month's card charges (`?method=CREDIT_CARD
  * &statement=2026-11`) and ticks each one it finds on the bank's statement —
@@ -5751,6 +5816,8 @@ paymentRoutes.post(
       req,
     );
     res.status(201).json(presentPayment(payment));
+    // An order fully collected may now take its commission (2026-12-02).
+    if (body.kind === 'RECEIPT') void invoicesCollected(body.allocations.filter((a) => a.kind === 'invoice').map((a) => a.id));
   }),
 );
 
@@ -5794,6 +5861,7 @@ paymentRoutes.post(
     );
     const fresh = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id }, include: paymentInclude });
     res.json(presentPayment(fresh));
+    void invoicesCollected([invoice.id]);
   }),
 );
 
@@ -5869,6 +5937,7 @@ paymentRoutes.delete(
       for (const t of touched) await refreshSettlement(tx, t.kind, t.id);
     });
     await deleteAttachmentsOf('payment_ewt', [payment.id]);
+    await deleteAttachmentsOf('payment', [payment.id]);
 
     await audit(
       {

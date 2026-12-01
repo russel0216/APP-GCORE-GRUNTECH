@@ -193,7 +193,7 @@ export interface ApprovalContext {
  * holds the step. Before, a Technical Manager who is also the Team Leader
  * approved two steps of his own ₱88,065.68 travel request by submitting it.
  */
-export const MONEY_DOCUMENTS: ReadonlySet<string> = new Set(['budget_request', 'travel_request', 'cash_advance', 'expense']);
+export const MONEY_DOCUMENTS: ReadonlySet<string> = new Set(['budget_request', 'travel_request', 'cash_advance', 'expense', 'commission']);
 const isMoney = (ctx: ApprovalContext) => !!ctx.documentType && MONEY_DOCUMENTS.has(ctx.documentType);
 
 /** The context a stored request carries. */

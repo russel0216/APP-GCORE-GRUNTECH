@@ -3,6 +3,7 @@ import { peopleFlowWork } from '../shared/peopleFlow';
 import { memosToAcknowledge } from './memos';
 import { attendanceCorrectionWork } from './attendanceCorrections';
 import { evaluationRunWork } from './evaluationRuns';
+import { commissionsToFile } from './commissions';
 import { Prisma } from '@prisma/client';
 import { ratePct } from '../shared/listPaper';
 import fs from 'node:fs';
@@ -597,6 +598,9 @@ async function assignedTo(me: ResolvedUser, dayStart: Date): Promise<WorkRow[]> 
     // Memos (2026-10-20): what was issued to me and I have not acknowledged.
     ...(await memosToAcknowledge(me)),
     ...(await evaluationRunWork(me)),
+    // Commissions (2026-12-02): my sales orders fully collected and waiting
+    // for their commission request.
+    ...(await commissionsToFile(me)),
     // Attendance corrections (2026-10-23): my own waiting for approval, and
     // those rejected this week (the drafts are under My drafts).
     ...(await attendanceCorrectionWork(me, 'open')),

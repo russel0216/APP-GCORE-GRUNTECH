@@ -73,6 +73,15 @@ export function taxBreakdown(gross: number, vatRate: number, ewtRate: number): T
   };
 }
 
+/**
+ * The EWT an invoice is RAISED with (2026-12-02, the owner's call: "remove
+ * EWT on the invoice so it will not conflict"). Nothing: what a customer
+ * withholds is known only when they pay, so the EWT is stated on the
+ * collection (`PaymentAllocation.ewtWithheld`) and the invoice's EWT follows
+ * it (`withheldOn`). An API caller may still name a rate.
+ */
+export const INVOICE_EWT_RATE = 0;
+
 /** The company's current rates. Snapshot them onto the document; never re-read. */
 export async function currentRates(tx: Tx = prisma): Promise<{ vatRate: number; ewtRate: number }> {
   const company = await tx.company.findUnique({ where: { id: 'company' } });

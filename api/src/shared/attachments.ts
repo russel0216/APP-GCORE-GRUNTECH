@@ -226,6 +226,17 @@ export function registerAttachmentGuard(
   else writeGuards.delete(entityType);
 }
 
+/**
+ * Another door to READ a type's files (2026-12-02): a document that stands on
+ * them — the commission on its invoices' and collections' papers — lets its
+ * own readers open them, beside the type's guard. Read only; writing is the
+ * type's own guard alone.
+ */
+const extraReaders = new Map<string, AttachmentGuard[]>();
+export function registerAttachmentReader(entityType: string, reader: AttachmentGuard): void {
+  extraReaders.set(entityType, [...(extraReaders.get(entityType) ?? []), reader]);
+}
+
 export async function mayAccessAttachments(
   user: ResolvedUser,
   entityType: string,
@@ -236,6 +247,8 @@ export async function mayAccessAttachments(
   if (write) return write(user, entityId);
   const guard = guards.get(entityType);
   if (!guard || user.isSuperAdmin) return true;
-  return guard(user, entityId);
+  if (await guard(user, entityId)) return true;
+  if (mode === 'read') for (const reader of extraReaders.get(entityType) ?? []) if (await reader(user, entityId)) return true;
+  return false;
 }
 

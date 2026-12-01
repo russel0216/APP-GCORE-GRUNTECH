@@ -7,7 +7,7 @@ import { DataList, type Column } from '../../components/DataList';
 import { RecordHeader } from '../../components/RecordHeader';
 import { useConfirm } from '../../components/Confirm';
 import { ApprovalStepper, DocumentApproval, DecisionNote, previewSteps } from '../../components/ApprovalStepper';
-import { Attachments } from '../../components/Attachments';
+import { Attachments, openAttachment } from '../../components/Attachments';
 import { Stat } from '../../components/charts';
 import { NumberInput } from '../../components/NumberInput';
 import { PersonSelect, usePeople } from '../../components/People';
@@ -76,6 +76,17 @@ const stageOf = (status: string, stage: string | null) => (status === 'PENDING_A
 export function Commissions() {
   const navigate = useNavigate();
   const { can } = useAuth();
+  // Sales orders fully collected, waiting for their commission (2026-12-02,
+  // the owner's call: "sales should be notified they can now file").
+  const [ready, setReady] = useState<number | null>(null);
+  const mayFile = can('gfin.commissions.create');
+  useEffect(() => {
+    if (!mayFile) return;
+    api
+      .get<unknown[]>('/commissions/eligible-orders')
+      .then((rows) => setReady(rows.length))
+      .catch(() => setReady(null));
+  }, [mayFile]);
   const columns: Column<Row>[] = [
     { key: 'number', label: 'RFC No.', sortKey: 'number', render: (r) => <span className="mono">{r.number}</span> },
     { key: 'requestedBy', label: 'Requester', render: (r) => r.requestedBy.name },
@@ -147,6 +158,16 @@ export function Commissions() {
           if (!sum) return null;
           return (
             <>
+              {ready != null && (
+                <Stat
+                  label="Ready to file"
+                  value={String(ready)}
+                  figure
+                  accent={ready > 0 ? 'warn' : undefined}
+                  sub="sales orders fully collected, no request yet"
+                  to="/g-fin/commissions/new"
+                />
+              )}
               <Stat label="Total commissions paid" value={formatMoney(sum.paid)} figure accent="ok" sub={`${sum.paidCount} paid`} to="/g-fin/commissions?status=PAID" />
               <Stat
                 label="Pending approval"
@@ -539,11 +560,11 @@ export function CommissionEditor() {
             <dd>{formatMoney(figures.netOfVat)}</dd>
             <dt>VAT amount</dt>
             <dd>{formatMoney(source.vatAmount)}</dd>
-            <dt>Total cost</dt>
+            <dt>Total cost (declared on the sales order)</dt>
             <dd>{formatMoney(source.totalCost)}</dd>
             <dt>Margin</dt>
             <dd>{formatMoney(round2(figures.netOfVat - source.totalCost))}</dd>
-            <dt>Collected amount</dt>
+            <dt>Collected amount (with the EWT withheld)</dt>
             <dd>{formatMoney(source.collectedAmount)}</dd>
           </dl>
           <div className="alert info">
@@ -731,13 +752,162 @@ export function CommissionEditor() {
 // ── The record ───────────────────────────────────────────────────────────────
 
 /** `/g-fin/commissions/:id` — where the approval notification lands. No web Guard: the API decides. */
+interface PaperFile {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  caption: string | null;
+  uploadedAt: string;
+}
+interface MoneyDocsData {
+  invoices: { id: string; number: string; siNumber: string | null; status: string; invoiceDate: string; files: PaperFile[] }[];
+  collections: {
+    id: string;
+    number: string;
+    orNumber: string | null;
+    paymentDate: string;
+    method: string;
+    reference: string | null;
+    cleared: boolean;
+    amount: number;
+    ewtWithheld: number;
+    certificate: { number: string | null; at: string } | null;
+    invoices: string[];
+    files: PaperFile[];
+    certificateFiles: PaperFile[];
+  }[];
+}
+
+/**
+ * The order's money, with its papers (2026-12-02, the owner's call: "what is
+ * attached in Accounts Receivable and Collections should be visible on the
+ * commission, so the approver knows it is already paid"): each invoice with
+ * its issued and countered copies, each collection with its OR, cheque and
+ * deposit slip and the customer's BIR 2307. Read only — the files are filed
+ * on the invoice and the collection.
+ */
+function MoneyDocs({ docs }: { docs: MoneyDocsData }) {
+  const toast = useToast();
+  const open = (f: PaperFile) =>
+    openAttachment(f).then((ok) => {
+      if (!ok) toast('error', 'That file could not be opened');
+    });
+  const list = (files: PaperFile[], none: string) =>
+    files.length ? (
+      <ul className="fin-paper-list">
+        {files.map((f) => (
+          <li key={f.id}>
+            <button type="button" className="btn btn-sm" onClick={() => void open(f)}>
+              {f.fileName}
+            </button>
+            {f.caption && <span className="faint"> {f.caption}</span>}
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <span className="warn">{none}</span>
+    );
+  return (
+    <section className="card" aria-labelledby="cm-money-docs">
+      <div className="card-head">
+        <h2 id="cm-money-docs" className="card-title">
+          Billed and collected — the papers
+        </h2>
+      </div>
+      <p className="faint">From Accounts Receivable and Collections, so the approvers can see the order was paid.</p>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Invoice</th>
+              <th>Status</th>
+              <th>Invoice copies</th>
+            </tr>
+          </thead>
+          <tbody>
+            {docs.invoices.map((i) => (
+              <tr key={i.id}>
+                <td>
+                  <Link to={`/g-fin/ar/${i.id}`} className="mono">
+                    {i.number}
+                  </Link>
+                  {i.siNumber && <div className="faint">SI {i.siNumber}</div>}
+                  <div className="faint">{formatDate(i.invoiceDate)}</div>
+                </td>
+                <td>
+                  <StatusBadge status={i.status} />
+                </td>
+                <td>{list(i.files, 'No invoice copy attached')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Collection</th>
+              <th className="right">Received</th>
+              <th>EWT and its 2307</th>
+              <th>OR, cheque, deposit slip</th>
+            </tr>
+          </thead>
+          <tbody>
+            {docs.collections.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="faint">
+                  No collection recorded yet.
+                </td>
+              </tr>
+            ) : (
+              docs.collections.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    <Link to={`/g-fin/payments/${c.id}`} className="mono">
+                      {c.orNumber ? `OR ${c.orNumber}` : c.number}
+                    </Link>
+                    <div className="faint">
+                      {formatDate(c.paymentDate)} · {c.invoices.join(', ')}
+                      {c.reference ? ` · ${c.reference}` : ''}
+                    </div>
+                    {!c.cleared && <div className="warn">Not yet cleared</div>}
+                  </td>
+                  <td className="right mono">{formatMoney(c.amount)}</td>
+                  <td>
+                    {c.ewtWithheld > 0 ? (
+                      <>
+                        <div className="mono">{formatMoney(c.ewtWithheld)}</div>
+                        {c.certificate ? (
+                          <div className="faint">2307 {c.certificate.number ?? ''} received {formatDate(c.certificate.at)}</div>
+                        ) : (
+                          <div className="faint">2307 still to come — does not hold the commission</div>
+                        )}
+                        {c.certificateFiles.length > 0 && list(c.certificateFiles, '')}
+                      </>
+                    ) : (
+                      <span className="faint">none withheld</span>
+                    )}
+                  </td>
+                  <td>{list(c.files, 'Nothing attached')}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export function CommissionPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
   const { can } = useAuth();
   const confirm = useConfirm();
-  const [row, setRow] = useState<CommissionDetail | null>(null);
+  const [row, setRow] = useState<(CommissionDetail & { moneyDocs?: MoneyDocsData }) | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [reload, setReload] = useState(0);
   const [paying, setPaying] = useState(false);
@@ -1087,6 +1257,8 @@ export function CommissionPage() {
             </table>
           </div>
         </section>
+
+        {row.moneyDocs && <MoneyDocs docs={row.moneyDocs} />}
 
         <Attachments
           entityType="commission_request"

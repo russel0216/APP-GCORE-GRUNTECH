@@ -8,6 +8,7 @@ import { can, canEditRecord, type ResolvedUser } from '../permissions/resolve';
 import { audit } from '../shared/audit';
 import { nextNumber } from '../shared/numbering';
 import { notify } from '../shared/notifications';
+import { onInvoicesCollected } from '../shared/collectionEvents';
 import {
   approvalSlots,
   cancelOpenRequest,
@@ -23,7 +24,7 @@ import {
   submitForApproval,
   type ApprovalOutcome,
 } from '../shared/approvals';
-import { registerAttachmentGuard, deleteAttachmentsOf } from '../shared/attachments';
+import { registerAttachmentGuard, registerAttachmentReader, deleteAttachmentsOf } from '../shared/attachments';
 import { attachedFiles, withAttachments } from '../shared/pdfAttachments';
 import { registerSearch } from '../shared/search';
 import { renderDocument, formatAmount, formatDate, formatMoney, formatShortDate, statusLabel, companyCurrency, type PdfSection, type Signatory } from '../shared/pdf';
@@ -97,10 +98,9 @@ type RequestRow = Prisma.CommissionRequestGetPayload<{ include: typeof requestIn
  * the lines' cost — the order's own arithmetic), the collection (each live
  * invoice, what was settled on it, the official receipts, the latest day),
  * whether it is FULLY collected, the project built from its quotation, and
- * the people involved. `collected` counts what the customer settled on each
- * invoice plus the EWT it withheld at source — the withheld part is paid to
- * the government on our account, not lost (Phase 7: invoiced ≠ collectible,
- * but EWT is never short-paid).
+ * the people involved. `collected` is what the customer paid on each
+ * invoice plus the EWT withheld on a paid one — the commission is never
+ * reduced by EWT, nor held for its 2307 (2026-12-02).
  */
 export async function orderSource(salesOrderId: string) {
   const order = await prisma.salesOrder.findUnique({
@@ -161,6 +161,11 @@ export async function orderSource(salesOrderId: string) {
   const totals = quotationTotals({ lines: order.lines, discountPct: order.discountPct, vatRate: order.vatRate, vatInclusive: order.vatInclusive });
   const net = orderNet(order);
   const invoiced = cents(invoices.reduce((s, i) => s + num(i.grossAmount), 0));
+  // The money received PLUS the EWT the customer withheld on a paid invoice
+  // (2026-12-02, the owner's call: "do not affect the commission by EWT —
+  // once collected with EWT they don't wait for it"). A PAID invoice is fully
+  // collected the moment its collection states the EWT; the BIR 2307 is never
+  // waited for, and no second commission is filed for the EWT.
   const collected = cents(invoices.reduce((s, i) => s + num(i.amountCollected) + (i.status === 'PAID' ? num(i.ewtAmount) : 0), 0));
   const collections = invoices.flatMap((i) => i.allocations.map((a) => ({ invoice: i.number, ...a.payment, amount: num(a.amount) })));
   const orNumbers = [...new Set(collections.map((c) => c.orNumber).filter((x): x is string => !!x))];
@@ -402,6 +407,110 @@ registerAttachmentGuard(
   },
 );
 
+// ── The money's papers, for the approvers (2026-12-02) ──────────────────────
+
+/**
+ * Where the commission's order was billed and collected — the owner's call:
+ * "what is attached in Accounts Receivable and Collections should be visible
+ * on the commission, so the approver knows it is already paid". Its invoices
+ * (the issued and countered copies, and the invoice request's papers behind
+ * each), and every customer collection on them (the OR, cheque and deposit
+ * slip, and the scanned BIR 2307). Read only, never copied.
+ */
+async function moneyDocsOf(salesOrderId: string) {
+  const invoices = await orderInvoices(prisma, [salesOrderId]);
+  const invoiceIds = invoices.map((i) => i.id);
+  const [requests, allocations] = await Promise.all([
+    prisma.invoiceRequest.findMany({ where: { invoiceId: { in: invoiceIds } }, select: { id: true, number: true, invoiceId: true } }),
+    prisma.paymentAllocation.findMany({
+      where: { invoiceId: { in: invoiceIds }, payment: { kind: 'RECEIPT' } },
+      select: { invoiceId: true, amount: true, ewtWithheld: true, payment: { select: { id: true, number: true, orNumber: true, paymentDate: true, method: true, reference: true, clearedAt: true, ewtCertificateNo: true, ewtCertificateAt: true } } },
+    }),
+  ]);
+  const paymentIds = [...new Set(allocations.map((a) => a.payment.id))];
+  const files = await prisma.attachment.findMany({
+    where: {
+      OR: [
+        { entityType: 'invoice', entityId: { in: invoiceIds } },
+        { entityType: 'invoice_request', entityId: { in: requests.map((r) => r.id) } },
+        { entityType: 'payment', entityId: { in: paymentIds } },
+        { entityType: 'payment_ewt', entityId: { in: paymentIds } },
+      ],
+    },
+    orderBy: { uploadedAt: 'asc' },
+    select: { id: true, entityType: true, entityId: true, fileName: true, mimeType: true, size: true, caption: true, uploadedAt: true },
+  });
+  const of = (type: string, id: string) =>
+    files.filter((f) => f.entityType === type && f.entityId === id).map(({ entityType: _t, entityId: _e, ...f }) => f);
+  return {
+    invoices: invoices.map((i) => ({
+      id: i.id,
+      number: i.number,
+      siNumber: i.siNumber,
+      status: i.status,
+      invoiceDate: i.invoiceDate,
+      // The request's papers are copied onto its invoice when it is raised
+      // (2026-12-02); before that, they are read off the request itself.
+      files: (() => {
+        const own = of('invoice', i.id);
+        const fromRequests = requests
+          .filter((r) => r.invoiceId === i.id && !own.some((f) => f.caption?.startsWith(`From invoice request ${r.number}`)))
+          .flatMap((r) => of('invoice_request', r.id).map((f) => ({ ...f, caption: f.caption ?? `From invoice request ${r.number}` })));
+        return [...own, ...fromRequests];
+      })(),
+    })),
+    collections: paymentIds.map((pid) => {
+      const mine = allocations.filter((a) => a.payment.id === pid);
+      const p = mine[0].payment;
+      return {
+        id: p.id,
+        number: p.number,
+        orNumber: p.orNumber,
+        paymentDate: p.paymentDate,
+        method: p.method,
+        reference: p.reference,
+        cleared: !!p.clearedAt,
+        amount: cents(mine.reduce((t, a) => t + num(a.amount), 0)),
+        ewtWithheld: cents(mine.reduce((t, a) => t + (a.ewtWithheld == null ? 0 : num(a.ewtWithheld)), 0)),
+        certificate: p.ewtCertificateAt ? { number: p.ewtCertificateNo, at: p.ewtCertificateAt } : null,
+        invoices: [...new Set(mine.map((a) => invoices.find((i) => i.id === a.invoiceId)?.number).filter(Boolean))],
+        files: of('payment', p.id),
+        certificateFiles: of('payment_ewt', p.id),
+      };
+    }),
+  };
+}
+
+/** The commissions standing on an invoice's orders, for the read door below. */
+async function commissionsOnInvoices(invoiceIds: string[]) {
+  const [direct, parts] = await Promise.all([
+    prisma.invoice.findMany({ where: { id: { in: invoiceIds } }, select: { salesOrderId: true } }),
+    prisma.invoicePart.findMany({ where: { invoiceId: { in: invoiceIds } }, select: { salesOrderId: true } }),
+  ]);
+  const orderIds = [...new Set([...direct.map((d) => d.salesOrderId), ...parts.map((p) => p.salesOrderId)].filter((x): x is string => !!x))];
+  if (!orderIds.length) return [];
+  return prisma.commissionRequest.findMany({
+    where: { salesOrderId: { in: orderIds }, status: { not: 'CANCELLED' } },
+    select: { id: true, requestedById: true, shares: { select: { userId: true } } },
+  });
+}
+const readsAny = async (user: ResolvedUser, rows: Awaited<ReturnType<typeof commissionsOnInvoices>>) => {
+  for (const r of rows) if (await mayRead(user, r)) return true;
+  return false;
+};
+// Whoever reads (or decides) a commission opens the papers it stands on.
+registerAttachmentReader('invoice', async (user, id) => readsAny(user, await commissionsOnInvoices([id])));
+registerAttachmentReader('invoice_request', async (user, id) => {
+  const r = await prisma.invoiceRequest.findUnique({ where: { id }, select: { invoiceId: true } });
+  return !!r?.invoiceId && readsAny(user, await commissionsOnInvoices([r.invoiceId]));
+});
+const paymentReader = async (user: ResolvedUser, id: string) => {
+  const allocs = await prisma.paymentAllocation.findMany({ where: { paymentId: id, invoiceId: { not: null } }, select: { invoiceId: true } });
+  return allocs.length > 0 && readsAny(user, await commissionsOnInvoices(allocs.map((a) => a.invoiceId!)));
+};
+registerAttachmentReader('payment', paymentReader);
+registerAttachmentReader('payment_ewt', paymentReader);
+
 // ── List ─────────────────────────────────────────────────────────────────────
 
 /** The list's where-builder — the register, its cards and its paper read it. */
@@ -566,6 +675,86 @@ commissionRoutes.get(
   }),
 );
 
+/**
+ * Orders ready for a commission (2026-12-02, the owner's call: "after the
+ * sales order, the invoice and the completed collection, sales should be
+ * notified that they can now file the commission"): ISSUED, no standing
+ * request, a paid invoice on it, and `orderSource` finding no problem —
+ * fully invoiced and every invoice collected. `who` narrows to the orders a
+ * person booked or whose quotation they own.
+ */
+export async function ordersReadyToFile(opts: { who?: string; orderIds?: string[]; q?: string; take?: number } = {}) {
+  const and: Prisma.SalesOrderWhereInput[] = [
+    { status: 'ISSUED' },
+    { commissionRequests: { none: { status: { in: STANDING } } } },
+    { OR: [{ invoices: { some: { status: 'PAID' } } }, { invoiceParts: { some: { invoice: { status: 'PAID' } } } }] },
+  ];
+  if (opts.who) and.push({ OR: [{ ownerId: opts.who }, { quotation: { ownerId: opts.who } }] });
+  if (opts.orderIds) and.push({ id: { in: opts.orderIds } });
+  if (opts.q) and.push({ OR: [{ number: { contains: opts.q, mode: 'insensitive' } }, { customer: { name: { contains: opts.q, mode: 'insensitive' } } }] });
+  const candidates = await prisma.salesOrder.findMany({
+    where: { AND: and },
+    orderBy: { orderDate: 'desc' },
+    take: 100,
+    select: { id: true, number: true, orderDate: true, total: true, ownerId: true, customer: { select: { name: true } }, quotation: { select: { ownerId: true } } },
+  });
+  const out: { id: string; number: string; orderDate: Date; customer: string; total: number; ownerId: string; quotationOwnerId: string; collectedOn: Date | null }[] = [];
+  for (const o of candidates) {
+    const src = await orderSource(o.id);
+    if (src.problem) continue;
+    out.push({ id: o.id, number: o.number, orderDate: o.orderDate, customer: o.customer.name, total: num(o.total), ownerId: o.ownerId, quotationOwnerId: o.quotation.ownerId, collectedOn: src.collectedOn });
+    if (out.length >= (opts.take ?? 50)) break;
+  }
+  return out;
+}
+
+/** Where "file the commission" opens for an order. */
+const FILE_LINK = (salesOrderId: string) => `/g-fin/commissions/new?salesOrder=${salesOrderId}`;
+
+/**
+ * A collection just settled invoices: tell whoever booked each order it now
+ * fully collects — and the quotation's owner — that its commission may be
+ * filed. Once per order (a bell already pointing there is not sent again).
+ */
+onInvoicesCollected(async (invoiceIds) => {
+  const [direct, parts] = await Promise.all([
+    prisma.invoice.findMany({ where: { id: { in: invoiceIds }, status: 'PAID', salesOrderId: { not: null } }, select: { salesOrderId: true } }),
+    prisma.invoicePart.findMany({ where: { invoiceId: { in: invoiceIds }, invoice: { status: 'PAID' } }, select: { salesOrderId: true } }),
+  ]);
+  const orderIds = [...new Set([...direct.map((d) => d.salesOrderId!), ...parts.map((p) => p.salesOrderId)])];
+  if (!orderIds.length) return;
+  for (const o of await ordersReadyToFile({ orderIds })) {
+    const link = FILE_LINK(o.id);
+    const told = await prisma.notification.findFirst({ where: { link }, select: { id: true } });
+    if (told) continue;
+    const people = [...new Set([o.ownerId, o.quotationOwnerId])];
+    await notify(
+      people.map((userId) => ({
+        userId,
+        type: 'system' as const,
+        title: `${o.number} is fully collected — file its commission`,
+        body: `${o.customer} has paid every invoice on ${o.number}. You may now file the commission request.`,
+        link,
+      })),
+    );
+    await audit({ entityType: 'sales_order', entityId: o.id, action: 'UPDATED', summary: `${o.number} fully collected — told ${people.length === 1 ? 'its salesperson' : 'its salesperson and the quotation’s owner'} the commission may be filed` });
+  }
+});
+
+/** My Work's rows: my orders fully collected and waiting for their commission request. */
+export async function commissionsToFile(me: ResolvedUser) {
+  if (!(me.isSuperAdmin || can(me, 'gfin.commissions.create'))) return [];
+  const rows = await ordersReadyToFile({ who: me.id, take: 10 });
+  return rows.map((o) => ({
+    id: o.id,
+    kind: DOC,
+    title: `File the commission for ${o.number}`,
+    subtitle: `${o.customer} · fully collected${o.collectedOn ? ` on ${formatShortDate(o.collectedOn)}` : ''}`,
+    when: o.collectedOn ?? undefined,
+    link: FILE_LINK(o.id),
+  }));
+}
+
 /** Fully collected issued orders the caller may raise a commission on, with none standing. Above `/:id`. */
 commissionRoutes.get(
   '/eligible-orders',
@@ -573,24 +762,10 @@ commissionRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const q = String(req.query.q ?? '').trim();
-    const candidates = await prisma.salesOrder.findMany({
-      where: {
-        status: 'ISSUED',
-        commissionRequests: { none: { status: { in: STANDING } } },
-        // A paid invoice bills it — alone, or with other orders on one S.I.; `orderSource` decides the rest.
-        OR: [{ invoices: { some: { status: 'PAID' } } }, { invoiceParts: { some: { invoice: { status: 'PAID' } } } }],
-        ...(q ? { OR: [{ number: { contains: q, mode: 'insensitive' } }, { customer: { name: { contains: q, mode: 'insensitive' } } }] } : {}),
-      },
-      orderBy: { orderDate: 'desc' },
-      take: 100,
-      select: { id: true, number: true, orderDate: true, total: true, vatAmount: true, customer: { select: { name: true } } },
-    });
     const out = [];
-    for (const o of candidates) {
-      // Fully invoiced, every invoice paid, none collected in SCORO — the one reading.
-      if ((await orderSource(o.id)).problem) continue;
+    for (const o of await ordersReadyToFile({ q: q || undefined, take: 100 })) {
       if (!(await mayRaiseCommission(me, o.id))) continue;
-      out.push({ id: o.id, number: o.number, orderDate: o.orderDate, customer: o.customer.name, total: num(o.total) });
+      out.push({ id: o.id, number: o.number, orderDate: o.orderDate, customer: o.customer, total: o.total, collectedOn: o.collectedOn });
       if (out.length >= 50) break;
     }
     res.json(out);
@@ -643,7 +818,7 @@ commissionRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const row = await loadVisible(me, req.params.id, res.locals.deciderOnly === true);
-    res.json(await present(me, row));
+    res.json({ ...(await present(me, row)), moneyDocs: await moneyDocsOf(row.salesOrderId) });
   }),
 );
 
@@ -1014,7 +1189,7 @@ export async function settleCommission(approval: ApprovalRequest, outcome: Appro
   const payers = (await usersHolding('gfin.ap.create')).filter((id) => id !== row.requestedById);
   await notify([
     { userId: row.requestedById, type: 'system', title: `${row.number} approved`, body: 'Finance pays it next.', link: COMMISSION_LINK(row.id) },
-    ...payers.map((userId) => ({ userId, type: 'system' as const, title: `Commission ${row.number} is ready to pay`, body: 'Approved by the Finance Manager and the CEO / President.', link: COMMISSION_LINK(row.id) })),
+    ...payers.map((userId) => ({ userId, type: 'system' as const, title: `Commission ${row.number} is ready to pay`, body: 'Every step of its route has approved it.', link: COMMISSION_LINK(row.id) })),
   ]);
 }
 onApprovalSettled(DOC, settleCommission);

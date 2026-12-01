@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { nextNumber } from './numbering';
-import { cents, num, taxBreakdown, currentRates } from './finance';
+import { cents, num, taxBreakdown, INVOICE_EWT_RATE } from './finance';
 import { termsLabel } from './receivables';
 import { formatMoney, companyCurrency } from './pdf';
 import { badRequest } from '../http/kit';
@@ -53,9 +53,10 @@ export async function createInvoiceFromBilling(
   const number = await nextNumber('invoice', tx);
   // The billing's figures are carried; only the withholding rate may differ,
   // and then EWT is withheld again on the same gross.
+  const ewtRate = header.ewtRate ?? INVOICE_EWT_RATE;
   const ewt =
-    header.ewtRate != null && Math.abs(header.ewtRate - num(billing.ewtRate)) > 0.00005
-      ? taxBreakdown(num(billing.grossAmount), num(billing.vatRate), header.ewtRate)
+    Math.abs(ewtRate - num(billing.ewtRate)) > 0.00005
+      ? taxBreakdown(num(billing.grossAmount), num(billing.vatRate), ewtRate)
       : null;
   const created = await tx.invoice.create({
     data: {
@@ -209,9 +210,8 @@ export async function createInvoiceFromOrders(
   for (const p of [...parts].sort((a, b) => a.order.id.localeCompare(b.order.id))) {
     await assertOrderLeft(tx, { id: p.order.id, number: p.order.number, net: orderNet(p.order) }, p.gross);
   }
-  const rates = await currentRates(tx);
   const gross = cents(parts.reduce((s, p) => s + p.gross, 0));
-  const tax = taxBreakdown(gross, num(parts[0].order.vatRate), header.ewtRate ?? rates.ewtRate);
+  const tax = taxBreakdown(gross, num(parts[0].order.vatRate), header.ewtRate ?? INVOICE_EWT_RATE);
   const D = (n: number) => new Prisma.Decimal(n);
   return tx.invoice.create({
     data: {
@@ -285,8 +285,7 @@ export async function createInvoiceFromOrder(
   actorId: string,
 ) {
   await assertOrderLeft(tx, { id: order.id, number: order.number, net: orderNet(order) }, gross);
-  const rates = await currentRates(tx);
-  const tax = taxBreakdown(gross, num(order.vatRate), header.ewtRate ?? rates.ewtRate);
+  const tax = taxBreakdown(gross, num(order.vatRate), header.ewtRate ?? INVOICE_EWT_RATE);
   const D = (n: number) => new Prisma.Decimal(n);
   return tx.invoice.create({
     data: {

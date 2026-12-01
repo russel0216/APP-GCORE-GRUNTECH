@@ -38,6 +38,12 @@ export interface SeedStep {
    * the project has no manager or the manager raised the document.
    */
   roleKey?: string;
+  /**
+   * A named person (2026-12-02, the owner's commission route names Princess
+   * Martinez): the seed makes it a USER step on the active login with this
+   * email; with nobody on file by it, it stays the ROLE step `roleKey` names.
+   */
+  userEmail?: string;
   /** Roles whose holders decide it too (`ApprovalStep.alsoRoleIds`): on a SUPERVISOR step those on the requester's team, on a ROLE step every holder. */
   alsoRoleKeys?: string[];
 }
@@ -535,15 +541,22 @@ export const WORKFLOWS: WorkflowSeed[] = [
     ],
   },
   {
-    // COMMISSION (2026-10-16, the owner's "Commission Request System":
-    // "Workflow Target: Finance Manager / Admin Approval"): the Finance
-    // Manager, then the CEO / President; a manager may stand in.
+    // COMMISSION (2026-12-02, the owner's call: "Princess Martinez, Team
+    // Leader, Dina Gasiong, then Carter Gasiong; if Carter Gasiong files —
+    // Princess, then Dina"). Princess checks the collection first (a named
+    // person, else the Finance Officer role); the filer's Team Leader; the
+    // Finance Manager; the CEO / President. A commission is a money document
+    // (`MONEY_DOCUMENTS`), so the CEO's own goes to Princess and the Finance
+    // Manager alone. The route before (Finance Manager › CEO) is RETIRED.
     documentType: 'commission',
-    name: 'Commission — finance manager, CEO / President',
+    name: 'Commission — collection check, team leader, finance manager, CEO / President',
+    preparerSigns: true,
     standIns: true,
     steps: [
-      { sequence: 1, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
-      { sequence: 2, name: 'CEO / President', approverType: 'ROLE', roleKey: 'ceo' },
+      { sequence: 1, name: 'Collection check (Princess Martinez)', approverType: 'ROLE', roleKey: 'finance', userEmail: 'princessmartinez@gruntechnology.com' },
+      { sequence: 2, name: 'Team Leader', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
+      { sequence: 3, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+      { sequence: 4, name: 'CEO / President', approverType: 'ROLE', roleKey: 'ceo' },
     ],
   },
   {
