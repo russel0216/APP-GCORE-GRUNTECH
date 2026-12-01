@@ -54,6 +54,7 @@ import { replaceRolesWithChart } from '../src/shared/rolesFromChart';
 import { applyRoleRev1, refreshUserTitle } from '../src/shared/roleRev1';
 import { applyMoneyRoutes } from '../src/shared/moneyRoutes';
 import { seedSharedPosts } from '../src/shared/teamPosts';
+import { handOverUitPosts } from '../src/shared/uitPostsHandover';
 import { dropOverrides } from '../src/shared/overridesDrop';
 import { applyEmployeeNumberList } from '../src/shared/employeeNumbersFromList';
 import { applyHrAccess } from '../src/shared/hrAccess';
@@ -1424,6 +1425,14 @@ async function main() {
     const attached = await attachCostingOnce(AMHERST_RO_COSTING);
     if (attached?.done) console.log(`  ✓ ${AMHERST_RO_COSTING.costingNumber}: ${attached.summary}`);
     else if (attached) console.log(`  · ${AMHERST_RO_COSTING.costingNumber} attach waits: ${attached.reason}`);
+  }
+
+  // ── UIT's posts to Ricardo Martinez and Salvador Ugaban (2026-12-01) ──
+  // Once (shared/uitPostsHandover.ts): Brian Jay Torres resigned.
+  {
+    const uit = await handOverUitPosts();
+    if (uit?.done) console.log(`  ✓ ${uit.summary}`);
+    else if (uit) console.log(`  · UIT posts handover waits: ${uit.reason}`);
   }
 
   // ── "Who added it", for Edit Own (2026-10-18) ─────────────────────────────

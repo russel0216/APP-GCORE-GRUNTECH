@@ -494,6 +494,15 @@ async function stepHolders(
       // their reports waiting on a login nobody uses).
       const supervisorId = await activeSupervisor(requesterId, tx);
       let base: string[];
+      // A "Reports to" who is deactivated (resigned) while the team's Team
+      // Leader post names who stands in (2026-12-01, the owner's call: Brian
+      // Jay Torres's people go to Ricardo Martinez or Salvador Ugaban, not up
+      // to the CEO): the post's people decide, until a new "Reports to" is set.
+      const direct = await tx.user.findUnique({ where: { id: requesterId }, select: { supervisor: { select: { isActive: true } } } });
+      const standIn =
+        direct?.supervisor && !direct.supervisor.isActive
+          ? await teamPostHolders('team_leader', ctx.teamId ?? (await teamOfRequester(requesterId, tx)), requesterId, tx)
+          : null;
       // A step naming a TEAM_FIRST role (Team Leader) goes to the holders on
       // the requester's own team before their "Reports to" (2026-10-17, the
       // owner's call: "always the Team Leader" — a welder reports to a Project
@@ -508,9 +517,10 @@ async function stepHolders(
       // a Project Lead or an engineer still go to the team's leader. A
       // document FOR another team (`ctx.teamId`) keeps that team's leader.
       const managerDecides =
-        !!supervisorId && !ctx.teamId && !!step.roleId && (await managerAtLevelOf(supervisorId, step.roleId, tx));
+        !standIn && !!supervisorId && !ctx.teamId && !!step.roleId && (await managerAtLevelOf(supervisorId, step.roleId, tx));
       const onTeam = step.roleId && !managerDecides ? await teamFirstHolders(step.roleId, requesterId, tx, ctx.teamId) : [];
-      if (onTeam.length) base = onTeam;
+      if (standIn) base = standIn;
+      else if (onTeam.length) base = onTeam;
       else if (supervisorId) {
         // A role that ALSO reports to other roles (Admin › Roles › Hierarchy,
         // 2026-10-20 — the Warehouse Supervisor to both Purchasing Managers)
