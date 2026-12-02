@@ -9229,6 +9229,21 @@ commission. Where this section and an older one disagree, this one holds.
   page's "Billed and collected — the papers" card (`MoneyDocs`).
 - verify-finance pins it.
 
+- **The invoice request goes to Princess alone, who types the BIR numbers**
+  (2026-12-02, the owner's call: "step 2 do not need — Princess creates and
+  encodes the Sales Invoice"). Seeded "Invoice request — collection (Princess
+  Martinez)": one USER step (her login, `userEmail`; without it the
+  `credit_collection` role), `standIns`; "Invoice request — back support" is
+  RETIRED (a request pending on it finishes there). While it waits on her,
+  `PUT /invoice-requests/:id/numbers { siNumber, drNumber }` — whoever may
+  decide it (`mayDecide`), A/R's Edit All or a super admin; the SI through
+  `assertSiNumberFree`; audited — on the page's "BIR numbers" card
+  (`canEnterNumbers`). `InvoiceRequest.drNumber` and `Invoice.drNumber` are
+  new; approval carries both onto the draft invoice (the A/R page and the
+  Sales Invoice paper show "DR no.") and fills the sales order's SI / DR where
+  blank. The requester's form no longer asks a reserved SI. verify-finance
+  pins it.
+
 ## Invoice Requests: from progress billing to A/R (2026-10-15)
 
 The owner's call: "below the progress report build the Progress billing;

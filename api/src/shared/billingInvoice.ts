@@ -32,6 +32,8 @@ export interface BillingInvoiceHeader {
   salesOrderId?: string | null;
   /** The printed sales invoice number, when it is already known. */
   siNumber?: string | null;
+  /** The BIR-printed delivery receipt number, when known (2026-12-02). */
+  drNumber?: string | null;
   /** The withholding rate when it differs from the source's (editable, 2026-10-16). */
   ewtRate?: number | null;
 }
@@ -73,6 +75,7 @@ export async function createInvoiceFromBilling(
       terms: header.terms ?? termsLabel(header.termsDays),
       poReference: header.poReference || null,
       siNumber: header.siNumber || null,
+      drNumber: header.drNumber || null,
       // Carried, not recomputed.
       grossAmount: billing.grossAmount,
       vatRate: billing.vatRate,
@@ -227,6 +230,7 @@ export async function createInvoiceFromOrders(
       terms: header.terms ?? termsLabel(header.termsDays),
       poReference: header.poReference || null,
       siNumber: header.siNumber || null,
+      drNumber: header.drNumber || null,
       grossAmount: D(tax.grossAmount),
       vatRate: D(tax.vatRate),
       vatAmount: D(tax.vatAmount),
@@ -301,6 +305,7 @@ export async function createInvoiceFromOrder(
       terms: header.terms ?? termsLabel(header.termsDays),
       poReference: header.poReference || null,
       siNumber: header.siNumber || null,
+      drNumber: header.drNumber || null,
       grossAmount: D(tax.grossAmount),
       vatRate: D(tax.vatRate),
       vatAmount: D(tax.vatAmount),

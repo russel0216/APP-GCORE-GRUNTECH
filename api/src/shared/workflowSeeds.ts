@@ -227,10 +227,17 @@ export const WORKFLOWS: WorkflowSeed[] = [
     // invoiced against the sales order; Back Support processes it — the one
     // on the requester's team (TEAM_SCOPED_ROLES) — and its approval raises
     // the draft invoice in Accounts Receivable.
+    // 2026-12-02, the owner's call: Princess Martinez approves it and types
+    // the BIR-printed SI and DR numbers as she does — she is the one who
+    // encodes the sales invoice. Back Support no longer stands in between
+    // (that route is retired). Her login is named; without it, Credit and
+    // Collection.
     documentType: 'invoice_request',
-    name: 'Invoice request — back support',
+    name: 'Invoice request — collection (Princess Martinez)',
     standIns: true,
-    steps: [{ sequence: 1, name: 'Back Support', approverType: 'ROLE', roleKey: 'back_support' }],
+    steps: [
+      { sequence: 1, name: 'Collection (Princess Martinez)', approverType: 'ROLE', roleKey: 'credit_collection', userEmail: 'princessmartinez@gruntechnology.com' },
+    ],
   },
   {
     // CAD J.O. (2026-10-16, the owner's sample: "Initial status: TL Approval"):

@@ -389,6 +389,7 @@ async function main() {
     // The commission takes the owner's four signatures (2026-12-02):
     // Princess Martinez, the Team Leader, the Finance Manager, the CEO.
     'Commission — finance manager, CEO / President',
+    'Invoice request — back support',
   ];
   for (const name of RETIRED) {
     const stale = await prisma.approvalWorkflow.findFirst({ where: { name, isActive: true } });

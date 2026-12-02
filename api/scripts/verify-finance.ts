@@ -5280,6 +5280,7 @@ async function main() {
     const irSeller = await makeUser('ZZ IR Seller', 'irseller@verifyf.local', ['sales']);
     const irStranger = await makeUser('ZZ IR Other Seller', 'irother@verifyf.local', ['sales']);
     const irSupport = await makeUser('ZZ IR Back Support', 'irsupport@verifyf.local', ['back_support']);
+    const irCollect = await makeUser('ZZ IR Collection', 'ircollect@verifyf.local', ['credit_collection']);
     const irQuote = await prisma.quotation.create({
       data: { number: `${TAG}-Q-IR1`, customerId: customer.id, ownerId: irSeller.id, subject: `${TAG} IR PROJECT` },
     });
@@ -5424,19 +5425,36 @@ async function main() {
     });
     const supportApprovers = irReq ? await approversForStep(irReq.workflow!.steps[0], irSeller.id, prisma, {}) : [];
     check(
-      'submitted, it goes to Back Support',
-      irSubmit.status === 200 && irSubmit.body.status === 'PENDING_APPROVAL' && irReq?.workflow?.steps.map((st) => st.name).join(',') === 'Back Support' && supportApprovers.includes(irSupport.id),
+      'submitted, it goes to Collection (Princess Martinez)',
+      irSubmit.status === 200 && irSubmit.body.status === 'PENDING_APPROVAL' && irReq?.workflow?.steps.map((st) => st.name).join(',') === 'Collection (Princess Martinez)' && supportApprovers.includes(irCollect.id),
       `${irSubmit.status} ${irSubmit.body.status} ${irReq?.workflow?.steps.map((st) => st.name)}`,
     );
     const irWithdraw = await seller('POST', `/invoice-requests/${irId}/withdraw`);
     const irResubmit = await seller('POST', `/invoice-requests/${irId}/submit`);
     check('pulled back it is a draft, and it is sent again', irWithdraw.body.status === 'DRAFT' && irResubmit.body.status === 'PENDING_APPROVAL', `${irWithdraw.status} ${irResubmit.status}`);
     const irOpen = await prisma.approvalRequest.findFirstOrThrow({ where: { documentType: 'invoice_request', documentId: irId, status: 'PENDING' } });
-    await act({ requestId: irOpen.id, userId: irSupport.id, action: 'APPROVED' });
+    // Princess types the BIR-printed SI and DR numbers while it waits on her (2026-12-02).
+    const sellerNumbers = await seller('PUT', `/invoice-requests/${irId}/numbers`, { drNumber: `${TAG}-DR-IR` });
+    const shownToApprover = await as(irCollect)('GET', `/invoice-requests/${irId}`);
+    const approverNumbers = await as(irCollect)('PUT', `/invoice-requests/${irId}/numbers`, { drNumber: `${TAG}-DR-IR` });
+    check(
+      'the approver types the BIR SI and DR numbers while it waits (the requester may not)',
+      sellerNumbers.status === 403 && shownToApprover.body.canEnterNumbers === true && approverNumbers.status === 200 &&
+        approverNumbers.body.drNumber === `${TAG}-DR-IR` && approverNumbers.body.siNumber === reservedSi,
+      `${sellerNumbers.status} ${shownToApprover.body.canEnterNumbers} ${approverNumbers.status} ${approverNumbers.body.drNumber} ${approverNumbers.body.siNumber}`,
+    );
+    await act({ requestId: irOpen.id, userId: irCollect.id, action: 'APPROVED' });
     const irDone = await prisma.invoiceRequest.findUniqueOrThrow({ where: { id: irId }, include: { invoice: true } });
+    const irOrderNumbers = await prisma.salesOrder.findUniqueOrThrow({ where: { id: irOrder.id }, select: { siNumber: true, drNumber: true } });
+    check(
+      'approved, the DR number goes onto the invoice and fills the sales order’s blank SI and DR',
+      irDone.invoice?.drNumber === `${TAG}-DR-IR` && irOrderNumbers.drNumber === `${TAG}-DR-IR` && irOrderNumbers.siNumber === reservedSi,
+      `${irDone.invoice?.drNumber} ${irOrderNumbers.drNumber} ${irOrderNumbers.siNumber}`,
+    );
+    await prisma.salesOrder.update({ where: { id: irOrder.id }, data: { siNumber: null, drNumber: null } });
     const irB1After = await prisma.progressBilling.findUniqueOrThrow({ where: { id: irB1.id } });
     check(
-      'Back Support’s approval raises ONE draft invoice on the order, with its PO, terms and the billing’s money, and the billing is invoiced',
+      'Approval raises ONE draft invoice on the order, with its PO, terms and the billing’s money, and the billing is invoiced',
       irDone.status === 'APPROVED' &&
         irDone.invoice?.status === 'DRAFT' &&
         irDone.invoice.salesOrderId === irOrder.id &&
@@ -5538,7 +5556,7 @@ async function main() {
       await seller('DELETE', `/invoice-requests/${restOfA2.body.id}`);
       const bSubmit = await seller('POST', `/invoice-requests/${batch.body.id}/submit`);
       const bOpen = await prisma.approvalRequest.findFirstOrThrow({ where: { documentType: 'invoice_request', documentId: String(batch.body.id), status: 'PENDING' } });
-      await act({ requestId: bOpen.id, userId: irSupport.id, action: 'APPROVED' });
+      await act({ requestId: bOpen.id, userId: irCollect.id, action: 'APPROVED' });
       const bDone = await prisma.invoiceRequest.findUniqueOrThrow({
         where: { id: String(batch.body.id) },
         include: { invoice: { include: { lines: { orderBy: { sortOrder: 'asc' } }, parts: { orderBy: { sortOrder: 'asc' } } } } },
@@ -5632,7 +5650,7 @@ async function main() {
     check('its paper names the order and the line asked for', soPdf.status === 200 && soPdfText.includes(`${TAG}-SO-IR1`) && soPdfText.includes(`${TAG} first delivery`), soPdfText.slice(0, 300));
     const soSubmit = await seller('POST', `/invoice-requests/${soIr.body.id}/submit`);
     const soOpen = await prisma.approvalRequest.findFirst({ where: { documentType: 'invoice_request', documentId: String(soIr.body.id), status: 'PENDING' } });
-    if (soOpen) await act({ requestId: soOpen.id, userId: irSupport.id, action: 'APPROVED' });
+    if (soOpen) await act({ requestId: soOpen.id, userId: irCollect.id, action: 'APPROVED' });
     const soDone = await prisma.invoiceRequest.findUniqueOrThrow({ where: { id: String(soIr.body.id) }, include: { invoice: { include: { lines: true } } } });
     check(
       'Back Support approves it and the draft invoice bills the order: 25,000 at the order’s VAT, one line, the seller credited',

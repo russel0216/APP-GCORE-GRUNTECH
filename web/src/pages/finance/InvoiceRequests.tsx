@@ -16,7 +16,7 @@ import { SearchSelect } from '../../components/SearchSelect';
 /**
  * INVOICE REQUESTS (2026-10-15, the owner's call): an approved progress
  * billing, asked to be invoiced against the project's sales order by the
- * salesperson holding the project or their Team Leader; Back Support approves
+ * salesperson holding the project or their Team Leader; Collection (Princess) approves
  * it on this page's Approval panel (or from My Work), and the approval raises
  * the DRAFT invoice in Accounts Receivable. The API is `/api/invoice-requests`.
  */
@@ -30,7 +30,7 @@ export const REQUEST_TONES: Record<string, Tone> = {
 
 const STATUSES = [
   { value: 'DRAFT', label: 'Draft' },
-  { value: 'PENDING_APPROVAL', label: 'Waiting for Back Support' },
+  { value: 'PENDING_APPROVAL', label: 'Waiting for approval' },
   { value: 'APPROVED', label: 'Approved — invoiced' },
   { value: 'CANCELLED', label: 'Cancelled' },
 ];
@@ -107,7 +107,7 @@ export function InvoiceRequests() {
       sortKey: 'status',
       render: (r) => (
         <>
-          <StatusBadge status={r.status} extra={REQUEST_TONES} label={r.status === 'PENDING_APPROVAL' ? (r.stage ?? 'Back Support') : undefined} />
+          <StatusBadge status={r.status} extra={REQUEST_TONES} label={r.status === 'PENDING_APPROVAL' ? (r.stage ?? 'Pending approval') : undefined} />
           {r.invoice && <div className="faint mono">{r.invoice.number}</div>}
         </>
       ),
@@ -153,7 +153,7 @@ export function InvoiceRequests() {
           return (
             <>
               <Stat
-                label="Waiting for Back Support"
+                label="Waiting for approval"
                 value={String(sum.waiting)}
                 figure
                 accent={sum.waiting > 0 ? 'warn' : undefined}
@@ -231,6 +231,8 @@ export interface InvoiceRequestDetail {
   terms: string;
   poReference: string | null;
   siNumber: string | null;
+  drNumber: string | null;
+  canEnterNumbers: boolean;
   salesperson: Named | null;
   team: { id: string; code: string; name: string } | null;
   notes: string | null;
@@ -351,7 +353,7 @@ export function InvoiceRequestModal({
       const saved = existing
         ? await api.put<InvoiceRequestDetail>(`/invoice-requests/${existing.id}`, body)
         : await api.post<InvoiceRequestDetail>('/invoice-requests', { ...body, progressBillingId: billingId ?? null });
-      toast('ok', existing ? 'Saved' : `${saved.number} raised — submit it to Back Support`);
+      toast('ok', existing ? 'Saved' : `${saved.number} raised — submit it for approval`);
       onSaved(saved);
     } catch (err) {
       setError(err);
@@ -457,20 +459,14 @@ export function InvoiceRequestModal({
             <Field label="Customer P.O." hint="The sales order's, unless typed">
               <input value={form.poReference} onChange={(e) => setForm((f) => ({ ...f, poReference: e.target.value }))} maxLength={120} />
             </Field>
-            <Field label="Invoice date" hint="Blank: the day Back Support approves it">
+            <Field label="Invoice date" hint="Blank: the day it is approved">
               <input type="date" value={form.invoiceDate} onChange={(e) => setForm((f) => ({ ...f, invoiceDate: e.target.value }))} />
             </Field>
           </div>
-          <Field
-            label="Reserved SI no."
-            hint="The BIR printed sales invoice set aside for it — carried to the invoice, which reads “Reserved” until the customer counters it"
-          >
-            <input value={form.siNumber} onChange={(e) => setForm((f) => ({ ...f, siNumber: e.target.value }))} maxLength={40} />
-          </Field>
           <Field label="Payment terms">
             <TermsPicker value={form.termsDays} onChange={(days) => setForm((f) => ({ ...f, termsDays: days }))} />
           </Field>
-          <Field label="Notes for Back Support and finance">
+          <Field label="Notes for finance">
             <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
           </Field>
           <p className="faint">The invoice is credited to you and your team, as the one asking for it.</p>
@@ -518,7 +514,7 @@ export function InvoiceRequestPage() {
     setError(null);
     try {
       await api.post(`/invoice-requests/${id}/submit`);
-      toast('ok', 'Sent to Back Support');
+      toast('ok', 'Sent for approval');
       done();
     } catch (err) {
       setError(err);
@@ -575,7 +571,7 @@ export function InvoiceRequestPage() {
             label: 'Pull back to draft',
             confirm: {
               title: `Pull ${row.number} back?`,
-              body: 'The approval request is withdrawn and Back Support is told. It comes back as a draft to change and send again.',
+              body: 'The approval request is withdrawn and the approver is told. It comes back as a draft to change and send again.',
               confirmLabel: 'Pull it back',
               onConfirm: async () => {
                 await api.post(`/invoice-requests/${row.id}/withdraw`);
@@ -589,7 +585,7 @@ export function InvoiceRequestPage() {
             danger: true,
             confirm: {
               title: `Cancel ${row.number}?`,
-              body: row.status === 'PENDING_APPROVAL' ? 'The approval request is withdrawn with it, and Back Support is told.' : 'Nothing has been decided yet.',
+              body: row.status === 'PENDING_APPROVAL' ? 'The approval request is withdrawn with it, and the approver is told.' : 'Nothing has been decided yet.',
               confirmLabel: 'Cancel request',
               reason: 'required',
               reasonLabel: 'Why? Kept on the request',
@@ -628,11 +624,12 @@ export function InvoiceRequestPage() {
         </div>
       )}
       <DecisionNote documentType="invoice_request" documentId={row.id} reloadToken={reload} />
+      {row.canEnterNumbers && <BirNumbers row={row} onSaved={(r) => setRow(r)} />}
       {!draft && row.status !== 'CANCELLED' && <DocumentApproval documentType="invoice_request" documentId={row.id} reloadToken={reload} />}
 
       <ErrorBox error={error} />
 
-      {draft && <div className="alert info">A draft. Back Support's approval raises the draft invoice in Accounts Receivable.</div>}
+      {draft && <div className="alert info">A draft. Once approved — the SI and DR numbers typed by Collection — the draft invoice is raised in Accounts Receivable.</div>}
       {row.status === 'APPROVED' && row.invoice && (
         <div className="alert ok">
           Approved{row.approvedAt ? ` on ${formatDate(row.approvedAt)}` : ''} — draft invoice {row.invoice.number} raised in Accounts Receivable
@@ -681,8 +678,10 @@ export function InvoiceRequestPage() {
               </dd>
               <dt>Customer P.O.</dt>
               <dd>{row.poReference ?? '—'}</dd>
-              <dt>Reserved SI no.</dt>
-              <dd>{row.siNumber ? <span className="mono">{row.siNumber}</span> : <span className="faint">None reserved</span>}</dd>
+              <dt>SI no. (BIR)</dt>
+              <dd>{row.siNumber ? <span className="mono">{row.siNumber}</span> : <span className="faint">Typed on approval</span>}</dd>
+              <dt>DR no. (BIR)</dt>
+              <dd>{row.drNumber ? <span className="mono">{row.drNumber}</span> : <span className="faint">Typed on approval</span>}</dd>
               <dt>Payment terms</dt>
               <dd>{row.terms || '—'}</dd>
               <dt>Invoice date</dt>
@@ -782,7 +781,7 @@ export function InvoiceRequestPage() {
         <Attachments
           entityType="invoice_request"
           entityId={row.id}
-          hint={draft ? 'The customer’s PO, an acceptance — printed behind the request.' : 'What Back Support was sent. Files change only on a draft.'}
+          hint={draft ? 'The customer’s PO, an acceptance — printed behind the request.' : 'What the approver was sent. Files change only on a draft.'}
           canEdit={!!row.canEdit}
         />
       </div>
@@ -800,5 +799,52 @@ export function InvoiceRequestPage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The BIR-printed SI and DR numbers (2026-12-02): typed by the approver
+ * (Collection) before she approves — the invoice and the sales order take them.
+ */
+function BirNumbers({ row, onSaved }: { row: InvoiceRequestDetail; onSaved: (r: InvoiceRequestDetail) => void }) {
+  const toast = useToast();
+  const [si, setSi] = useState(row.siNumber ?? '');
+  const [dr, setDr] = useState(row.drNumber ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const changed = si.trim() !== (row.siNumber ?? '') || dr.trim() !== (row.drNumber ?? '');
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.put<InvoiceRequestDetail>(`/invoice-requests/${row.id}/numbers`, { siNumber: si.trim() || null, drNumber: dr.trim() || null });
+      toast('ok', 'SI and DR numbers saved');
+      onSaved(saved);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3 className="card-title">BIR numbers — type them before you approve</h3>
+      </div>
+      <ErrorBox error={error} />
+      <div className="grid-2">
+        <Field label="SI no." hint="The BIR-printed sales invoice. Blank for a DR sale on G-CORE's own invoice.">
+          <input value={si} onChange={(e) => setSi(e.target.value)} maxLength={40} />
+        </Field>
+        <Field label="DR no." hint="The BIR-printed delivery receipt">
+          <input value={dr} onChange={(e) => setDr(e.target.value)} maxLength={40} />
+        </Field>
+      </div>
+      <div className="card-foot">
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy || !changed} onClick={() => void save()}>
+          {busy ? 'Saving…' : 'Save numbers'}
+        </button>
+      </div>
+    </section>
   );
 }

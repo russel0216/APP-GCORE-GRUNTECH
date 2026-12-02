@@ -4894,6 +4894,7 @@ model Invoice {
   /// The number printed on the sales invoice booklet (BIR), typed by hand
   /// (2026-10-16, the owner's call); `number` stays G-CORE's own record.
   siNumber      String?
+  drNumber      String?  // the BIR-printed delivery receipt no. (2026-12-02)
 
   /// Who sold it — credited with the collection. Filled from the document
   /// behind the invoice (the sales order's or quotation's owner), editable.
@@ -6297,6 +6298,7 @@ model InvoiceRequest {
   /// "Reserved SI …" until the customer counters it. One live request or
   /// invoice holds a number.
   siNumber      String?
+  drNumber      String?  // the BIR-printed delivery receipt no. (2026-12-02)
   /// What the invoice will carry.
   invoiceDate   DateTime? @db.Date
   termsDays     Int?

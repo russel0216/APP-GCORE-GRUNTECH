@@ -309,6 +309,10 @@ async function present(me: ResolvedUser, row: RequestRow) {
     terms: termsLabel(row.termsDays ?? undefined),
     poReference: row.poReference,
     siNumber: row.siNumber,
+    drNumber: row.drNumber,
+    // Princess types the BIR-printed SI and DR numbers while she approves it
+    // (2026-12-02): whoever may decide it, or Accounts Receivable's Edit All.
+    canEnterNumbers: row.status === 'PENDING_APPROVAL' && (await mayEnterNumbers(me, row.id)),
     salesperson: row.salesperson,
     team: row.team,
     notes: row.notes,
@@ -904,6 +908,51 @@ invoiceRequestRoutes.post(
   }),
 );
 
+async function mayEnterNumbers(me: ResolvedUser, id: string): Promise<boolean> {
+  if (me.isSuperAdmin || can(me, 'gfin.ar.edit_all')) return true;
+  return mayDecide(me.id, DOC, [id]);
+}
+
+/**
+ * The BIR-printed sales invoice and delivery receipt numbers (2026-12-02, the
+ * owner's call): typed by Princess — whoever may decide the request — while it
+ * waits for her approval. Approval carries both onto the invoice it raises and
+ * fills the sales order's SI / DR where they are blank.
+ */
+invoiceRequestRoutes.put(
+  '/:id/numbers',
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const body = parseBody(
+      z.object({
+        siNumber: z.string().trim().max(40).optional().nullable(),
+        drNumber: z.string().trim().max(40).optional().nullable(),
+      }),
+      req.body ?? {},
+    );
+    const row = await loadVisible(me, req.params.id);
+    if (row.status !== 'PENDING_APPROVAL') throw badRequest('The SI and DR numbers are typed while the request waits for approval');
+    if (!(await mayEnterNumbers(me, row.id))) throw forbidden('Only the approver of this request types its SI and DR numbers');
+    const siNumber = body.siNumber === undefined ? row.siNumber : body.siNumber?.trim() || null;
+    const drNumber = body.drNumber === undefined ? row.drNumber : body.drNumber?.trim() || null;
+    if (siNumber && siNumber !== row.siNumber) await assertSiNumberFree(siNumber, { requestId: row.id });
+    const claimed = await prisma.invoiceRequest.updateMany({ where: { id: row.id, status: 'PENDING_APPROVAL' }, data: { siNumber, drNumber } });
+    if (!claimed.count) throw badRequest('It was decided a moment ago — reload');
+    await audit(
+      {
+        entityType: 'invoice_request',
+        entityId: row.id,
+        action: 'UPDATED',
+        summary: `${row.number}: SI no. ${siNumber ?? '—'}, DR no. ${drNumber ?? '—'}`,
+        before: { siNumber: row.siNumber, drNumber: row.drNumber },
+        after: { siNumber, drNumber },
+      },
+      req,
+    );
+    res.json(await present(me, await loadVisible(me, row.id)));
+  }),
+);
+
 /** Pulled back to DRAFT before anybody decides — the request withdrawn in the same transaction. */
 invoiceRequestRoutes.post(
   '/:id/withdraw',
@@ -1006,6 +1055,7 @@ export async function settleInvoiceRequest(approval: ApprovalRequest, outcome: A
         // The SI number it reserved goes onto the invoice — unless a live
         // invoice took it meanwhile, which sends the request back (below).
         siNumber: row.siNumber,
+        drNumber: row.drNumber,
       };
       if (row.siNumber) {
         const taken = await tx.invoice.findFirst({
@@ -1058,7 +1108,7 @@ export async function settleInvoiceRequest(approval: ApprovalRequest, outcome: A
       userId: row.requestedById,
       type: 'invoice_request.not_invoiced',
       title: `${row.number}: no invoice raised`,
-      body: `Back Support approved it, but ${why}. It is a draft again.`,
+      body: `It was approved, but ${why}. It is a draft again.`,
       link: INVOICE_REQUEST_LINK(row.id),
     });
     return;
@@ -1068,6 +1118,11 @@ export async function settleInvoiceRequest(approval: ApprovalRequest, outcome: A
     return;
   }
   await audit({ entityType: 'invoice_request', entityId: row.id, action: 'APPROVED', summary: `${row.number} approved — draft invoice ${invoiceNumber} raised in Accounts Receivable` });
+  // The sales order's SI / DR boxes take the BIR numbers where they are
+  // still blank (2026-12-02) — never over a number already there.
+  const orderIds = [...new Set([row.salesOrderId, ...row.parts.map((p) => p.salesOrderId)].filter(Boolean))];
+  if (row.siNumber) await prisma.salesOrder.updateMany({ where: { id: { in: orderIds }, siNumber: null }, data: { siNumber: row.siNumber } });
+  if (row.drNumber) await prisma.salesOrder.updateMany({ where: { id: { in: orderIds }, drNumber: null }, data: { drNumber: row.drNumber } });
   const finance = await usersHolding('gfin.ar.edit_all');
   const fresh = await prisma.invoiceRequest.findUnique({ where: { id: row.id }, select: { invoiceId: true } });
   // The request's papers (the customer's PO, the signed DR …) follow it into
@@ -1219,7 +1274,8 @@ invoiceRequestRoutes.get(
             : []),
           { label: 'Payment terms', value: termsLabel(row.termsDays ?? undefined) },
           { label: 'Invoice date', value: row.invoiceDate ? formatDate(row.invoiceDate) : 'On approval' },
-          { label: 'Reserved SI no.', value: row.siNumber ?? 'None reserved' },
+          { label: 'SI no. (BIR)', value: row.siNumber ?? 'Typed on approval' },
+          { label: 'DR no. (BIR)', value: row.drNumber ?? 'Typed on approval' },
           { label: 'Sales personnel', value: row.salesperson?.name ?? '' },
           { label: 'Team', value: row.team?.code ?? '' },
           { label: 'Status', value: statusLabel(row.status) },

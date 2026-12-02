@@ -61,6 +61,7 @@ export interface Invoice {
   terms: string | null;
   poReference: string | null;
   siNumber: string | null;
+  drNumber?: string | null;
   grossAmount: number;
   vatRate: number;
   vatAmount: number;
@@ -1417,6 +1418,12 @@ export function InvoiceDetail() {
                 {row.siNumber ?? <span className="faint">not yet typed — Modify to add it</span>}
                 {row.siNumber && !row.counteredDate && <span className="faint"> · reserved until it is countered</span>}
               </dd>
+              {row.drNumber && (
+                <>
+                  <dt>DR no.</dt>
+                  <dd className="mono">{row.drNumber}</dd>
+                </>
+              )}
               <dt>Dated</dt>
               <dd>{formatDate(row.invoiceDate)}</dd>
               <dt>Countered</dt>

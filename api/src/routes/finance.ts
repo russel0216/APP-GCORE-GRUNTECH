@@ -1021,6 +1021,7 @@ invoiceRoutes.get(
         fields: [
           { label: 'Customer', value: inv.customer.name },
           { label: 'Invoice no.', value: inv.siNumber ?? '—' },
+          ...(inv.drNumber ? [{ label: 'DR no.', value: inv.drNumber }] : []),
           { label: 'TIN', value: inv.customer.tin ?? '—' },
           { label: 'Project', value: inv.job ? `${inv.job.number} — ${inv.job.name}` : '—' },
           { label: 'Customer P.O.', value: inv.poReference ?? inv.salesOrder?.poNumber ?? '—' },
