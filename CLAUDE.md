@@ -10630,3 +10630,15 @@ bin" line and delete and restore a throwaway record once.
 - Deletions before 2026-12-02 are not in it: `scripts/restore-deleted-quotation.ts`
   and deploy/README.md's "Restoring one deleted quotation" bring one back
   from a nightly dump.
+
+## Local or importation is the order's own choice (2026-12-02)
+
+The owner's report: unticking Apply VAT on a purchase order sent it to the
+Purchasing Manager (Importation) — a local supplier that sells without VAT
+went to Carter. `PurchaseOrder.importation` (nullable) is now the choice:
+the order page's **Purchase** select (Local purchase / Importation; choosing
+Importation unticks VAT, choosing Local leaves VAT alone), `importation` on
+`POST`, the PATCH and `PUT /:id/sheet`. `isImportationOrder()`
+(`shared/importation.ts`) is the one reading — the flag, else (an order saved
+before) no VAT — for the submit, the draft paper's slots, `GET /:id`, the
+route preview and the Incoming's route (`isImportation` in warehouse.ts).

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { isImportationOrder } from '../shared/importation';
 import { ITEM_MANAGER_REFUSAL, mayManageItems } from '../shared/itemManagers';
 import { groupTileKey, groupWhere, itemSearchWhere, itemTermWhere, NO_GROUP_LABEL, searchTerms } from '../shared/itemSearch';
 import { z } from 'zod';
@@ -400,7 +401,7 @@ receivingRoutes.get(
       warehouse: order.warehouse,
       receivable: order.status === 'ISSUED' || order.status === 'PARTIALLY_RECEIVED',
       // An importation order (no VAT): its goods go to the Purchasing Manager (Importation).
-      importation: num(order.vatRate) === 0,
+      importation: isImportationOrder(order),
       // The order's currency and rate (2026-10-23): goods are valued in pesos.
       currency: order.currency,
       exchangeRate: order.exchangeRate === null ? null : num(order.exchangeRate),
@@ -594,7 +595,7 @@ function lineFacts(i: LoadedReceiving['items'][number]) {
 }
 
 /** Goods of an importation order (no VAT, 2026-10-16) — the Purchasing Manager (Importation) signs them (the owner's chart of 2026-10-17). */
-const isImportation = (r: { order: { vatRate: Prisma.Decimal } | null }) => !!r.order && num(r.order.vatRate) === 0;
+const isImportation = (r: { order: { vatRate: Prisma.Decimal; importation?: boolean | null } | null }) => !!r.order && isImportationOrder(r.order);
 
 /** Who may move a report on — submit, modify, pull back, cancel: whoever received it, or edit_all. */
 function mayHandleReceiving(me: ResolvedUser, r: { receivedById: string }) {

@@ -328,6 +328,8 @@ interface PoDetailData {
   terms: string | null;
   notes: string | null;
   vatRate: number;
+  /** Local or importation (2026-12-02). */
+  importation?: boolean;
   vatInclusive: boolean;
   subtotal: number;
   /** The order's discount (2026-10-23): a percentage, and what it takes off the subtotal. */
@@ -646,7 +648,7 @@ export function PurchaseOrderDetail() {
         <Stat
           label={po.vatRate > 0 ? `VAT ${(po.vatRate * 100).toFixed(0)}%` : 'VAT'}
           value={formatMoney(po.vatAmount, po.currency ?? 'PHP')}
-          sub={po.vatRate > 0 ? (po.vatInclusive ? 'included in the prices' : 'added to the prices') : 'not applied (importation)'}
+          sub={po.vatRate > 0 ? (po.vatInclusive ? 'included in the prices' : 'added to the prices') : po.importation ? 'not applied (importation)' : 'not applied (local, non-VAT supplier)'}
           figure
         />
         <Stat label="Total" value={formatMoney(po.total, po.currency ?? 'PHP')} accent="neon" figure />

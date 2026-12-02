@@ -1,4 +1,5 @@
 import { QUOTATION_CURRENCY_CODES, quotationTotals } from '../shared/quotation';
+import { isImportationOrder } from '../shared/importation';
 import { noRateMessage, orderInPesos, orderLandedTotal, rateForOrder, receiptUnitCost, restateReceiptLine, RESTATE_SELECT, basisWords, discountFactor } from '../shared/receiptCost';
 import { Router } from 'express';
 import { stockRequestRoute } from '../shared/stockRequestRoute';
@@ -3384,6 +3385,7 @@ function presentPo(po: LoadedPo, me?: ResolvedUser) {
     /** What the order page's save claims on (`PUT /:id/sheet`'s `version`). */
     version: po.updatedAt.toISOString(),
     vatRate: num(po.vatRate),
+    importation: isImportationOrder(po),
     subtotal: num(po.subtotal),
     discountPct: num(po.discountPct),
     discountAmount: num(po.discountAmount),
@@ -3611,7 +3613,7 @@ purchaseOrderRoutes.get(
     const orderId = req.query.orderId ? String(req.query.orderId) : null;
     const po = orderId ? await prisma.purchaseOrder.findUnique({ where: { id: orderId }, select: { createdById: true } }) : null;
     if (orderId && !po) throw notFound('Purchase order not found');
-    // An importation (the page's Apply VAT off) goes to the Purchasing Manager (Importation).
+    // An importation (the page's Local / Importation choice) goes to the Purchasing Manager (Importation).
     const importation = String(req.query.importation ?? '') === '1';
     res.json({ route: await routeBrief('purchase_order', amount, po?.createdById ?? me.id, null, { importation }) });
   }),
@@ -3716,6 +3718,12 @@ const poSchema = z.object({
    * takes the company's rate. Left out, the order keeps what it has.
    */
   applyVat: z.boolean().optional(),
+  /**
+   * Local or importation (2026-12-02): an importation's Purchasing Manager
+   * step goes to the Purchasing Manager (Importation). Apart from VAT — a
+   * local supplier may sell without it. Left out, the order keeps what it has.
+   */
+  importation: z.boolean().optional(),
 });
 
 /** The rate an order's VAT switch stands for: the company's, or none. */
@@ -4139,6 +4147,7 @@ purchaseOrderRoutes.post(
           notes: body.notes || null,
           vatRate: body.applyVat === false ? D(0) : (company?.vatRate ?? D(0.12)),
           vatInclusive: body.applyVat === false ? false : body.vatInclusive,
+          importation: body.importation ?? null,
           discountPct: D(pct6(body.discountPct ?? 0)),
         },
       });
@@ -4332,6 +4341,7 @@ purchaseOrderRoutes.patch(
         ...(body.vatInclusive !== undefined ? { vatInclusive: body.vatInclusive } : {}),
         ...(body.discountPct !== undefined ? { discountPct: D(pct6(body.discountPct)) } : {}),
         ...(await poVat(body.applyVat)),
+        ...(body.importation !== undefined ? { importation: body.importation } : {}),
       },
     });
     await recalcPo(req.params.id);
@@ -4495,6 +4505,7 @@ purchaseOrderRoutes.put(
           vatInclusive: body.vatInclusive,
           ...(body.discountPct !== undefined ? { discountPct: D(pct6(body.discountPct)) } : {}),
           ...(await poVat(body.applyVat)),
+          ...(body.importation !== undefined ? { importation: body.importation } : {}),
         },
       });
       if (!claimed.count) throw badRequest(`${po.number} changed a moment ago — reload it and make the change again`);
@@ -4546,9 +4557,9 @@ purchaseOrderRoutes.post(
         subject: `${po.supplier.name}${po.job ? ` — ${po.job.number}` : po.salesOrder ? ` — ${po.salesOrder.number}` : po.kind === 'OFFICE' ? ' — Office budget' : ''}`,
         amount: totalPesos,
         link: `/g-chain/purchase-orders/${po.id}`,
-        // An importation (no VAT, 2026-10-16) goes to the Purchasing Manager
-        // (Importation), the owner's chart of 2026-10-17.
-        importation: num(po.vatRate) === 0,
+        // An importation goes to the Purchasing Manager (Importation), the
+        // owner's chart of 2026-10-17 — the order says so, never its VAT alone.
+        importation: isImportationOrder(po),
         // Filed in the BUYER's name whoever presses Submit, as a purchase
         // request is in its requester's: the self-approval rule then keeps
         // the person who raised the order off its route, and the route the
@@ -5013,7 +5024,7 @@ purchaseOrderRoutes.get(
     const slots = await approvalSlots(
       'purchase_order',
       po.id,
-      po.status === 'DRAFT' ? { amount: view.total, requesterId: po.createdById, importation: num(po.vatRate) === 0 } : undefined,
+      po.status === 'DRAFT' ? { amount: view.total, requesterId: po.createdById, importation: isImportationOrder(po) } : undefined,
     );
     const signatories: Signatory[] = [
       // A Purchasing Manager's own order: step 1 signed at submit, one timestamp.

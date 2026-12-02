@@ -96,6 +96,8 @@ interface ExistingPo {
   notes: string | null;
   vatRate: number;
   vatInclusive: boolean;
+  /** Local or importation (2026-12-02) — apart from VAT. */
+  importation?: boolean;
   /** The order's discount, a percentage to six decimals (2026-10-23). */
   discountPct?: number;
   canEdit: boolean;
@@ -160,6 +162,12 @@ interface Header {
   notes: string;
   vatInclusive: boolean;
   applyVat: boolean;
+  /**
+   * An importation (2026-12-02): its Purchasing Manager step goes to the
+   * Purchasing Manager (Importation). Apart from VAT — a local supplier may
+   * sell without VAT and still goes to the local manager.
+   */
+  importation: boolean;
   /** SCORO's discount on the whole order, typed or set by the Σ calculator. */
   discountPct: string;
 }
@@ -273,6 +281,7 @@ export function PurchaseOrderEditor() {
     notes: '',
     vatInclusive: false,
     applyVat: true,
+    importation: false,
     discountPct: '0',
   });
   const [lines, setLines] = useState<Line[]>(() => [blankLine()]);
@@ -309,6 +318,7 @@ export function PurchaseOrderEditor() {
             notes: po.notes ?? '',
             vatInclusive: po.vatInclusive,
             applyVat: Number(po.vatRate) > 0,
+            importation: po.importation ?? Number(po.vatRate) === 0,
             discountPct: String(Number(po.discountPct ?? 0)),
           };
           ls = po.items.map((i) => ({
@@ -449,12 +459,12 @@ export function PurchaseOrderEditor() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       api
-        .get<{ route: Route | null }>(`/purchase-orders/route${qs({ amount: String(money.total), orderId: id ?? '', importation: header.applyVat ? '' : '1' })}`)
+        .get<{ route: Route | null }>(`/purchase-orders/route${qs({ amount: String(money.total), orderId: id ?? '', importation: header.importation ? '1' : '' })}`)
         .then((r) => setRoute(r.route))
         .catch(() => setRoute(null));
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [money.total, id, header.applyVat]);
+  }, [money.total, id, header.importation]);
 
   const dirty = saved !== null && (snapshot(header, lines) !== saved || files.length > 0 || officeLineId !== savedOfficeLineId);
   useUnsavedChanges(dirty && !busy);
@@ -552,6 +562,7 @@ export function PurchaseOrderEditor() {
       notes: header.notes.trim() || null,
       vatInclusive: header.applyVat && header.vatInclusive,
       applyVat: header.applyVat,
+      importation: header.importation,
       discountPct: discountOk ? Math.round(discount * 1e6) / 1e6 : 0,
       lines: sent.map((l) => ({
         id: l.id,
@@ -917,6 +928,19 @@ export function PurchaseOrderEditor() {
                 <input list="po-ship-address" value={header.deliverAddress} maxLength={500} onChange={(e) => setHeader((h) => ({ ...h, deliverAddress: e.target.value }))} />
                 <datalist id="po-ship-address">{shipTo.address && <option value={shipTo.address} />}</datalist>
               </Field>
+              <Field label="Purchase" hint={header.importation ? 'Goes to the Purchasing Manager (Importation)' : 'Goes to the Purchasing Manager (Local), with or without VAT'}>
+                <select
+                  value={header.importation ? 'import' : 'local'}
+                  onChange={(e) => {
+                    const importation = e.target.value === 'import';
+                    // An importation carries no VAT; a local purchase keeps the VAT tick as it is.
+                    setHeader((h) => ({ ...h, importation, ...(importation ? { applyVat: false, vatInclusive: false } : {}) }));
+                  }}
+                >
+                  <option value="local">Local purchase</option>
+                  <option value="import">Importation</option>
+                </select>
+              </Field>
               <Field label="VAT">
                 {/* Wrapped, so the row's label rule does not take the tick box's own label for the field's. */}
                 <div className="qe-static">
@@ -926,7 +950,7 @@ export function PurchaseOrderEditor() {
                       checked={header.applyVat}
                       onChange={(e) => setHeader((h) => ({ ...h, applyVat: e.target.checked, vatInclusive: e.target.checked && h.vatInclusive }))}
                     />
-                    <span>Apply VAT (untick for an importation)</span>
+                    <span>Apply VAT (untick for a non-VAT supplier)</span>
                   </label>
                   <label className="checkbox">
                     <input

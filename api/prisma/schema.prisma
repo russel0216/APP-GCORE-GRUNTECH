@@ -3228,6 +3228,11 @@ model PurchaseOrder {
   /// Snapshotted so an old order still prints the tax it was issued with.
   vatRate        Decimal @default(0.12) @db.Decimal(6, 4)
   vatInclusive   Boolean @default(false)
+  /// Local or importation (2026-12-02, the owner's call: a local supplier may
+  /// sell without VAT). True sends the Purchasing Manager step to the
+  /// Importation manager; null — an order from before — reads its VAT
+  /// (`isImportationOrder()` in shared/importation.ts).
+  importation    Boolean?
   /// SCORO's order-level discount (2026-10-23), a percentage to six
   /// decimals; `subtotal` stays BEFORE it, the quotation's arithmetic.
   discountPct    Decimal @default(0) @db.Decimal(9, 6)
