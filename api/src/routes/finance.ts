@@ -2537,6 +2537,14 @@ billRoutes.get(
     if (res.locals.deciderOnly && !decider) throw forbidden('You may not open that bill');
     // View Own reads the bills one entered; Edit Own changes them (2026-10-18).
     if (!decider) assertCanView(me, 'gfin', 'ap', row.createdById === me.id, row.createdById);
+    const editor = !res.locals.deciderOnly && mayEdit(me, 'gfin', 'ap', row.createdById === me.id, row.createdById);
+    // The route's own rule: whoever may edit it, or whoever sent it.
+    const sentByMe =
+      row.status === 'PENDING_APPROVAL' &&
+      !!(await prisma.approvalRequest.findFirst({
+        where: { documentType: 'supplier_bill', documentId: row.id, status: 'PENDING', requesterId: me.id },
+        select: { id: true },
+      }));
     res.json({
       ...presentBill(row),
       canEdit: editor,
@@ -2585,14 +2593,6 @@ billRoutes.get(
       { label: 'Subtotal', value: money(bill.subtotal) },
       { label: `VAT (${ratePct(bill.vatRate)})`, value: money(bill.vatAmount) },
       { label: 'Total', value: money(bill.total) },
-    const editor = !res.locals.deciderOnly && mayEdit(me, 'gfin', 'ap', row.createdById === me.id, row.createdById);
-    // The route's own rule: whoever may edit it, or whoever sent it.
-    const sentByMe =
-      row.status === 'PENDING_APPROVAL' &&
-      !!(await prisma.approvalRequest.findFirst({
-        where: { documentType: 'supplier_bill', documentId: row.id, status: 'PENDING', requesterId: me.id },
-        select: { id: true },
-      }));
     ];
     if (bill.ewtAmount > 0) totals.push({ label: `Less: EWT (${ratePct(bill.ewtRate)})`, value: money(bill.ewtAmount) });
     totals.push({ label: 'Net payable', value: money(bill.netPayable) });
@@ -3111,6 +3111,58 @@ billRoutes.post(
   }),
 );
 
+/**
+ * Pulling a pending bill back from its approvers to change it (2026-12-02,
+ * the owner's report: a bill waiting on the CEO had no way back) — the
+ * expense claim's shape. Whoever may edit the bill, or whoever sent it.
+ * Claimed PENDING_APPROVAL → DRAFT and its request withdrawn through the
+ * engine in the same transaction, which tells the approvers; a decision
+ * that landed first stands.
+ */
+billRoutes.post(
+  '/:id/withdraw',
+  requireAny('gfin.ap.create', 'gfin.ap.edit_own', 'gfin.ap.edit_team', 'gfin.ap.edit_all'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const bill = await prisma.supplierBill.findUnique({ where: { id: req.params.id } });
+    if (!bill) throw notFound('Supplier bill not found');
+    if (bill.status !== 'PENDING_APPROVAL') throw badRequest('This bill is not with the approver — nothing to pull back');
+    const sender = await prisma.approvalRequest.findFirst({
+      where: { documentType: 'supplier_bill', documentId: bill.id, status: 'PENDING' },
+      select: { requesterId: true },
+    });
+    const editor = mayEdit(me, 'gfin', 'ap', bill.createdById === me.id, bill.createdById);
+    if (!editor && sender?.requesterId !== me.id) {
+      throw forbidden('Only whoever entered or sent this bill, or finance with Edit All, pulls it back');
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.supplierBill.updateMany({
+        where: { id: bill.id, status: 'PENDING_APPROVAL' },
+        data: { status: 'DRAFT' },
+      });
+      if (!claimed.count) throw badRequest('It was decided a moment ago — reload to see where it stands');
+      const withdrawn = await cancelOpenRequest('supplier_bill', bill.id, tx, `pulled back to draft by ${me.name}`, me.id);
+      if (!withdrawn.length) {
+        const latest = await tx.approvalRequest.findFirst({
+          where: { documentType: 'supplier_bill', documentId: bill.id },
+          orderBy: { createdAt: 'desc' },
+          select: { status: true },
+        });
+        if (latest?.status === 'APPROVED' || latest?.status === 'REJECTED') {
+          throw badRequest('The approver decided it a moment ago — reload to see where it stands');
+        }
+      }
+    });
+
+    await audit(
+      { entityType: 'supplier_bill', entityId: bill.id, action: 'UPDATED', summary: `${bill.number} pulled back from approval to draft` },
+      req,
+    );
+    res.json({ ok: true, status: 'DRAFT' });
+  }),
+);
+
 billRoutes.post(
   '/:id/submit',
   require_('gfin.ap.create'),
@@ -3251,58 +3303,6 @@ onApprovalSettled('supplier_bill', async (approval, outcome) => {
         sourceNumber: bill.number,
         description: `${bill.supplier.name} — ${bill.supplierInvoiceNo ?? 'bill'}`,
       });
-/**
- * Pulling a pending bill back from its approvers to change it (2026-12-02,
- * the owner's report: a bill waiting on the CEO had no way back) — the
- * expense claim's shape. Whoever may edit the bill, or whoever sent it.
- * Claimed PENDING_APPROVAL → DRAFT and its request withdrawn through the
- * engine in the same transaction, which tells the approvers; a decision
- * that landed first stands.
- */
-billRoutes.post(
-  '/:id/withdraw',
-  requireAny('gfin.ap.create', 'gfin.ap.edit_own', 'gfin.ap.edit_team', 'gfin.ap.edit_all'),
-  handler(async (req, res) => {
-    const me = currentUser(req);
-    const bill = await prisma.supplierBill.findUnique({ where: { id: req.params.id } });
-    if (!bill) throw notFound('Supplier bill not found');
-    if (bill.status !== 'PENDING_APPROVAL') throw badRequest('This bill is not with the approver — nothing to pull back');
-    const sender = await prisma.approvalRequest.findFirst({
-      where: { documentType: 'supplier_bill', documentId: bill.id, status: 'PENDING' },
-      select: { requesterId: true },
-    });
-    const editor = mayEdit(me, 'gfin', 'ap', bill.createdById === me.id, bill.createdById);
-    if (!editor && sender?.requesterId !== me.id) {
-      throw forbidden('Only whoever entered or sent this bill, or finance with Edit All, pulls it back');
-    }
-
-    await prisma.$transaction(async (tx) => {
-      const claimed = await tx.supplierBill.updateMany({
-        where: { id: bill.id, status: 'PENDING_APPROVAL' },
-        data: { status: 'DRAFT' },
-      });
-      if (!claimed.count) throw badRequest('It was decided a moment ago — reload to see where it stands');
-      const withdrawn = await cancelOpenRequest('supplier_bill', bill.id, tx, `pulled back to draft by ${me.name}`, me.id);
-      if (!withdrawn.length) {
-        const latest = await tx.approvalRequest.findFirst({
-          where: { documentType: 'supplier_bill', documentId: bill.id },
-          orderBy: { createdAt: 'desc' },
-          select: { status: true },
-        });
-        if (latest?.status === 'APPROVED' || latest?.status === 'REJECTED') {
-          throw badRequest('The approver decided it a moment ago — reload to see where it stands');
-        }
-      }
-    });
-
-    await audit(
-      { entityType: 'supplier_bill', entityId: bill.id, action: 'UPDATED', summary: `${bill.number} pulled back from approval to draft` },
-      req,
-    );
-    res.json({ ok: true, status: 'DRAFT' });
-  }),
-);
-
     }
     return true;
   });

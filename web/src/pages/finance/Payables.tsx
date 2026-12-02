@@ -1123,6 +1123,13 @@ export function BillDetail() {
     await load();
   }
 
+  async function withdraw() {
+    await api.post(`/supplier-bills/${id}/withdraw`);
+    toast('ok', 'Pulled back to draft');
+    setReload((r) => r + 1);
+    await load();
+  }
+
   // Both mirror the routes: a draft, by whoever may edit this bill — Edit
   // All, or Edit Own on one the viewer entered (2026-10-18, `canEdit`).
   const canModify = row.status === 'DRAFT' && !!row.canEdit;
@@ -1170,6 +1177,15 @@ export function BillDetail() {
         // The bill's paper is the Request for Payment, its files behind it (2026-11-23).
         print={`/api/supplier-bills/${row.id}/pdf`}
         more={[
+          !!row.canWithdraw && {
+            label: 'Pull back to draft',
+            confirm: {
+              title: `Pull ${row.number} back to draft?`,
+              body: 'Its approval is withdrawn and the approvers are told. You can change it and submit it again.',
+              confirmLabel: 'Pull back to draft',
+              onConfirm: withdraw,
+            },
+          },
           canCancel && {
             label: 'Cancel bill',
             danger: true,
@@ -1213,13 +1229,6 @@ export function BillDetail() {
       ) : row.status === 'APPROVED' ? (
         <div className="alert warn">
           No project or budget line was set, so nothing was charged to a job. This is payable, but
-  async function withdraw() {
-    await api.post(`/supplier-bills/${id}/withdraw`);
-    toast('ok', 'Pulled back to draft');
-    setReload((r) => r + 1);
-    await load();
-  }
-
           it does not appear in any project's cost.
         </div>
       ) : null}
@@ -1267,15 +1276,6 @@ export function BillDetail() {
                 <dd className="mono">({formatMoney(row.ewtAmount)})</dd>
               </>
             )}
-          !!row.canWithdraw && {
-            label: 'Pull back to draft',
-            confirm: {
-              title: `Pull ${row.number} back to draft?`,
-              body: 'Its approval is withdrawn and the approvers are told. You can change it and submit it again.',
-              confirmLabel: 'Pull back to draft',
-              onConfirm: withdraw,
-            },
-          },
             <dt>
               <strong>Net payable</strong>
             </dt>
