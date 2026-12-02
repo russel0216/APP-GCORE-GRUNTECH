@@ -3799,14 +3799,14 @@ async function main() {
       `${invoicePdf.status} ${invoicePdf.type}`,
     );
     check(
-      'its money is the quotation’s totals block: Gross, VAT (12%), Invoice total, Less: EWT (2%), Net collectible',
+      'its money is the quotation’s totals block: Gross, VAT (12%), Invoice total, Less: EWT withheld by the customer, Net collectible',
       invoiceText.includes('Gross') &&
         invoiceText.includes(peso(400_000)) &&
         invoiceText.includes('VAT (12%)') &&
         invoiceText.includes(peso(48_000)) &&
         invoiceText.includes('Invoice total') &&
         invoiceText.includes(peso(448_000)) &&
-        invoiceText.includes('Less: EWT (2%)') &&
+        invoiceText.includes('Less: EWT withheld by the customer') &&
         invoiceText.includes(peso(8_000)) &&
         invoiceText.includes('Net collectible') &&
         invoiceText.includes(peso(440_000)) &&

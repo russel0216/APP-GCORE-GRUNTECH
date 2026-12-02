@@ -1380,14 +1380,18 @@ export function InvoiceDetail() {
             <dd className="mono">
               <strong>{formatMoney(row.invoiceTotal)}</strong>
             </dd>
-            <dt>Less: EWT {(row.ewtRate * 100).toFixed(0)}%</dt>
-            <dd className="mono">({formatMoney(row.ewtAmount)})</dd>
-            <dt>
-              <strong>Net collectible</strong>
-            </dt>
-            <dd className="mono">
-              <strong>{formatMoney(row.netCollectible)}</strong>
-            </dd>
+            {row.ewtAmount > 0 && (
+              <>
+                <dt>Less: EWT withheld by the customer</dt>
+                <dd className="mono">({formatMoney(row.ewtAmount)})</dd>
+                <dt>
+                  <strong>Net collectible</strong>
+                </dt>
+                <dd className="mono">
+                  <strong>{formatMoney(row.netCollectible)}</strong>
+                </dd>
+              </>
+            )}
           </dl>
 
           {row.ewtAmount > 0 && (

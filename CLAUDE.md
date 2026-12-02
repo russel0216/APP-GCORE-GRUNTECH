@@ -9244,6 +9244,18 @@ commission. Where this section and an older one disagree, this one holds.
   blank. The requester's form no longer asks a reserved SI. verify-finance
   pins it.
 
+- **The EWT invoices were raised with is taken off, past ones too**
+  (2026-12-02, the owner's call on an invoice reading "Less: EWT 2%").
+  `clearBilledInvoiceEwt()` (`shared/invoiceEwtClear.ts`, the seed, once,
+  `seed.invoiceEwtCleared20261202`): every live invoice whose EWT came from
+  its raising rate (no collection states one) — paid short by it, the
+  shortfall is written onto its latest collection as withheld (still PAID,
+  awaiting its 2307); otherwise EWT 0 and the net collectible the invoice
+  total, so what is owed follows. One audit row each. The invoice page and the
+  Sales Invoice paper print "Less: EWT withheld by the customer" and "Net
+  collectible" only where a collection stated one; else the Invoice total is
+  the bold line.
+
 ## Invoice Requests: from progress billing to A/R (2026-10-15)
 
 The owner's call: "below the progress report build the Progress billing;

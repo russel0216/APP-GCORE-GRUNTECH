@@ -1062,9 +1062,15 @@ invoiceRoutes.get(
         rows: [
           { label: 'Gross', value: formatMoney(num(inv.grossAmount), currency) },
           { label: `VAT (${ratePct(num(inv.vatRate))})`, value: formatMoney(num(inv.vatAmount), currency) },
-          { label: 'Invoice total', value: formatMoney(num(inv.invoiceTotal), currency) },
-          { label: `Less: EWT (${ratePct(num(inv.ewtRate))})`, value: formatMoney(num(inv.ewtAmount), currency) },
-          { label: 'Net collectible', value: formatMoney(num(inv.netCollectible), currency), bold: true },
+          // No EWT on an invoice since 2026-12-02: the total is what is owed,
+          // unless a collection states what the customer withheld.
+          { label: 'Invoice total', value: formatMoney(num(inv.invoiceTotal), currency), bold: num(inv.ewtAmount) <= 0 },
+          ...(num(inv.ewtAmount) > 0
+            ? [
+                { label: 'Less: EWT withheld by the customer', value: formatMoney(num(inv.ewtAmount), currency) },
+                { label: 'Net collectible', value: formatMoney(num(inv.netCollectible), currency), bold: true },
+              ]
+            : []),
         ],
       },
     ];

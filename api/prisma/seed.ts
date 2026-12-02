@@ -61,6 +61,7 @@ import { dropOverrides } from '../src/shared/overridesDrop';
 import { applyEmployeeNumberList } from '../src/shared/employeeNumbersFromList';
 import { applyHrAccess } from '../src/shared/hrAccess';
 import { applyFinAccess, applyMoneyInAccess } from '../src/shared/finAccess';
+import { clearBilledInvoiceEwt } from '../src/shared/invoiceEwtClear';
 import { applyChainAccess } from '../src/shared/chainAccess';
 import { backfillOwnAuthors } from '../src/shared/ownBackfill';
 import { importBuilkTpsc } from '../src/shared/builkTpsc';
@@ -1382,6 +1383,12 @@ async function main() {
   {
     const moneyIn = await applyMoneyInAccess();
     if (moneyIn) console.log(`  ✓ Money In access: ${moneyIn.added} right(s) added on ${moneyIn.roles} role(s)`);
+  }
+
+  // ── The EWT invoices were raised with, taken off. Once (shared/invoiceEwtClear.ts, 2026-12-02).
+  {
+    const ewt = await clearBilledInvoiceEwt();
+    if (ewt) console.log(`  ✓ Invoice EWT: taken off ${ewt.cleared} invoice(s); ${ewt.movedToCollection} paid short moved onto their collection`);
   }
 
   // ── G-CHAIN's common rights on every role; all of G-CHAIN to both
