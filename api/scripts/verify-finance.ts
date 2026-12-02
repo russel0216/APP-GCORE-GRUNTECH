@@ -5912,8 +5912,8 @@ async function main() {
         (src.body.people as { id: string; roles: string[] }[]).some((p) => p.id === cmSeller.id && p.roles.includes('Sales order')),
       `${collect.status} ${src.body.fullyCollected} ${src.body.margin} ${JSON.stringify(src.body.orNumbers)}`,
     );
-    // Collected with EWT withheld (2026-12-02, the owner's call): fully collected
-    // at once, no 2307 waited for, and the margin is not reduced by the EWT.
+    // Collected with EWT withheld (2026-12-02, finance's clarification): fully
+    // collected at once, no 2307 waited for, and the EWT comes off the margin.
     {
       const ewtQuote = await prisma.quotation.create({ data: { number: `${TAG}-Q-CM2`, customerId: customer.id, ownerId: cmSeller.id, subject: `${TAG} CM EWT DEAL` } });
       const ewtOrder = await prisma.salesOrder.create({
@@ -5933,8 +5933,8 @@ async function main() {
       const shortPay = await fin('POST', '/payments', { kind: 'RECEIPT', method: 'CHECK', reference: `${TAG}-CHK2`, allocations: [{ kind: 'invoice', id: ewtInv.id, amount: 110_000, ewtWithheld: 2_000 }] });
       const ewtSrc = await cmAs('GET', `/commissions/source?salesOrderId=${ewtOrder.id}`);
       check(
-        'collected with 2,000 EWT withheld: fully collected at once (no 2307 waited for) and the margin is 40,000 — not reduced by the EWT',
-        shortPay.status === 201 && ewtSrc.body.fullyCollected === true && money(ewtSrc.body.collectedAmount, 112_000) && money(ewtSrc.body.margin, 40_000),
+        'collected with 2,000 EWT withheld: fully collected at once (no 2307 waited for) and the margin is 38,000 — the EWT comes off it',
+        shortPay.status === 201 && ewtSrc.body.fullyCollected === true && money(ewtSrc.body.collectedAmount, 110_000) && money(ewtSrc.body.margin, 38_000),
         `${shortPay.status} ${ewtSrc.body.fullyCollected} ${ewtSrc.body.collectedAmount} ${ewtSrc.body.margin} ${ewtSrc.body.problem ?? ''}`,
       );
       if (shortPay.status === 201) await fin('DELETE', `/payments/${shortPay.body.id}`);

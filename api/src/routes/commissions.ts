@@ -99,8 +99,8 @@ type RequestRow = Prisma.CommissionRequestGetPayload<{ include: typeof requestIn
  * invoice, what was settled on it, the official receipts, the latest day),
  * whether it is FULLY collected, the project built from its quotation, and
  * the people involved. `collected` is what the customer paid on each
- * invoice plus the EWT withheld on a paid one — the commission is never
- * reduced by EWT, nor held for its 2307 (2026-12-02).
+ * invoice — the EWT withheld comes off the margin, though the commission is
+ * never held for its 2307 (2026-12-02).
  */
 export async function orderSource(salesOrderId: string) {
   const order = await prisma.salesOrder.findUnique({
@@ -161,12 +161,12 @@ export async function orderSource(salesOrderId: string) {
   const totals = quotationTotals({ lines: order.lines, discountPct: order.discountPct, vatRate: order.vatRate, vatInclusive: order.vatInclusive });
   const net = orderNet(order);
   const invoiced = cents(invoices.reduce((s, i) => s + num(i.grossAmount), 0));
-  // The money received PLUS the EWT the customer withheld on a paid invoice
-  // (2026-12-02, the owner's call: "do not affect the commission by EWT —
-  // once collected with EWT they don't wait for it"). A PAID invoice is fully
-  // collected the moment its collection states the EWT; the BIR 2307 is never
-  // waited for, and no second commission is filed for the EWT.
-  const collected = cents(invoices.reduce((s, i) => s + num(i.amountCollected) + (i.status === 'PAID' ? num(i.ewtAmount) : 0), 0));
+  // The money actually received — the EWT the customer withheld is NOT added
+  // back, so it comes off the margin (2026-12-02, finance's clarification:
+  // "the EWT should also be deducted to where they commission"). A PAID
+  // invoice is still fully collected the moment its collection states the
+  // EWT; the BIR 2307 is never waited for.
+  const collected = cents(invoices.reduce((s, i) => s + num(i.amountCollected), 0));
   const collections = invoices.flatMap((i) => i.allocations.map((a) => ({ invoice: i.number, ...a.payment, amount: num(a.amount) })));
   const orNumbers = [...new Set(collections.map((c) => c.orNumber).filter((x): x is string => !!x))];
   const collectedOn = collections.reduce<Date | null>((d, c) => (!d || c.paymentDate > d ? c.paymentDate : d), null);
@@ -1249,7 +1249,7 @@ commissionRoutes.get(
           { label: 'Commission type', value: row.commissionType === 'GROUP' ? 'Group allocation' : 'Individual' },
         ],
       },
-      { kind: 'text', title: 'Sales order financial breakdown', body: `Actual margin = total collected (${formatAmount(num(row.collectedAmount))}) − VAT (${formatAmount(num(row.vatAmount))}) − total cost (${formatAmount(num(row.totalCost))}) = ${formatAmount(num(row.margin))}. Gross commission = ${(num(row.ratePct) * 100).toFixed(2).replace(/\.?0+$/, '')}% of the margin. Total net commission = commission share − tax deduction − cash advance.` },
+      { kind: 'text', title: 'Sales order financial breakdown', body: `Actual margin = total collected, after the EWT the customer withheld (${formatAmount(num(row.collectedAmount))}) − VAT (${formatAmount(num(row.vatAmount))}) − total cost (${formatAmount(num(row.totalCost))}) = ${formatAmount(num(row.margin))}. Gross commission = ${(num(row.ratePct) * 100).toFixed(2).replace(/\.?0+$/, '')}% of the margin. Total net commission = commission share − tax deduction − cash advance.` },
       {
         kind: 'totals',
         rows: [

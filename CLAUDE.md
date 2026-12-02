@@ -9189,12 +9189,13 @@ commission. Where this section and an older one disagree, this one holds.
 - **Back-entering this year's invoices**: the New invoice form has the BIR
   invoice date (blank: the countered date, else today) beside the countered
   date and terms; the SI no. is left empty for a DR sale.
-- **The commission is never reduced by EWT** (the owner's follow-up the same
-  day): `orderSource()`'s `collected` is the invoices' `amountCollected` plus
-  the EWT withheld on each PAID invoice. A collection that states the EWT
-  makes the invoice PAID, so the order is fully collected at once — the 2307
-  is never waited for, and no separate filing for the EWT. Margin =
-  collected − VAT − the order's declared cost.
+- **The EWT comes off the commission's margin, and is never waited for**
+  (2026-12-02, finance's clarification, reversing the owner's call of the same
+  morning): `orderSource()`'s `collected` is the invoices' `amountCollected` —
+  the cash actually received, the EWT withheld NOT added back. Margin =
+  collected (after the EWT) − VAT − the order's declared cost. A collection
+  that states the EWT makes the invoice PAID, so the order is fully collected
+  at once — the 2307 is never waited for, and no separate filing for the EWT.
 - **Its route** (`workflowSeeds.ts`, "Commission — collection check, team
   leader, finance manager, CEO / President"; the two-step route RETIRED):
   Collection check (Princess Martinez — a USER step: `SeedStep.userEmail`,

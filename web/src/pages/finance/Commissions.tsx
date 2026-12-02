@@ -564,11 +564,11 @@ export function CommissionEditor() {
             <dd>{formatMoney(source.totalCost)}</dd>
             <dt>Margin</dt>
             <dd>{formatMoney(round2(figures.netOfVat - source.totalCost))}</dd>
-            <dt>Collected amount (with the EWT withheld)</dt>
+            <dt>Collected amount (after the EWT withheld)</dt>
             <dd>{formatMoney(source.collectedAmount)}</dd>
           </dl>
           <div className="alert info">
-            Actual margin = total collected ({formatMoney(source.collectedAmount)}) − VAT ({formatMoney(source.vatAmount)}) − total cost ({formatMoney(source.totalCost)}) ={' '}
+            Actual margin = total collected after EWT ({formatMoney(source.collectedAmount)}) − VAT ({formatMoney(source.vatAmount)}) − total cost ({formatMoney(source.totalCost)}) ={' '}
             <b>{formatMoney(figures.margin)}</b>
           </div>
         </section>
