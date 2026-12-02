@@ -301,6 +301,20 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 const pct6 = (n: number) => Math.round(n * 10000) / 1_000_000;
 
 /**
+ * The shares as fractions to the millionth, adding up to exactly 100% when
+ * what was typed is within a hundredth of a percent of it — the difference on
+ * the largest share (2026-12-02: three people at 33.333% read "100%" on the
+ * table and the save refused them). Anything further off is left as typed,
+ * and the save says the shares must add up to 100%.
+ */
+function fitShares(pcts: number[]): number[] {
+  const micro = pcts.map((p) => Math.round(p * 10000));
+  const gap = 1_000_000 - micro.reduce((s, m) => s + m, 0);
+  if (gap !== 0 && Math.abs(gap) <= 100 && micro.length) micro[micro.indexOf(Math.max(...micro))] += gap;
+  return micro.map((m) => m / 1_000_000);
+}
+
+/**
  * `/g-fin/commissions/new?salesOrder=` and `/g-fin/commissions/:id/edit` —
  * the RFC form, a page: the sales order (fully collected ones only), its
  * breakdown read-only with the owner's banner, the commission type and rate,
@@ -345,7 +359,7 @@ export function CommissionEditor() {
             userId: s.user.id,
             name: s.user.name,
             position: s.position ?? '',
-            sharePct: round2(s.sharePct * 100),
+            sharePct: Math.round(s.sharePct * 1_000_000) / 10_000,
             taxPct: round2(s.taxPct * 100),
             caDeduction: s.caDeduction,
             cashAdvanceId: s.cashAdvance?.id ?? null,
@@ -382,6 +396,7 @@ export function CommissionEditor() {
     [source],
   );
 
+  const fitted = useMemo(() => fitShares(lines.map((l) => l.sharePct)), [lines]);
   const figures = useMemo(
     () =>
       source
@@ -391,10 +406,10 @@ export function CommissionEditor() {
             totalCost: source.totalCost,
             collectedAmount: source.collectedAmount,
             ratePct: pct6(rate),
-            shares: lines.map((l) => ({ sharePct: pct6(l.sharePct), taxPct: pct6(l.taxPct), caDeduction: l.caDeduction })),
+            shares: lines.map((l, i) => ({ sharePct: fitted[i], taxPct: pct6(l.taxPct), caDeduction: l.caDeduction })),
           })
         : null,
-    [source, rate, lines],
+    [source, rate, lines, fitted],
   );
 
   function change(fn: () => void) {
@@ -440,10 +455,10 @@ export function CommissionEditor() {
         ratePct: pct6(rate),
         notes: notes || null,
         version: existing?.updatedAt,
-        shares: lines.map((l) => ({
+        shares: lines.map((l, i) => ({
           userId: l.userId,
           position: l.position || null,
-          sharePct: pct6(l.sharePct),
+          sharePct: fitted[i],
           taxPct: pct6(l.taxPct),
           caDeduction: l.caDeduction,
           cashAdvanceId: l.caDeduction > 0 ? (l.cashAdvanceId ?? advancesOf(l.userId)[0]?.id ?? null) : null,
