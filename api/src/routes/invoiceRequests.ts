@@ -741,6 +741,25 @@ async function requesterCredit(requesterId: string, salesOrderId: string) {
   return { salespersonId: requesterId, teamId: team?.id ?? null };
 }
 
+/**
+ * The sales order's papers (the customer's PO, the quotation's files it took)
+ * come along onto the request it raises (2026-12-02, the owner's report: "when
+ * invoice requested, all the attachments are dropped"), and from there onto the
+ * invoice at approval. Copies, after the commit: a failed copy never fails the
+ * request, and removing one never touches the order's own.
+ */
+export async function copyOrderFiles(requestId: string, orderIds: string[], uploadedById: string): Promise<number> {
+  let copied = 0;
+  const orders = await prisma.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, number: true } });
+  for (const o of orderIds.map((id) => orders.find((x) => x.id === id)).filter((x): x is { id: string; number: string } => !!x)) {
+    copied += await copyAttachments({ entityType: 'sales_order', entityId: o.id }, { entityType: 'invoice_request', entityId: requestId }, `From sales order ${o.number}`, uploadedById).catch((err) => {
+      console.error('[invoice-request] could not copy the sales order files', err);
+      return 0;
+    });
+  }
+  return copied;
+}
+
 invoiceRequestRoutes.post(
   '/',
   require_('gfin.invoice_requests.create'),
@@ -774,6 +793,7 @@ invoiceRequestRoutes.post(
           },
         });
       });
+      await copyOrderFiles(made.id, batch.parts.map((p) => p.salesOrderId), me.id);
       await audit(
         { entityType: 'invoice_request', entityId: made.id, action: 'CREATED', summary: `Raised ${made.number} for sales orders ${batch.parts.map((p) => p.number).join(', ')} on one invoice` },
         req,
@@ -828,6 +848,7 @@ invoiceRequestRoutes.post(
       });
     });
     const order = await prisma.salesOrder.findUniqueOrThrow({ where: { id: header.salesOrderId }, select: { number: true } });
+    if (header.salesOrderId) await copyOrderFiles(made.id, [header.salesOrderId], me.id);
     await audit({ entityType: 'invoice_request', entityId: made.id, action: 'CREATED', summary: `Raised ${made.number} for ${billing ? billing.number : `sales order ${order.number}`}` }, req);
     res.status(201).json(await present(me, await loadVisible(me, made.id)));
   }),

@@ -9213,8 +9213,11 @@ commission. Where this section and an older one disagree, this one holds.
   lists one's own (`commissionsToFile`), and the Commissions list has a
   "Ready to file" card.
 - **Which papers travel** (the owner's question the same day): lead and
-  costing › quotation › sales order (copies, as before); now also the invoice
-  request › the invoice it raises (`copyAttachments` after the approval,
+  costing › quotation › sales order (copies, as before); now also the sales
+  order › the invoice request raised on it (`copyOrderFiles()`, each order of a
+  batch, "From sales order …"; `backfillInvoiceRequestFiles()` gave them once
+  to the requests and invoices raised before, `seed.invoiceRequestOrderFiles20261202`)
+  › the invoice it raises (`copyAttachments` after the approval,
   captioned "From invoice request …"; a pull-back deletes the draft and its
   files). The collection keeps its own (`payment`, `payment_ewt`) — nothing
   is copied onto a payment.

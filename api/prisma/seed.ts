@@ -62,6 +62,7 @@ import { applyEmployeeNumberList } from '../src/shared/employeeNumbersFromList';
 import { applyHrAccess } from '../src/shared/hrAccess';
 import { applyFinAccess, applyMoneyInAccess } from '../src/shared/finAccess';
 import { clearBilledInvoiceEwt } from '../src/shared/invoiceEwtClear';
+import { backfillInvoiceRequestFiles } from '../src/shared/invoiceRequestFiles';
 import { applyChainAccess } from '../src/shared/chainAccess';
 import { backfillOwnAuthors } from '../src/shared/ownBackfill';
 import { importBuilkTpsc } from '../src/shared/builkTpsc';
@@ -1389,6 +1390,13 @@ async function main() {
   {
     const ewt = await clearBilledInvoiceEwt();
     if (ewt) console.log(`  ✓ Invoice EWT: taken off ${ewt.cleared} invoice(s); ${ewt.movedToCollection} paid short moved onto their collection`);
+  }
+
+  // ── The sales order's files onto the invoice requests raised before they
+  // were copied, and their invoices. Once (shared/invoiceRequestFiles.ts, 2026-12-02).
+  {
+    const files = await backfillInvoiceRequestFiles();
+    if (files) console.log(`  ✓ Invoice request files: ${files.files} copied onto ${files.requests} request(s) and ${files.invoices} invoice(s)`);
   }
 
   // ── G-CHAIN's common rights on every role; all of G-CHAIN to both
