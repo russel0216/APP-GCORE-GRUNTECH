@@ -36,6 +36,7 @@ import { placeOnShelf } from '../src/shared/catalogue';
 import { receiveStock } from '../src/shared/inventory';
 import { odooPicturesSpec, odooPicturesWrite } from '../src/routes/imports/odooPictures';
 import { odooMovesSpec, odooMovesWrite } from '../src/routes/imports/odooMoves';
+import { stockCountSpec, stockCountWrite } from '../src/routes/imports/stockCount';
 import { moveDate, moveKind, moveProductNames } from '../src/shared/odooMoves';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
@@ -6701,6 +6702,7 @@ async function main() {
   }
 
   await odooMigration();
+  await stockCount(job.id);
   await officePurchasing(supplier.id);
 
   // ── 10d. Buying ahead for a quotation, and one order for several requests (2026-11-10) ──
@@ -7147,6 +7149,109 @@ async function officePurchasing(supplierId: string) {
   } finally {
     await prisma.approvalWorkflow.delete({ where: { id: route.id } });
   }
+}
+
+/**
+ * A warehouse count applied (2026-12-01): the count sheet as it is — each
+ * counted item's main-warehouse stock set to the count by one adjustment, a
+ * blank count left alone, a re-run changing nothing, an item whose stock
+ * moved since the sheet was made or that a project holds on the shelf
+ * refused, what is on loan kept, and only the warehouse's leads let in.
+ */
+async function stockCount(jobId: string) {
+  console.log('\nStock count');
+  const warehouse = await mainWarehouse();
+  if (!warehouse) {
+    check('a main warehouse to count', false);
+    return;
+  }
+  const admin = await prisma.user.findFirstOrThrow({ where: { isSuperAdmin: true, isActive: true }, select: { id: true, email: true } });
+  const actor = { id: admin.id, name: `${TAG} odoo` };
+  const materials = await prisma.costCategory.findFirstOrThrow({ orderBy: { sortOrder: 'asc' } });
+  const make = async (key: string, quantity: number, borrowed = 0) => {
+    const item = await prisma.item.create({
+      data: { code: `${TAG}-CNT-${key}`, partNumber: `${TAG} ODOO COUNT-${key}`, name: `${TAG} counted ${key}`, unit: 'pcs', costCategoryId: materials.id, standardCost: D(80) },
+    });
+    await prisma.inventoryBalance.create({
+      data: { itemId: item.id, warehouseId: warehouse.id, quantity: D(quantity), borrowedQty: D(borrowed), averageCost: D(100) },
+    });
+    return item;
+  };
+  const a = await make('A', 37);
+  const b = await make('B', 10);
+  const c = await make('C', 5, 1);
+  const head = 'G-CORE code,G-CORE stock now,Odoo in after 25 Oct,Odoo out after 25 Oct,ACTUAL COUNT,Remarks';
+  const csv = [head, `${a.code},37,,15,22,Recounted twice`, `${b.code},10,,,,`, `${c.code},5,,,6,`, ',,,,,'].join('\n');
+  const dry = await runImport(csv, stockCountSpec, false, () => Promise.resolve());
+  const facts = (dry as { extra?: { facts?: { label: string; value: string }[] } }).extra?.facts ?? [];
+  check(
+    'the count sheet: two counts to apply, the blank count said and left, the empty line passed quietly, nothing written by the check',
+    dry.errors === 0 &&
+      dry.rows.filter((r) => r.action === 'update').length === 2 &&
+      dry.rows.some((r) => r.action === 'skip' && r.key === b.code) &&
+      facts.some((f) => f.label === 'Up' && f.value.startsWith('1 ')) &&
+      facts.some((f) => f.label === 'Down' && f.value.startsWith('1 ')) &&
+      Number((await prisma.inventoryBalance.findFirstOrThrow({ where: { itemId: a.id } })).quantity) === 37,
+    JSON.stringify({ rows: dry.rows, facts }),
+  );
+  await runImport(csv, stockCountSpec, true, (records) => stockCountWrite(records, actor));
+  const bal = async (id: string) => prisma.inventoryBalance.findFirstOrThrow({ where: { itemId: id, warehouseId: warehouse.id } });
+  const [ba, bb, bc] = [await bal(a.id), await bal(b.id), await bal(c.id)];
+  const moves = await prisma.inventoryTransaction.findMany({ where: { itemId: { in: [a.id, b.id, c.id] }, sourceType: 'stock_count' } });
+  const moveA = moves.find((m) => m.itemId === a.id);
+  check(
+    'applied: 37 becomes 22 and 5 with 1 on loan becomes 6 + 1, each by one adjustment at the average cost (never moved); the blank count untouched',
+    Number(ba.quantity) === 22 &&
+      Number(bc.quantity) === 7 &&
+      Number(bc.borrowedQty) === 1 &&
+      Number(bb.quantity) === 10 &&
+      Number(ba.averageCost) === 100 &&
+      moves.length === 2 &&
+      !!moveA &&
+      moveA.type === 'ADJUSTMENT' &&
+      Number(moveA.quantity) === -15 &&
+      Number(moveA.balanceAfter) === 22 &&
+      Number(moveA.unitCost) === 100 &&
+      /Recounted twice/.test(moveA.notes ?? ''),
+    JSON.stringify({ a: ba.quantity, b: bb.quantity, c: bc.quantity, moves: moves.map((m) => [m.quantity, m.balanceAfter, m.notes]) }),
+  );
+  const again = await runImport(csv, stockCountSpec, true, (records) => stockCountWrite(records, actor));
+  check(
+    'the same sheet again changes nothing: every count already stands',
+    again.errors === 0 &&
+      again.rows.every((r) => r.action === 'skip') &&
+      (await prisma.inventoryTransaction.count({ where: { itemId: { in: [a.id, b.id, c.id] }, sourceType: 'stock_count' } })) === 2,
+    JSON.stringify(again.rows),
+  );
+  // B moved since the sheet; D is partly a project's on that shelf.
+  await prisma.inventoryBalance.update({ where: { id: bb.id }, data: { quantity: D(12) } });
+  const d = await make('D', 8);
+  await prisma.projectStock.create({ data: { jobId, itemId: d.id, warehouseId: warehouse.id, quantity: D(2), averageCost: D(100) } });
+  const bad = [head, `${b.code},10,,,9,`, `${d.code},8,,,7,`, `${a.code},22,,,20,`].join('\n');
+  const refused = await runImport(bad, stockCountSpec, true, (records) => stockCountWrite(records, actor));
+  check(
+    "a count whose stock moved since the sheet, and one a project shares the shelf with, are refused naming why — and nothing in the file is written",
+    !refused.committed &&
+      refused.rows.some((r) => r.action === 'error' && r.key === b.code && /moved since the sheet/.test(r.message ?? '')) &&
+      refused.rows.some((r) => r.action === 'error' && r.key === d.code && /project, sales order or quotation/.test(r.message ?? '')) &&
+      Number((await bal(a.id)).quantity) === 22,
+    JSON.stringify(refused.rows),
+  );
+  // The door: the import's right AND the warehouse's leads (mayManageItems).
+  const storekeeper = await makeUser('Verify Counter', 'counter@verifyc.local', ['warehouse']);
+  const upload = async (token: string) => {
+    const f = new FormData();
+    f.append('file', new Blob([csv], { type: 'text/csv' }), 'count.csv');
+    const r = await fetch(`${BASE}/imports/stock_count`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: f });
+    return { status: r.status, body: (await r.json()) as { error?: string; total?: number } };
+  };
+  const byStore = await upload(signToken(storekeeper.id, storekeeper.email));
+  const byAdmin = await upload(signToken(admin.id, admin.email));
+  check(
+    "a warehouse hand with Inventory's Edit All is refused — only the Warehouse Officer, whoever they report to, the CEO or the System Administrator apply a count",
+    byStore.status === 403 && byAdmin.status === 200 && byAdmin.body.total === 3,
+    `${byStore.status} ${byStore.body.error}; ${byAdmin.status} ${byAdmin.body.total}`,
+  );
 }
 
 /**

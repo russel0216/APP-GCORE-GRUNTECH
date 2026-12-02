@@ -1107,6 +1107,20 @@ export function Inventory() {
               hint: 'Every line the list shows — its search and filters, all pages — with every column, as an .xlsx file',
               onSelect: (listQuery) => void exportToExcel(listQuery),
             },
+            // A warehouse count applied to the stock (2026-12-01): the warehouse's leads alone, as the API asks.
+            ...(canManageItems && can('gchain.inventory.edit_all')
+              ? [
+                  {
+                    label: 'Apply a stock count…',
+                    hint: "The count sheet (.xlsx) with G-CORE code, G-CORE stock now and ACTUAL COUNT — each counted item's stock is set to the count by one adjustment; a blank count is left alone",
+                    onSelect: () => {
+                      void loadImportSpec('stock_count').then((spec) => {
+                        if (spec) setImporting({ entity: 'stock_count', ...(spec as { label: string; columns: never[] }) });
+                      });
+                    },
+                  },
+                ]
+              : []),
             ...(can('gchain.items.create')
               ? [
                   {

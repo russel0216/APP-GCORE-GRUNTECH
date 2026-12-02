@@ -10646,3 +10646,28 @@ Importation unticks VAT, choosing Local leaves VAT alone), `importation` on
 (`shared/importation.ts`) is the one reading — the flag, else (an order saved
 before) no VAT — for the submit, the draft paper's slots, `GET /:id`, the
 route preview and the Incoming's route (`isImportation` in warehouse.ts).
+
+## Applying a warehouse count (2026-12-01)
+
+The owner's call, on the warehouse supervisor's count of the items Odoo moved
+after G-CORE's opening balance ("Odoo moves after opening balance - for
+counting.xlsx"): set G-CORE's stock to what is on the shelf. Inventory › ⋯ ›
+**Apply a stock count…** — the import `stock_count`
+(`routes/imports/stockCount.ts`), reading the sheet as it is: G-CORE code,
+G-CORE stock now and ACTUAL COUNT (Odoo in / out and Remarks if there).
+
+- Each counted item's company stock at the main warehouse becomes the count
+  (plus what is on loan) by ONE `ADJUSTMENT` movement, `sourceType`
+  `stock_count`, at the shelf's average cost — the average never moves — with
+  an `item` UPDATED audit row. Stock Movements lists it as "Stock count
+  <date>".
+- A blank count is left alone; an item already at its count is skipped, so a
+  re-run changes nothing; an item whose stock moved since the sheet was made,
+  or that a project, sales order or quotation holds on the same shelf, is an
+  ERROR — and, as every import, one error writes nothing.
+- The dry run says how many go up and down and what they are worth, and lists
+  the counts matching neither G-CORE nor what Odoo's moves expected.
+- **Who**: `gchain.inventory.edit_all` AND `mayManageItems()` (the Warehouse
+  Officer, whoever they report to, the CEO, a super admin) — `Registered.allow`
+  in routes/imports.ts, the import framework's door for a rule beyond the
+  permission. verify-chain pins it.

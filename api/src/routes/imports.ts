@@ -3,7 +3,8 @@ import { placeOnShelf } from '../shared/catalogue';
 import multer from 'multer';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
-import { handler, badRequest, notFound } from '../http/kit';
+import { handler, badRequest, forbidden, notFound } from '../http/kit';
+import type { ResolvedUser } from '../permissions/resolve';
 import { authenticate, require_, currentUser } from '../auth/middleware';
 import { audit } from '../shared/audit';
 import { nextNumber } from '../shared/numbering';
@@ -27,6 +28,7 @@ import { odooInventoryImport, odooAssetsImport } from './imports/odoo';
 import { exhibitionVisitorsImport } from './imports/exhibitionVisitors';
 import { odooPicturesImport, PICTURE_UPLOAD_MB } from './imports/odooPictures';
 import { odooMovesImport } from './imports/odooMoves';
+import { stockCountImport } from './imports/stockCount';
 import { courseImport } from './academy';
 import { makePartner, safeHttpUrl, type ResourceKind } from '../shared/partners';
 
@@ -489,6 +491,11 @@ export interface Registered {
   forContext?: (context: Record<string, string>) => Registered;
   permission: string;
   /**
+   * A rule beyond the permission (the stock count: the warehouse's leads
+   * alone, `mayManageItems`) — null lets the person in, else the refusal.
+   */
+  allow?: (me: ResolvedUser) => Promise<string | null>;
+  /**
    * `actor` is who pressed Import, for a writer that files audit rows of its
    * own (the SCORO quotes); `options` is the person's answer to what the dry
    * run's `extra` asked (the SCORO quotes' groups), sent with the commit.
@@ -595,6 +602,7 @@ const REGISTRY: Record<string, Registered> = {
   odoo_pictures: odooPicturesImport,
   // Odoo's product moves (2026-11-25): history on the stock card, stock untouched.
   odoo_moves: odooMovesImport,
+  stock_count: stockCountImport,
   // Exhibition visitors from a spreadsheet (2026-10-27, Marketing: PSECE's Day 1).
   exhibition_visitors: exhibitionVisitorsImport,
 };
@@ -656,6 +664,8 @@ importRoutes.post(
     if (!can(me, entry.permission)) {
       throw badRequest(`You need "${entry.permission}" to import ${entry.spec.label.toLowerCase()}`);
     }
+    const refused = entry.allow ? await entry.allow(me) : null;
+    if (refused) throw forbidden(refused);
 
     if (!req.file) throw badRequest('Choose a CSV file');
     const commit = req.query.commit === 'true' || req.body?.commit === 'true';
