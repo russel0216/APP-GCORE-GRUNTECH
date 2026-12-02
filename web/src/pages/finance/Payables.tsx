@@ -55,6 +55,8 @@ interface Bill {
   id: string;
   /** Edit All, or Edit Own on a bill the viewer entered (2026-10-18) — the API's word. */
   canEdit?: boolean;
+  /** Pending, and the viewer entered it, sent it or may edit it. */
+  canWithdraw?: boolean;
   number: string;
   status: string;
   supplierInvoiceNo: string | null;
@@ -1211,6 +1213,13 @@ export function BillDetail() {
       ) : row.status === 'APPROVED' ? (
         <div className="alert warn">
           No project or budget line was set, so nothing was charged to a job. This is payable, but
+  async function withdraw() {
+    await api.post(`/supplier-bills/${id}/withdraw`);
+    toast('ok', 'Pulled back to draft');
+    setReload((r) => r + 1);
+    await load();
+  }
+
           it does not appear in any project's cost.
         </div>
       ) : null}
@@ -1258,6 +1267,15 @@ export function BillDetail() {
                 <dd className="mono">({formatMoney(row.ewtAmount)})</dd>
               </>
             )}
+          !!row.canWithdraw && {
+            label: 'Pull back to draft',
+            confirm: {
+              title: `Pull ${row.number} back to draft?`,
+              body: 'Its approval is withdrawn and the approvers are told. You can change it and submit it again.',
+              confirmLabel: 'Pull back to draft',
+              onConfirm: withdraw,
+            },
+          },
             <dt>
               <strong>Net payable</strong>
             </dt>
