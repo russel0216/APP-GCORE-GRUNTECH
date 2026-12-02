@@ -5053,6 +5053,20 @@ model SupplierBill {
   /// total − ewtAmount. What actually leaves the bank.
   netPayable Decimal @db.Decimal(18, 2)
 
+  /// The currency the supplier BILLED in (2026-12-01, the owner's call: a
+  /// USD bill from HORIBA). Every money column above stays in PESOS — A/P,
+  /// payments, aging and the office budget read them unchanged; the lines
+  /// were typed in this currency and converted at `exchangeRate` (pesos per
+  /// unit). The `foreign*` figures are the bill as the supplier wrote it,
+  /// null on a peso bill.
+  currency          String   @default("PHP")
+  exchangeRate      Decimal? @db.Decimal(18, 6)
+  foreignSubtotal   Decimal? @db.Decimal(18, 2)
+  foreignVatAmount  Decimal? @db.Decimal(18, 2)
+  foreignTotal      Decimal? @db.Decimal(18, 2)
+  foreignEwtAmount  Decimal? @db.Decimal(18, 2)
+  foreignNetPayable Decimal? @db.Decimal(18, 2)
+
   amountPaid Decimal @default(0) @db.Decimal(18, 2)
 
   /// True when a job cost entry was written for this bill, so a later status
@@ -5090,6 +5104,9 @@ model SupplierBillLine {
   quantity    Decimal @default(1) @db.Decimal(18, 4)
   unitPrice   Decimal @db.Decimal(18, 4)
   amount      Decimal @db.Decimal(18, 2)
+  /// On a bill in another currency: the price and amount as typed, in it.
+  foreignUnitPrice Decimal? @db.Decimal(18, 4)
+  foreignAmount    Decimal? @db.Decimal(18, 2)
 
   @@index([billId])
 }

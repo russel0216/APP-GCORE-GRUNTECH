@@ -3240,6 +3240,54 @@ async function main() {
       `${bApproved?.status}, posted ${bApproved?.postedToJob}, ${bLedger} ledger rows`,
     );
 
+    // ══ A bill in another currency (2026-12-01, the owner's HORIBA bill) ════
+    console.log('\nA supplier bill in USD (over HTTP)');
+    const fxBill = await fin('POST', '/supplier-bills', {
+      supplierId: supplier.id,
+      jobId: job.id,
+      costCategoryId: subcontract.id,
+      supplierInvoiceNo: `${TAG}-SI-USD`,
+      currency: 'USD',
+      exchangeRate: 58.5,
+      vatRate: 0.12,
+      ewtRate: 0,
+      lines: [bLine('Analyzer', 1, 4410), bLine('Converter', 2, 476.25)],
+    });
+    const fxId = String(fxBill.body.id ?? '');
+    const fxLines = await prisma.supplierBillLine.findMany({ where: { billId: fxId }, orderBy: { sortOrder: 'asc' } });
+    check(
+      'a USD bill keeps the supplier’s figures and owes the pesos at its rate, line by line',
+      fxBill.status === 201 &&
+        fxBill.body.currency === 'USD' &&
+        fxBill.body.exchangeRate === 58.5 &&
+        fxBill.body.foreign?.total === 6006 &&
+        fxBill.body.foreign?.netPayable === 6006 &&
+        fxBill.body.subtotal === 313706.25 &&
+        fxBill.body.vatAmount === 37644.75 &&
+        fxBill.body.total === 351351 &&
+        fxBill.body.netPayable === 351351 &&
+        fxLines.length === 2 &&
+        Number(fxLines[1].foreignUnitPrice) === 476.25 &&
+        Number(fxLines[1].foreignAmount) === 952.5 &&
+        Number(fxLines[1].unitPrice) === 27860.625 &&
+        Number(fxLines[1].amount) === 55721.25,
+      `${fxBill.status} ${JSON.stringify({ c: fxBill.body.currency, r: fxBill.body.exchangeRate, f: fxBill.body.foreign, t: fxBill.body.total, l: fxLines.map((l) => [Number(l.unitPrice), Number(l.amount)]) }).slice(0, 300)}`,
+    );
+    const fxBadRate = await fin('POST', '/supplier-bills', {
+      supplierId: supplier.id,
+      currency: 'USD',
+      exchangeRate: 0,
+      lines: [bLine('Analyzer', 1, 4410)],
+    });
+    const fxPeso = await fin('PUT', `/supplier-bills/${fxId}`, { currency: 'PHP', lines: [bLine('Analyzer', 1, 257985)] });
+    const fxPdf = await fin('GET', `/supplier-bills/${fxId}/pdf?attachments=0`);
+    check(
+      'a rate of zero is refused, and a draft moved back to pesos drops its USD figures',
+      fxBadRate.status === 400 && fxPeso.status === 200 && fxPeso.body.currency === 'PHP' && fxPeso.body.foreign === null && fxPeso.body.exchangeRate === null && fxPeso.body.total === 288943.2 && fxPdf.status === 200,
+      `${fxBadRate.status} / ${fxPeso.status} ${JSON.stringify({ c: fxPeso.body.currency, f: fxPeso.body.foreign, t: fxPeso.body.total })} / pdf ${fxPdf.status}`,
+    );
+    if (fxId) await prisma.supplierBill.delete({ where: { id: fxId } }).catch(() => {});
+
     // A decision that finds the bill no longer pending changes nothing.
     const bLate = await fin('POST', '/supplier-bills', {
       supplierId: supplier.id,

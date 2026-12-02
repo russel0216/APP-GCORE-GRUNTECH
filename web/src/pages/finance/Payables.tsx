@@ -91,7 +91,20 @@ interface Bill {
   officeBudgetLine?: CurrentOfficeLine | null;
   /** Where that line stands (GET /:id). */
   budget?: RequestBudget | null;
-  lines: { id: string; description: string; quantity: number; unitPrice: number; amount: number }[];
+  lines: {
+    id: string;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+    amount: number;
+    /** On a bill in another currency: the price and amount as the supplier billed them. */
+    foreignUnitPrice?: number | null;
+    foreignAmount?: number | null;
+  }[];
+  /** The currency the supplier billed in (2026-12-01); the money above is in pesos. */
+  currency?: string;
+  exchangeRate?: number | null;
+  foreign?: { currency: string; subtotal: number; vatAmount: number; total: number; ewtAmount: number; netPayable: number } | null;
   allocations?: {
     id: string;
     amount: number;
@@ -142,9 +155,18 @@ interface OrderLines {
     unit: string;
     quantity: number;
     unitPrice: number;
+    /** The order's own price, in its currency. */
+    orderUnitPrice: number;
     receivedHere: number;
     receivedAll: number;
   }[];
+}
+
+/** GET /supplier-bills/currencies — what the bill form's Currency offers. */
+interface BillCurrencies {
+  company: string;
+  currencies: { code: string; label: string }[];
+  rates: Record<string, number>;
 }
 
 interface UnbilledReceiving {
@@ -563,9 +585,14 @@ function NewBillModal({
     ewtRate: existing?.ewtRate ?? 0,
     notes: existing?.notes ?? '',
   });
+  // The currency the supplier billed in (2026-12-01): the lines are typed in
+  // it and the API converts them to pesos at the rate.
+  const [currencies, setCurrencies] = useState<BillCurrencies | null>(null);
+  const [currency, setCurrency] = useState<string>(existing?.currency ?? 'PHP');
+  const [rate, setRate] = useState<number | ''>(existing?.exchangeRate ?? '');
   const [lines, setLines] = useState<BillLine[]>(
     existing
-      ? existing.lines.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice }))
+      ? existing.lines.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.foreignUnitPrice ?? l.unitPrice }))
       : [
           {
             description: from ? `Goods received on ${from.number}` : '',
@@ -587,11 +614,17 @@ function NewBillModal({
       .then((o) => {
         setOrderLines(o);
         if (o.lines.length === 0) return;
+        // An order in another currency is billed in it, at the order's own rate.
+        const foreignOrder = o.exchangeRate != null || o.rateMissing;
+        if (foreignOrder) {
+          setCurrency(o.currency);
+          if (o.exchangeRate) setRate(o.exchangeRate);
+        }
         setLines(
           o.lines.map((l) => ({
             description: l.description,
             quantity: l.quantity,
-            unitPrice: l.unitPrice,
+            unitPrice: foreignOrder ? l.orderUnitPrice : l.unitPrice,
             fromOrder: { unit: l.unit, ordered: l.quantity, receivedHere: l.receivedHere, receivedAll: l.receivedAll },
           })),
         );
@@ -607,6 +640,13 @@ function NewBillModal({
   useEffect(() => {
     api.get<typeof jobs>('/jobs/lookup?includeClosed=true').then(setJobs).catch(() => {});
     api.get<{ id: string; name: string }[]>('/reference/cost-categories').then(setCategories).catch(() => {});
+    api
+      .get<BillCurrencies>('/supplier-bills/currencies')
+      .then((c) => {
+        setCurrencies(c);
+        if (!existing) setCurrency((cur) => (cur === 'PHP' ? c.company : cur));
+      })
+      .catch(() => {});
     api
       .get<{ defaultTermsDays: number; supplierEwtGoods: number; supplierEwtServices: number; vatRate: number }>(
         '/finance-settings',
@@ -641,6 +681,26 @@ function NewBillModal({
   const ewtAmount = subtotal * form.ewtRate;
   const netPayable = total - ewtAmount;
 
+  const company = currencies?.company ?? 'PHP';
+  const foreign = currency !== company;
+  const cm = (n: number) => formatMoney(n, currency);
+  /** Switching the currency on a bill from an order puts the order's prices back in that currency. */
+  function changeCurrency(next: string) {
+    setCurrency(next);
+    if (next !== company && !rate) {
+      const r = orderLines?.currency === next && orderLines.exchangeRate ? orderLines.exchangeRate : currencies?.rates[next];
+      if (r) setRate(r);
+    }
+    if (!orderLines) return;
+    setLines((ls) =>
+      ls.map((l, i) => {
+        const src = orderLines.lines[i];
+        if (!src || !l.fromOrder) return l;
+        return { ...l, unitPrice: next === orderLines.currency ? src.orderUnitPrice : next === company ? src.unitPrice : l.unitPrice };
+      }),
+    );
+  }
+
   const { people: buyers } = usePeople('gchain.purchase_orders.create');
   const dueDate = (() => {
     const d = new Date(`${form.deliveryDate || form.billDate}T00:00:00Z`);
@@ -670,6 +730,8 @@ function NewBillModal({
         ...(existing ? { vatRate: existing.vatRate } : orderLines ? { vatRate: orderLines.vatRate } : {}),
         vatInclusive: form.vatInclusive,
         ewtRate: form.ewtRate,
+        currency,
+        exchangeRate: foreign && rate ? Number(rate) : null,
         notes: form.notes || null,
         lines: [
           ...lines
@@ -862,20 +924,42 @@ function NewBillModal({
         </Field>
       )}
 
+      <div className="grid grid-2">
+        <Field label="Currency" hint={foreign ? `Type the lines in ${currency}, as the supplier billed them` : undefined}>
+          <select value={currency} onChange={(e) => changeCurrency(e.target.value)}>
+            {(currencies?.currencies ?? [{ code: currency, label: currency }]).map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {foreign && (
+          <Field
+            label={`Rate to ${company}`}
+            required
+            hint={
+              rate
+                ? `${company} ${Number(rate).toLocaleString('en-PH', { maximumFractionDigits: 6 })} to one ${currency} — Accounts Payable owes the pesos`
+                : `${company} per one ${currency}; left empty, Company Settings › Exchange rates`
+            }
+          >
+            <NumberInput kind="decimal" value={rate} onChange={(e) => setRate(e.target.value === '' ? '' : Number(e.target.value))} />
+          </Field>
+        )}
+      </div>
+
       <h4 className="fin-section-title">Lines</h4>
       {orderLines && (
         <p className="muted">
           The lines of {orderLines.orderNumber}, at the ordered quantity and price
-          {orderLines.exchangeRate
-            ? ` — ${orderLines.currency} prices in pesos at ${orderLines.exchangeRate} to one ${orderLines.currency}`
-            : ''}
+          {foreign ? ` in ${currency}` : orderLines.exchangeRate ? ` — ${orderLines.currency} prices in pesos at ${orderLines.exchangeRate} to one ${orderLines.currency}` : ''}
           . Remove a cancelled item, and change a quantity to what the supplier invoices.
         </p>
       )}
-      {orderLines?.rateMissing && (
+      {orderLines?.rateMissing && !rate && (
         <div className="alert warn">
-          {orderLines.orderNumber} is in {orderLines.currency} with no rate to PHP — its prices came as they are. Set the rate on the order
-          (Set landed cost) or type the peso prices here.
+          {orderLines.orderNumber} is in {orderLines.currency} with no rate to {company} — type the rate above.
         </div>
       )}
       <div className="table-wrap">
@@ -884,7 +968,7 @@ function NewBillModal({
             <tr>
               <th>Description</th>
               <th className="right">Qty</th>
-              <th className="right">Unit price</th>
+              <th className="right">Unit price{foreign ? ` (${currency})` : ''}</th>
               <th className="right">Amount</th>
               <th className="right">VAT ({(vatRate * 100).toFixed(0)}%)</th>
               <th className="right">Amount incl. VAT</th>
@@ -941,7 +1025,7 @@ function NewBillModal({
                     className="fin-amount-input"
                   />
                 </td>
-                <td className="right mono">{formatMoney(l.quantity * l.unitPrice)}</td>
+                <td className="right mono">{cm(l.quantity * l.unitPrice)}</td>
                 {/* Each line's VAT and amount with VAT (2026-10-16): backed out
                     of the line when their prices include it, added otherwise. */}
                 {(() => {
@@ -950,8 +1034,8 @@ function NewBillModal({
                   const vat = form.vatInclusive ? amount - amount / (1 + vatRate) : amount * vatRate;
                   return (
                     <>
-                      <td className="right mono">{formatMoney(vat)}</td>
-                      <td className="right mono">{formatMoney(incl)}</td>
+                      <td className="right mono">{cm(vat)}</td>
+                      <td className="right mono">{cm(incl)}</td>
                     </>
                   );
                 })()}
@@ -974,13 +1058,13 @@ function NewBillModal({
               <tr>
                 <td>{discountLine.description}</td>
                 <td className="right mono">1</td>
-                <td className="right mono">{formatMoney(discountLine.unitPrice)}</td>
-                <td className="right mono">{formatMoney(discountLine.unitPrice)}</td>
+                <td className="right mono">{cm(discountLine.unitPrice)}</td>
+                <td className="right mono">{cm(discountLine.unitPrice)}</td>
                 <td className="right mono">
-                  {formatMoney(form.vatInclusive ? discountLine.unitPrice - discountLine.unitPrice / (1 + vatRate) : discountLine.unitPrice * vatRate)}
+                  {cm(form.vatInclusive ? discountLine.unitPrice - discountLine.unitPrice / (1 + vatRate) : discountLine.unitPrice * vatRate)}
                 </td>
                 <td className="right mono">
-                  {formatMoney(form.vatInclusive ? discountLine.unitPrice : discountLine.unitPrice * (1 + vatRate))}
+                  {cm(form.vatInclusive ? discountLine.unitPrice : discountLine.unitPrice * (1 + vatRate))}
                 </td>
                 <td />
               </tr>
@@ -1023,23 +1107,29 @@ function NewBillModal({
 
         <dl className="kv">
           <dt>Subtotal</dt>
-          <dd className="mono">{formatMoney(subtotal)}</dd>
+          <dd className="mono">{cm(subtotal)}</dd>
           <dt>VAT {(vatRate * 100).toFixed(0)}%</dt>
-          <dd className="mono">{formatMoney(vatAmount)}</dd>
+          <dd className="mono">{cm(vatAmount)}</dd>
           <dt>
             <strong>Total</strong>
           </dt>
           <dd className="mono">
-            <strong>{formatMoney(total)}</strong>
+            <strong>{cm(total)}</strong>
           </dd>
           <dt>Less: withheld</dt>
-          <dd className="mono">({formatMoney(ewtAmount)})</dd>
+          <dd className="mono">({cm(ewtAmount)})</dd>
           <dt>
             <strong>Net payable</strong>
           </dt>
           <dd className="mono">
-            <strong>{formatMoney(netPayable)}</strong>
+            <strong>{cm(netPayable)}</strong>
           </dd>
+          {foreign && rate ? (
+            <>
+              <dt>In {company}, at {Number(rate).toLocaleString('en-PH', { maximumFractionDigits: 6 })}</dt>
+              <dd className="mono">{formatMoney(netPayable * Number(rate), company)}</dd>
+            </>
+          ) : null}
         </dl>
       </div>
 
@@ -1242,8 +1332,9 @@ export function BillDetail() {
                 <tr>
                   <th>Description</th>
                   <th className="right">Qty</th>
-                  <th className="right">Unit</th>
-                  <th className="right">Amount</th>
+                  <th className="right">Unit{row.foreign ? ` (${row.foreign.currency})` : ''}</th>
+                  <th className="right">Amount{row.foreign ? ` (${row.foreign.currency})` : ''}</th>
+                  {row.foreign && <th className="right">In PHP</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1251,16 +1342,33 @@ export function BillDetail() {
                   <tr key={l.id}>
                     <td>{l.description}</td>
                     <td className="right mono">{l.quantity}</td>
-                    <td className="right mono">{formatMoney(l.unitPrice)}</td>
-                    <td className="right mono">{formatMoney(l.amount)}</td>
+                    <td className="right mono">{formatMoney(l.foreignUnitPrice ?? l.unitPrice, row.foreign?.currency)}</td>
+                    <td className="right mono">{formatMoney(l.foreignAmount ?? l.amount, row.foreign?.currency)}</td>
+                    {row.foreign && <td className="right mono">{formatMoney(l.amount)}</td>}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
+          {row.foreign && (
+            <dl className="kv fin-gap-top">
+              <dt>Billed in</dt>
+              <dd>
+                {row.foreign.currency}, at {row.exchangeRate} PHP to one {row.foreign.currency}
+              </dd>
+              <dt>Total ({row.foreign.currency})</dt>
+              <dd className="mono">{formatMoney(row.foreign.total, row.foreign.currency)}</dd>
+              <dt>
+                <strong>Net payable ({row.foreign.currency})</strong>
+              </dt>
+              <dd className="mono">
+                <strong>{formatMoney(row.foreign.netPayable, row.foreign.currency)}</strong>
+              </dd>
+            </dl>
+          )}
           <dl className="kv fin-gap-top">
-            <dt>Subtotal</dt>
+            <dt>Subtotal{row.foreign ? ' (PHP)' : ''}</dt>
             <dd className="mono">{formatMoney(row.subtotal)}</dd>
             <dt>VAT {(row.vatRate * 100).toFixed(0)}%</dt>
             <dd className="mono">{formatMoney(row.vatAmount)}</dd>

@@ -113,6 +113,8 @@ import {
 import { SOURCE_INCLUDE, sourceOf } from '../shared/budgetRequestSources';
 import { claimBudget, budgetPosition, type ChargeBudget } from '../shared/projectBudget';
 import { OFFICE_LINE_SELECT, assertOneCharge, billOffice, claimOffice, officeLineFor, officePosition, type OfficeCharge } from '../shared/officeBudget';
+import { exchangeRates } from '../shared/exchangeRates';
+import { QUOTATION_CURRENCIES, QUOTATION_CURRENCY_CODES } from '../shared/quotation';
 import { NO_CHARGE, chargeGroups, chargeKey, checkLineCharges, collapse, jobIdsOf, linesAsCharges, type LineCharge } from '../shared/lineCharges';
 import { requestPlaces } from '../shared/budgetRequestCharges';
 import { cardsPosition, claimCards } from '../shared/chargeCards';
@@ -2144,6 +2146,26 @@ const billInclude = {
 
 type BillRow = Prisma.SupplierBillGetPayload<{ include: typeof billInclude }>;
 
+/** A bill's own-currency figures, or null on a peso bill. */
+function foreignOfBill(row: {
+  currency: string;
+  foreignSubtotal: Prisma.Decimal | null;
+  foreignVatAmount: Prisma.Decimal | null;
+  foreignTotal: Prisma.Decimal | null;
+  foreignEwtAmount: Prisma.Decimal | null;
+  foreignNetPayable: Prisma.Decimal | null;
+}) {
+  if (row.foreignTotal == null) return null;
+  return {
+    currency: row.currency,
+    subtotal: num(row.foreignSubtotal),
+    vatAmount: num(row.foreignVatAmount),
+    total: num(row.foreignTotal),
+    ewtAmount: num(row.foreignEwtAmount),
+    netPayable: num(row.foreignNetPayable),
+  };
+}
+
 function presentBill(row: BillRow) {
   const netPayable = num(row.netPayable);
   const paid = num(row.amountPaid);
@@ -2160,11 +2182,21 @@ function presentBill(row: BillRow) {
     outstanding: cents(netPayable - paid),
     daysOverdue: daysBetween(row.dueDate, new Date()),
     termsLabel: billTermsLabel(row.termsDays, row.terms),
+    exchangeRate: row.exchangeRate == null ? null : num(row.exchangeRate),
+    /** The bill as the supplier wrote it, in its own currency — null on a peso bill. */
+    foreign: foreignOfBill(row),
+    foreignSubtotal: undefined,
+    foreignVatAmount: undefined,
+    foreignTotal: undefined,
+    foreignEwtAmount: undefined,
+    foreignNetPayable: undefined,
     lines: row.lines.map((l) => ({
       ...l,
       quantity: num(l.quantity),
       unitPrice: num(l.unitPrice),
       amount: num(l.amount),
+      foreignUnitPrice: l.foreignUnitPrice == null ? null : num(l.foreignUnitPrice),
+      foreignAmount: l.foreignAmount == null ? null : num(l.foreignAmount),
     })),
   };
 }
@@ -2276,6 +2308,19 @@ async function billListSummary(where: Prisma.SupplierBillWhereInput) {
 }
 
 /**
+ * The currencies a bill may be entered in, the company's own and the rates
+ * Company Settings keep (2026-12-01) — what the bill form's Currency and
+ * "Rate to PHP" start from. Above `/:id`.
+ */
+billRoutes.get(
+  '/currencies',
+  requireAny('gfin.ap.create', 'gfin.ap.edit_all', 'gfin.ap.edit_own'),
+  handler(async (_req, res) => {
+    res.json({ company: await companyCurrency(), currencies: QUOTATION_CURRENCIES, rates: await exchangeRates() });
+  }),
+);
+
+/**
  * The purchase order's lines, for a bill entered against it (2026-11-11, the
  * owner's call: "the content of the purchase order reflects on the creation of
  * the supplier bill; allow removal of a cancelled item"). Every line of the
@@ -2344,6 +2389,8 @@ billRoutes.get(
           unit: i.unit,
           quantity: num(i.quantity),
           unitPrice: rate ? cents(num(i.unitPrice) * rate) : num(i.unitPrice),
+          /** The order's own price, in its currency — what a bill entered in that currency starts from. */
+          orderUnitPrice: num(i.unitPrice),
           receivedHere: i.receivingItems.reduce((s, r) => s + num(r.quantity), 0),
           receivedAll: num(i.receivedQty),
         };
@@ -2600,6 +2647,19 @@ billRoutes.get(
       totals.push({ label: 'Less: paid', value: money(bill.amountPaid) }, { label: 'Amount requested', value: money(Math.max(0, bill.outstanding)) });
     }
     totals[totals.length - 1].bold = true;
+    // A bill in another currency (2026-12-01): the supplier's own figures
+    // first, then the pesos A/P pays at the bill's rate.
+    const fx = bill.foreign;
+    const fxMoney = (n: number) => formatMoney(n, fx?.currency ?? currency);
+    const fxTotals: PdfTotal[] = fx
+      ? [
+          { label: `Subtotal (${fx.currency})`, value: fxMoney(fx.subtotal) },
+          { label: `VAT (${ratePct(bill.vatRate)})`, value: fxMoney(fx.vatAmount) },
+          { label: `Total (${fx.currency})`, value: fxMoney(fx.total) },
+          ...(fx.ewtAmount > 0 ? [{ label: `Less: EWT (${ratePct(bill.ewtRate)})`, value: fxMoney(fx.ewtAmount) }] : []),
+          { label: `Net payable (${fx.currency})`, value: fxMoney(fx.netPayable), bold: true },
+        ]
+      : [];
 
     const sections: PdfSection[] = [
       {
@@ -2617,16 +2677,33 @@ billRoutes.get(
           { label: 'Purchaser / buyer', value: row.purchaser?.name ?? row.purchaserName ?? '—' },
           { label: 'Charged to', value: chargedTo },
           { label: 'Status', value: statusLabel(row.status) },
+          ...(fx && bill.exchangeRate ? [{ label: 'Billed in', value: `${fx.currency} at ${bill.exchangeRate} ${currency} per ${fx.currency}` }] : []),
         ],
       },
-      {
-        kind: 'table',
-        title: 'Particulars',
-        head: ['No.', 'Description', 'Qty', `Unit price (${currency})`, `Amount (${currency})`],
-        align: ['right', 'left', 'right', 'right', 'right'],
-        rows: bill.lines.map((l, n) => [String(n + 1), l.description, formatQuantity(l.quantity), formatAmount(l.unitPrice), formatAmount(l.amount)]),
-      },
-      { kind: 'totals', rows: totals },
+      fx
+        ? {
+            kind: 'table',
+            title: 'Particulars',
+            head: ['No.', 'Description', 'Qty', `Unit price (${fx.currency})`, `Amount (${fx.currency})`, `Amount (${currency})`],
+            align: ['right', 'left', 'right', 'right', 'right', 'right'],
+            rows: bill.lines.map((l, n) => [
+              String(n + 1),
+              l.description,
+              formatQuantity(l.quantity),
+              formatAmount(l.foreignUnitPrice ?? l.unitPrice),
+              formatAmount(l.foreignAmount ?? l.amount),
+              formatAmount(l.amount),
+            ]),
+          }
+        : {
+            kind: 'table',
+            title: 'Particulars',
+            head: ['No.', 'Description', 'Qty', `Unit price (${currency})`, `Amount (${currency})`],
+            align: ['right', 'left', 'right', 'right', 'right'],
+            rows: bill.lines.map((l, n) => [String(n + 1), l.description, formatQuantity(l.quantity), formatAmount(l.unitPrice), formatAmount(l.amount)]),
+          },
+      ...(fx ? [{ kind: 'totals' as const, rows: fxTotals }] : []),
+      { kind: 'totals', rows: fx ? totals.map((t) => (t.label.startsWith('Net payable') ? { ...t, label: `Net payable (${currency})` } : t)) : totals },
     ];
     if (row.allocations.length) {
       sections.push({
@@ -2693,6 +2770,10 @@ const billSchema = z.object({
   vatRate: z.number().min(0).max(1).optional(),
   vatInclusive: z.boolean().default(false),
   ewtRate: z.number().min(0).max(1).default(0),
+  /** The currency the supplier billed in (2026-12-01) — the lines' prices are in it. */
+  currency: z.enum(QUOTATION_CURRENCY_CODES).optional(),
+  /** Pesos per unit of `currency`; left out, Company Settings › Exchange rates. */
+  exchangeRate: z.number().positive('The rate must be more than zero').max(1_000_000).optional().nullable(),
   notes: z.string().optional().nullable(),
   lines: z
     .array(
@@ -2707,45 +2788,98 @@ const billSchema = z.object({
 
 type BillBody = z.infer<typeof billSchema>;
 
-/**
- * A bill's money, from its lines — the one rule for entering a bill and for
- * modifying a draft one. Each line is taken to the centavo first, so the
- * figures are the sum of what is stored under them.
- */
-function billMoney(body: Pick<BillBody, 'lines' | 'vatInclusive' | 'ewtRate'>, vatRate: number) {
-  const lines = body.lines.map((l, i) => ({
-    sortOrder: i,
-    description: l.description,
-    quantity: l.quantity,
-    unitPrice: l.unitPrice,
-    amount: cents(l.quantity * l.unitPrice),
-  }));
-  const lineTotal = cents(lines.reduce((s, l) => s + l.amount, 0));
-  if (lineTotal <= 0) throw badRequest('The bill total must be more than zero');
-
+/** Subtotal, VAT, total, EWT and net payable from line amounts already taken to the centavo. */
+function billFigures(amounts: number[], vatInclusive: boolean, vatRate: number, ewtRate: number) {
+  const lineTotal = cents(amounts.reduce((s, a) => s + a, 0));
   // A supplier's invoice may quote VAT-inclusive prices. Back it out rather
   // than adding VAT on top of VAT.
-  const subtotal = body.vatInclusive ? cents(lineTotal / (1 + vatRate)) : lineTotal;
+  const subtotal = vatInclusive ? cents(lineTotal / (1 + vatRate)) : lineTotal;
   const vatAmount = cents(subtotal * vatRate);
   const total = cents(subtotal + vatAmount);
   // Withheld on the subtotal, never on the VAT — the same rule as the
   // receivable side, in the other direction.
-  const ewtAmount = cents(subtotal * body.ewtRate);
+  const ewtAmount = cents(subtotal * ewtRate);
   const netPayable = cents(total - ewtAmount);
+  return { lineTotal, subtotal, vatAmount, total, ewtAmount, netPayable };
+}
+
+/**
+ * A bill's money, from its lines — the one rule for entering a bill and for
+ * modifying a draft one. Each line is taken to the centavo first, so the
+ * figures are the sum of what is stored under them.
+ *
+ * A bill in another currency (`rate` set, 2026-12-01): the lines are typed in
+ * it; each line's amount in that currency is taken to the cent, then into
+ * pesos at the rate to the centavo — the peso columns every reader uses — and
+ * the bill's figures are worked out twice by the same rule, once in pesos
+ * (stored as ever) and once in the supplier's currency (`foreign*`). The two
+ * may differ by a centavo of rounding from total × rate; the pesos are what
+ * A/P owes.
+ */
+function billMoney(body: Pick<BillBody, 'lines' | 'vatInclusive' | 'ewtRate'>, vatRate: number, rate: number | null = null) {
+  const lines = body.lines.map((l, i) => {
+    const typed = cents(l.quantity * l.unitPrice);
+    return {
+      sortOrder: i,
+      description: l.description,
+      quantity: l.quantity,
+      unitPrice: rate ? Math.round(l.unitPrice * rate * 10000) / 10000 : l.unitPrice,
+      amount: rate ? cents(typed * rate) : typed,
+      foreignUnitPrice: rate ? l.unitPrice : null,
+      foreignAmount: rate ? typed : null,
+    };
+  });
+  const peso = billFigures(lines.map((l) => l.amount), body.vatInclusive, vatRate, body.ewtRate);
+  if (peso.lineTotal <= 0) throw badRequest('The bill total must be more than zero');
+  const foreign = rate ? billFigures(lines.map((l) => l.foreignAmount ?? 0), body.vatInclusive, vatRate, body.ewtRate) : null;
   return {
-    total,
-    netPayable,
+    total: peso.total,
+    netPayable: peso.netPayable,
+    foreign,
     figures: {
-      subtotal: D(subtotal),
+      subtotal: D(peso.subtotal),
       vatRate: D(vatRate),
-      vatAmount: D(vatAmount),
-      total: D(total),
+      vatAmount: D(peso.vatAmount),
+      total: D(peso.total),
       ewtRate: D(body.ewtRate),
-      ewtAmount: D(ewtAmount),
-      netPayable: D(netPayable),
+      ewtAmount: D(peso.ewtAmount),
+      netPayable: D(peso.netPayable),
+      foreignSubtotal: foreign ? D(foreign.subtotal) : null,
+      foreignVatAmount: foreign ? D(foreign.vatAmount) : null,
+      foreignTotal: foreign ? D(foreign.total) : null,
+      foreignEwtAmount: foreign ? D(foreign.ewtAmount) : null,
+      foreignNetPayable: foreign ? D(foreign.netPayable) : null,
     },
-    lines: lines.map((l) => ({ ...l, quantity: D(l.quantity), unitPrice: D(l.unitPrice), amount: D(l.amount) })),
+    lines: lines.map((l) => ({
+      ...l,
+      quantity: D(l.quantity),
+      // A price keeps its four decimals (D() would take it to the centavo).
+      unitPrice: new Prisma.Decimal(Math.round(l.unitPrice * 10000) / 10000),
+      amount: D(l.amount),
+      foreignUnitPrice: l.foreignUnitPrice == null ? null : new Prisma.Decimal(Math.round(l.foreignUnitPrice * 10000) / 10000),
+      foreignAmount: l.foreignAmount == null ? null : D(l.foreignAmount),
+    })),
   };
+}
+
+/**
+ * The currency a bill is entered in and its rate to pesos (2026-12-01). The
+ * company's own currency takes no rate; another takes the rate typed, else
+ * the one kept on the draft (same currency), else Company Settings ›
+ * Exchange rates — none of them is a 400 naming where to set one.
+ */
+async function billCurrency(
+  sent: { currency?: string; exchangeRate?: number | null },
+  existing?: { currency: string; exchangeRate: Prisma.Decimal | null },
+): Promise<{ currency: string; rate: number | null }> {
+  const company = await companyCurrency();
+  const currency = sent.currency ?? existing?.currency ?? company;
+  if (currency === company) return { currency, rate: null };
+  let rate = sent.exchangeRate ?? null;
+  if (rate == null && existing && existing.currency === currency && existing.exchangeRate) rate = num(existing.exchangeRate);
+  if (rate == null) rate = (await exchangeRates())[currency] ?? null;
+  if (!rate) throw badRequest(`Type the rate to ${company} for ${currency}, or set one in Company Settings › Exchange rates`);
+  return { currency, rate: Math.round(rate * 1e6) / 1e6 };
 }
 
 /**
@@ -2844,7 +2978,8 @@ billRoutes.post(
     const settings = await financeSettings();
     const rates = await currentRates();
 
-    const money = billMoney(body, body.vatRate ?? rates.vatRate);
+    const cur = await billCurrency(body);
+    const money = billMoney(body, body.vatRate ?? rates.vatRate, cur.rate);
 
     const billDate = body.billDate ? asDate(body.billDate, 'Bill date') : dayKey(new Date());
     const { links, buyerId, receivedDate } = await billLinks({
@@ -2882,6 +3017,8 @@ billRoutes.post(
           purchaserName,
           terms: body.terms ?? `${termsDays} days`,
           ...money.figures,
+          currency: cur.currency,
+          exchangeRate: cur.rate == null ? null : D(cur.rate),
           notes: body.notes || null,
           createdById: me.id,
           lines: { create: money.lines },
@@ -2895,7 +3032,7 @@ billRoutes.post(
         entityType: 'supplier_bill',
         entityId: bill.id,
         action: 'CREATED',
-        summary: `${bill.number} from ${bill.supplier.name} — ${money.total} total, ${money.netPayable} payable`,
+        summary: `${bill.number} from ${bill.supplier.name} — ${money.total} total, ${money.netPayable} payable${money.foreign ? ` (billed ${cur.currency} ${money.foreign.total} at ${cur.rate})` : ''}`,
       },
       req,
     );
@@ -2957,6 +3094,7 @@ billRoutes.put(
       sent === undefined ? stored : sent || null;
 
     const supplierId = body.supplierId ?? existing.supplierId;
+    const cur = await billCurrency(body, existing);
     const money = billMoney(
       {
         lines: body.lines,
@@ -2964,6 +3102,7 @@ billRoutes.put(
         ewtRate: body.ewtRate ?? num(existing.ewtRate),
       },
       body.vatRate ?? num(existing.vatRate),
+      cur.rate,
     );
     const billDate = body.billDate ? asDate(body.billDate, 'Bill date') : existing.billDate;
     const { links, buyerId, receivedDate } = await billLinks({
@@ -3027,6 +3166,8 @@ billRoutes.put(
           purchaserName,
           terms: body.termsDays !== undefined ? `${termsDays} days` : keep(body.terms, existing.terms),
           ...money.figures,
+          currency: cur.currency,
+          exchangeRate: cur.rate == null ? null : D(cur.rate),
           notes: keep(body.notes, existing.notes),
         },
       });

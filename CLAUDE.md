@@ -9505,6 +9505,27 @@ module 3, on the supplier bill G-FIN already had.
   customer cheques (`method` CHECK) the bank has cleared
   (`chequesClearedPct`, null with none), linking to `?method=CHECK`.
 
+- **A supplier bill may be entered in USD (or any listed currency)**
+  (2026-12-01, the owner's call, on a HORIBA order billed in dollars).
+  `SupplierBill.currency` (the company's by default), `exchangeRate` (pesos
+  per unit: typed, else the draft's own, else Company Settings › Exchange
+  rates — none is a 400) and the supplier's own figures `foreignSubtotal /
+  VatAmount / Total / EwtAmount / NetPayable`; `SupplierBillLine.
+  foreignUnitPrice` / `foreignAmount`. **Every peso column stays the bill's
+  money** — A/P, payments, aging, the office budget and the cost posting read
+  them unchanged: `billMoney(body, vatRate, rate)` takes each line's amount in
+  the bill's currency to the cent, into pesos at the rate to the centavo, and
+  works the figures out once per currency by the same rule (`billFigures`);
+  the two may differ by a centavo from total × rate, and the pesos are what is
+  owed. `billCurrency()` is the rule for POST and a draft's PUT;
+  `GET /supplier-bills/currencies` (above `/:id`) feeds the form, and
+  `/order-lines` sends each line's `orderUnitPrice` — a bill against a USD
+  order starts in USD at the order's rate. The form has Currency and "Rate to
+  PHP", the lines and totals in the bill's currency with the pesos under them;
+  the bill page and the Request for Payment print both. Payments stay in
+  pesos; a different rate on payment day is not posted anywhere (no general
+  ledger). verify-finance pins it.
+
 ## Budget requests and liquidations in G-FIN (2026-10-15)
 
 The owner's modules 4 and 5, on the budget request (project cash) G-FIN
