@@ -77,6 +77,7 @@ import { BorrowSlips, BorrowSlipDetail, BorrowRequestEditor } from './pages/chai
 import { PulloutSlips, PulloutDetail, PulloutEditor } from './pages/chain/PulloutSlips';
 import { Clock } from './pages/hr/Clock';
 import { MyRecords } from './pages/hr/MyRecords';
+import { PersonnelOverview } from './pages/hr/PersonnelOverview';
 import { Memos, MemoPage } from './pages/hr/Memos';
 import { Assets, AssetPage } from './pages/hr/Assets';
 import { ManpowerRequests, ManpowerRequestPage, Candidates, CandidatePage, EntranceExams, Contracts, ContractPage } from './pages/hr/Hiring';
@@ -1119,6 +1120,14 @@ function Routed() {
         {/* The clock is deliberately ungated: "any one who access the web
             application can clock in clock out". */}
         <Route path="/g-hr/clock" element={<Clock />} />
+        <Route
+          path="/g-hr/personnel"
+          element={
+            <Guard permission="ghr.personnel_overview.view_own">
+              <PersonnelOverview />
+            </Guard>
+          }
+        />
         <Route
           path="/g-hr/my-records"
           element={

@@ -1,0 +1,39 @@
+/* G-HR › Personnel Overview (2026-12-03): the picker beside the records. */
+.personnel-lead {
+  margin: 0 0 var(--s-4);
+}
+.personnel-layout {
+  display: grid;
+  grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+  gap: var(--block-gap, var(--s-4));
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .personnel-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.personnel-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+.personnel-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.personnel-range input[type='date'] {
+  width: auto;
+}
+.personnel-range .btn[aria-pressed='true'] {
+  border-color: var(--magenta);
+  color: var(--magenta);
+}
+.personnel-person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}

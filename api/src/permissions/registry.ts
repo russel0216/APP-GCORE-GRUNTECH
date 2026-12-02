@@ -397,6 +397,11 @@ export const REGISTRY: ModuleDef[] = [
       // The two charts, read-only, in G-HR (2026-11-13, the owner's call: "the
       // Hierarchy Chart and Organizational Chart can be viewed by HR in G-HR";
       // his answer: every employee). Admin › Users keeps the editable ones.
+      // Personnel Overview (2026-12-03, the owner's call): the people under
+      // you — every level down the "Reports to" chain — and, for a Team
+      // Leader, their team; attendance for an upline, and leave, calendar
+      // and cash advances too for a Team Leader. View Own is the whole right.
+      { key: 'personnel_overview', group: 'People', label: 'Personnel Overview', path: '/g-hr/personnel', actions: ['view_own'], phase: 10, note: 'Shows the people under you; a Team Leader also sees their leave, calendar and cash advances' },
       { key: 'org_chart', group: 'People', label: 'Organizational Chart', path: '/g-hr/org-chart', actions: ['view_all'], phase: 10 },
       { key: 'hierarchy_chart', group: 'People', label: 'Hierarchy Chart', path: '/g-hr/hierarchy-chart', actions: ['view_all'], phase: 10 },
       { key: 'evaluations', group: 'People', label: 'Evaluations', path: '/g-hr/evaluations', actions: OWNED_KEPT, phase: 6, note: 'Probationary and trainee evaluations — the evaluator owns the record; the person evaluated reads it once approved' },

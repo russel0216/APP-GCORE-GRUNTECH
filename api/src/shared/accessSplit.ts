@@ -51,6 +51,8 @@ export const ACCESS_SPLIT: { key: string; from: string; to: string[] }[] = [
   { key: 'stock-movements-team', from: 'gchain.inventory.view_team', to: ['gchain.stock_movements.view_all'] },
   { key: 'stock-movements-all', from: 'gchain.inventory.view_all', to: ['gchain.stock_movements.view_all'] },
   // The two charts in G-HR (2026-11-13): every employee reads them.
+  // Personnel Overview (2026-12-03): everyone who reads their own records sees the people under them.
+  { key: 'personnel-overview', from: 'ghr.my_records.view_own', to: ['ghr.personnel_overview.view_own'] },
   { key: 'org-charts', from: 'ghr.my_records.view_own', to: ['ghr.org_chart.view_all', 'ghr.hierarchy_chart.view_all'] },
   // Evaluation runs (2026-11-13): HR — whoever edits every employee record — runs them.
   { key: 'evaluation-runs', from: 'ghr.employees.edit_all', to: ['ghr.evaluation_runs.view_all', 'ghr.evaluation_runs.create', 'ghr.evaluation_runs.edit_all'] },
