@@ -7391,7 +7391,11 @@ in pesos (`salesOrderRows`, the dashboard's own figures). The engine's
 fourth door, `renderSalesReport()` in `shared/pdf.ts`: rows and type shrink
 to keep page 1 one page, the bars take what the tables leave, the Sankey is laid
 out there (`shared/sankey.ts`, the API's copy of `web/src/lib/sankey.ts`)
-and its labels are spread so none overlap. **The target is one Setting per
+and its labels are spread so none overlap. **Inside that year the paper follows the report's From and To**
+(2026-12-03, the owner's report: a range to 30 November still printed
+December): the rows, the tables, the bars (the table's own months; last
+year only beside the months covered) and the flows read the clipped days,
+and the subtitle names them unless they are the whole year. **The target is one Setting per
 year**, `sales.target.<year>` (`{ amount }`), read and set by `GET/PUT
 /sales-reports/target/:year` (Sales Orders › Edit All, or the G-OPS
 dashboard's), audited; the report page's "<year> target" box. The

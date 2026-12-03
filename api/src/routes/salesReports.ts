@@ -612,8 +612,16 @@ salesReportRoutes.get(
     const q = Object.fromEntries(Object.entries(req.query).map(([k, v]) => [k, typeof v === 'string' ? v : undefined]));
     const range = parseRange(q.from, q.to);
     const year = range.to.getUTCFullYear();
-    const from = new Date(Date.UTC(year, 0, 1));
-    const to = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+    // The paper is the year the range ends in, and inside that year it follows
+    // the report's own From and To (2026-12-03, the owner's report: a range
+    // to 30 November still printed December).
+    const yearFirst = new Date(Date.UTC(year, 0, 1));
+    const from = range.from > yearFirst ? range.from : yearFirst;
+    const to = range.to;
+    const fromKey = from.toISOString().slice(0, 10);
+    const toKey = to.toISOString().slice(0, 10);
+    const wholeYear = fromKey === `${year}-01-01` && toKey === `${year}-12-31`;
+    const inRange = (i: number) => i >= from.getUTCMonth() && i <= to.getUTCMonth();
     // The paper follows the report's filters (2026-11-12, the owner's batch:
     // "all report details will be about my team sales").
     const f = rowFilterOf(q);
@@ -653,7 +661,7 @@ salesReportRoutes.get(
     ].map((t) => ({ ...t, values: t.values.map(cents), total: cents(t.total) }));
     const grand = cents(total.reduce((a, b) => a + b, 0));
 
-    const yearRange = { from: `${year}-01-01`, to: q.to ?? `${year}-12-31` };
+    const yearRange = { from: fromKey, to: toKey };
     const sales = await gopsSales(me, yearRange, narrowed ? (all) => narrowRows(all, f) : undefined);
     const flows = f.ownerIds?.length ? await flowsFor(me, yearRange, f) : sales;
     // `customers=10|25|50` prints the top customers on the flow's page, the
@@ -713,7 +721,7 @@ salesReportRoutes.get(
     const currency = await companyCurrency();
     const pdf = await renderSalesReport({
       title: `${year} Monthly Sale Report`,
-      subtitle: `Booked sales orders before VAT, in ${currency} · January to December ${year}${words.length ? ` · ${words.join(' · ')}` : ''}`,
+      subtitle: `Booked sales orders before VAT, in ${currency} · ${wholeYear ? `January to December ${year}` : `${formatDate(new Date(fromKey))} to ${formatDate(new Date(toKey))}`}${words.length ? ` · ${words.join(' · ')}` : ''}`,
       months: MONTHS,
       people: peopleRows,
       teams: teamRows,
@@ -732,7 +740,9 @@ salesReportRoutes.get(
               { label: '% Achievement', value: target ? `${((grand / target) * 100).toFixed(2)}%` : '—' },
             ],
       },
-      bars: sales.months.map((m) => ({ label: m.label, current: m.state === 'future' ? 0 : m.current, previous: m.previous, partial: m.state === 'partial' })),
+      // The bars are the table's own months: nothing outside the range, last
+      // year beside the months the range covers.
+      bars: sales.months.map((m, i) => ({ label: m.label, current: cents(total[i] ?? 0), previous: inRange(i) ? m.previous : 0, partial: inRange(i) && m.state === 'partial' })),
       barSeries: [`${year}`, `${year - 1}`],
       customerTable: customerRows,
       productTable: productRows,

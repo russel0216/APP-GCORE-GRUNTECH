@@ -27,7 +27,7 @@ import { env } from '../src/env';
 import { signToken } from '../src/auth/middleware';
 import { nextNumber, previewNext } from '../src/shared/numbering';
 import { probabilityAfterMove, stageProbability } from '../src/shared/pipeline';
-import { isBold, pdfRuns, printed } from './lib/paper';
+import { isBold, pdfRuns, pdfText, printed } from './lib/paper';
 import { ownRoutesBack, seededRoutes } from './lib/routes';
 import { manilaDate } from '../src/shared/day';
 
@@ -1175,6 +1175,22 @@ async function main() {
       'the Sales Order report prints landscape — the year by salesperson and team, the target and the bars on page 1, the flow on page 2',
       paper.status === 200 && doc?.getPageCount() === 5 && doc.getPage(1).getSize().width > doc.getPage(1).getSize().height && !!page && page.width > page.height && sellerPaper.status === 403 && words.length > 2000,
       `${paper.status} ${doc?.getPageCount()} pages ${page?.width}x${page?.height} seller ${sellerPaper.status}`,
+    );
+    // The paper follows From and To inside its year (2026-12-03, the owner's
+    // report: a range to 30 November still printed December's orders).
+    const yr = day.slice(0, 4);
+    const yearPaper = await fetch(`${BASE}/sales-reports/sales-orders.pdf?from=${yr}-01-01&to=${yr}-12-31`, { headers: { Authorization: `Bearer ${managerToken}` } });
+    const yearText = pdfText(Buffer.from(await yearPaper.arrayBuffer())).replace(/\s+/g, ' ');
+    const dayText = pdfText(bytes).replace(/\s+/g, ' ');
+    const before = new Date(new Date(day).getTime() - 86_400_000).toISOString().slice(0, 10);
+    const emptyPaper = before.slice(0, 4) === yr ? await fetch(`${BASE}/sales-reports/sales-orders.pdf?from=${before}&to=${before}`, { headers: { Authorization: `Bearer ${managerToken}` } }) : null;
+    const emptyText = emptyPaper ? pdfText(Buffer.from(await emptyPaper.arrayBuffer())).replace(/\s+/g, ' ') : '';
+    // The printer's own name is on every paper once (Data gathered by); a row in the personnel table is a second.
+    const named = (text: string) => text.split(manager.name).length - 1;
+    check(
+      "the Sales Report's paper follows its From and To: the whole year says January to December, one day says its day and leaves out what was booked after it",
+      yearPaper.status === 200 && /JANUARY TO DECEMBER|January to December/.test(yearText) && !/January to December/i.test(dayText) && (!emptyPaper || (emptyPaper.status === 200 && named(emptyText) === 1 && named(dayText) >= 2)),
+      `${yearPaper.status} ${emptyPaper?.status ?? 'n/a'} named ${named(dayText)}/${named(emptyText)} ${yearText.slice(0, 140)}`,
     );
   }
 
