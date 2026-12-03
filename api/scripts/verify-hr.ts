@@ -96,6 +96,20 @@ import { formatAmount, formatMoney, statusLabel } from '../src/shared/pdf';
 import { OT_STAGE_LABEL } from '../src/routes/hr';
 import { manilaDayKey } from '../src/shared/day';
 import { PEOPLE_FLOW_DEFAULTS, addDaysKey, addMonthsKey, buildPath, type FlowFacts } from '../src/shared/peopleFlow';
+import {
+  PAYROLL_DEFAULTS,
+  PAYROLL_SETTINGS_KEY,
+  cents,
+  dailyRateOf,
+  hourlyRateOf,
+  mergePayrollSettings,
+  pagibigShare,
+  payrollSettingsProblem,
+  philhealthShare,
+  sssShare,
+  withholdingTax,
+} from '../src/shared/payroll';
+import { PAYROLL_ROLES } from '../src/shared/payrollAccess';
 import { cutoffFor, cutoffByKey, shiftCutoff, daysOf, dtrDay, serviceLength, taxStatusLabel, TAX_STATUSES, type CutoffRule, type DtrPunch } from '../src/shared/records';
 import {
   checkListPaper,
@@ -5900,6 +5914,100 @@ async function main() {
 }
 
 main()
+  // ══ Payroll — push 1: the rules (2026-12-03) ═══════════════════════════
+  console.log('\nPayroll — the rules');
+  {
+    const d = PAYROLL_DEFAULTS;
+    // HR's own Excel: Emil Martinez, 22,000 a month, a Sunday of 12 hours.
+    const daily = dailyRateOf('MONTHLY', null, 22000, d)!;
+    const hourly = hourlyRateOf(daily, 8);
+    check('a monthly salary ÷ 26 is the daily rate', cents(daily) === 846.15, String(daily));
+    check('the sheet’s Sunday: 22,000 ÷ 26 ÷ 8 × 12 hours × 1.3 = 1,650.00', cents(hourly * 12 * d.premiums.restDay) === 1650, String(hourly * 12 * 1.3));
+    check('a weekday’s 2 hours of overtime at 125% = 264.42', cents(hourly * 2 * d.premiums.overtime) === 264.42);
+    check('a special day worked adds 30% of the day = 253.85', cents(daily * (d.premiums.specialDay - 1)) === 253.85);
+    check('a daily rate wins for a daily-paid person', dailyRateOf('DAILY', 700, 22000, d) === 700 && dailyRateOf(null, null, null, d) === null);
+    const s22 = sssShare(22000, d.sss);
+    check('SSS on 22,000: credit 22,000, employee 1,100, employer 2,200 + 30 EC', s22.msc === 22000 && s22.employee === 1100 && s22.employer === 2230, JSON.stringify(s22));
+    check('SSS rounds to the nearest 500: 5,249.99 is 5,000, 5,250 is 5,500', sssShare(5249.99, d.sss).msc === 5000 && sssShare(5250, d.sss).msc === 5500);
+    check('SSS stops at the ceiling and the floor', sssShare(80000, d.sss).employee === 1750 && sssShare(1000, d.sss).msc === 5000 && sssShare(1000, d.sss).ec === 10);
+    const ph22 = philhealthShare(22000, d.philhealth);
+    check('PhilHealth on 22,000: 1,100 premium split 550 / 550', ph22.employee === 550 && ph22.employer === 550);
+    check('PhilHealth on 8,000 is taken on the 10,000 floor', philhealthShare(8000, d.philhealth).employee === 250);
+    check('Pag-IBIG on 22,000 stops at the 10,000 fund salary: 200 / 200', JSON.stringify(pagibigShare(22000, d.pagibig)) === JSON.stringify({ employee: 200, employer: 200 }));
+    check('Pag-IBIG at 1,500 or less is 1% for the employee', pagibigShare(1500, d.pagibig).employee === 15 && pagibigShare(1500, d.pagibig).employer === 30);
+    check('no tax up to 10,417 a cutoff', withholdingTax(10417, d.tax.semiMonthly) === 0);
+    check('tax on 20,000 a cutoff: 937.50 + 20% of 3,333 = 1,604.10', withholdingTax(20000, d.tax.semiMonthly) === 1604.1);
+    const merged = mergePayrollSettings({ premiums: { overtime: 1.5 }, tax: { monthly: [] } });
+    check('a stored setting is laid over the defaults key by key', merged.premiums.overtime === 1.5 && merged.premiums.restDay === 1.3 && merged.tax.monthly.length === d.tax.monthly.length);
+    check('a tax table that does not start at 0 is refused in words', /must start at 0/.test(payrollSettingsProblem({ ...d, tax: { ...d.tax, semiMonthly: [{ over: 5, base: 0, rate: 0 }] } }) ?? ''));
+    check('the defaults are a sound set', payrollSettingsProblem(d) === null);
+    check('Payroll is the HR Officer’s and the HR Manager’s', PAYROLL_ROLES.includes('hr') && PAYROLL_ROLES.includes('hr_manager'));
+
+    if (await apiReachable()) {
+      const stored = await prisma.setting.findUnique({ where: { key: PAYROLL_SETTINGS_KEY } });
+      try {
+        const payRole = await makeRole('zzhr_payroll', `${TAG} Payroll`, [
+          'ghr.payroll_settings.view_all',
+          'ghr.payroll_settings.edit_all',
+          'ghr.employees.view_all',
+          'ghr.employees.edit_all',
+          'ghr.employee_rates.view_all',
+          'ghr.employee_rates.edit_all',
+        ]);
+        const hrOnlyRole = await makeRole('zzhr_payroll_no', `${TAG} HR, no payroll`, ['ghr.settings.view_all', 'ghr.employees.view_all']);
+        const payUser = await makeUser('ZZ Payroll HR', 'payroll@verifyhr.local', [payRole.id]);
+        const plainUser = await makeUser('ZZ Not Payroll', 'notpayroll@verifyhr.local', [hrOnlyRole.id]);
+        const payT = signToken(payUser.id, payUser.email);
+        const plainT = signToken(plainUser.id, plainUser.email);
+        check('Payroll Settings open to its own right', (await api(payT, 'GET', '/payroll/settings')).status === 200);
+        check('HR Settings’ right alone does not open Payroll Settings', (await api(plainT, 'GET', '/payroll/settings')).status === 403);
+        const bad = await api(payT, 'PUT', '/payroll/settings', { tax: { semiMonthly: [{ over: 100, base: 0, rate: 0.1 }] } });
+        check('a tax table not starting at 0 is refused', bad.status === 400 && /start at 0/.test(String(bad.body.error ?? bad.body.message ?? JSON.stringify(bad.body))), JSON.stringify(bad.body));
+        const saved = await api(payT, 'PUT', '/payroll/settings', { premiums: { overtime: 1.3 } });
+        const got = (saved.body.settings ?? {}) as { premiums?: { overtime: number; restDay: number } };
+        check('a premium saved keeps the rest', saved.status === 200 && got.premiums?.overtime === 1.3 && got.premiums.restDay === 1.3, JSON.stringify(saved.body).slice(0, 200));
+        const trail = await prisma.auditLog.findFirst({ where: { entityType: 'setting', entityId: PAYROLL_SETTINGS_KEY }, orderBy: { at: 'desc' } });
+        check('the change is on the trail', !!trail && trail.summary === 'Payroll settings changed');
+        const reset = await api(payT, 'PUT', '/payroll/settings', { reset: true });
+        check('the defaults come back', ((reset.body.settings ?? {}) as { premiums?: { overtime: number } }).premiums?.overtime === 1.25);
+
+        // The employee's pay basis, monthly salary and allowances.
+        const emp = await prisma.employee.create({ data: { employeeNo: `${TAG}-PAY1`, firstName: `${TAG} Pay`, lastName: 'Person' } });
+        const patched = await api(payT, 'PATCH', `/employees/${emp.id}`, {
+          payBasis: 'MONTHLY',
+          monthlyRate: 22000,
+          allowances: [
+            { name: 'Transportation', amount: 1000, taxable: false },
+            { name: 'Rice', amount: 500.5, taxable: true },
+          ],
+        });
+        check('HR sets the pay basis, monthly salary and allowances', patched.status === 200, JSON.stringify(patched.body).slice(0, 200));
+        const full = (await api(payT, 'GET', `/employees/${emp.id}`)).body as {
+          payBasis?: string;
+          monthlyRate?: number;
+          allowances?: { name: string; amount: number; taxable: boolean }[];
+        };
+        check(
+          'the record reads them back, the allowances in order',
+          full.payBasis === 'MONTHLY' && full.monthlyRate === 22000 && full.allowances?.length === 2 && full.allowances[1].amount === 500.5 && full.allowances[1].taxable === true,
+          JSON.stringify(full).slice(0, 300),
+        );
+        const unseen = (await api(plainT, 'GET', `/employees/${emp.id}`)).body as Record<string, unknown>;
+        check('someone without the pay rights reads none of it', !('monthlyRate' in unseen) && !('allowances' in unseen) && !('payBasis' in unseen), JSON.stringify(unseen).slice(0, 200));
+        await api(payT, 'PATCH', `/employees/${emp.id}`, { notes: 'unrelated' });
+        check('a save that sends no allowances keeps them', (await prisma.employeeAllowance.count({ where: { employeeId: emp.id } })) === 2);
+        const empTrail = await prisma.auditLog.findMany({ where: { entityType: 'employee', entityId: emp.id } });
+        check('the trail says the allowances changed, never what they pay', empTrail.some((r) => JSON.stringify(r.after ?? null).includes('allowancesChanged')) && !empTrail.some((r) => JSON.stringify(r.after ?? null).includes('500.5') || JSON.stringify(r.after ?? null).includes('22000')));
+      } finally {
+        if (stored) await prisma.setting.update({ where: { key: PAYROLL_SETTINGS_KEY }, data: { value: stored.value as object } });
+        else await prisma.setting.deleteMany({ where: { key: PAYROLL_SETTINGS_KEY } });
+        await prisma.auditLog.deleteMany({ where: { entityType: 'setting', entityId: PAYROLL_SETTINGS_KEY, actorName: 'ZZ Payroll HR' } });
+      }
+    } else {
+      check('API is reachable for the payroll checks', false, `nothing answered at ${BASE}`);
+    }
+  }
+
   .catch(async (err) => {
     console.error('\nVerification crashed:', err);
     await cleanup().catch(() => {});

@@ -413,6 +413,10 @@ export const REGISTRY: ModuleDef[] = [
       // that owns each item and signed off through the approval engine. The
       // screen opens with the 12-month turnover figures so the label is true.
       { key: 'clearances', group: 'People', label: 'Turnover & Clearance', path: '/g-hr/clearances', actions: OWNED_KEPT, phase: 6 },
+      // Payroll (2026-12-03): the HR Officer and HR Manager alone (the seed
+      // gives these boxes to those two roles, once). The runs and payslips
+      // follow in later pushes; push 1 is the rules a payslip is computed by.
+      { key: 'payroll_settings', own: 'the page itself — it keeps no record of anybody’s', group: 'Payroll', label: 'Payroll Settings', path: '/g-hr/payroll/settings', actions: SETTINGS, phase: 10, note: 'The premiums, the SSS, PhilHealth and Pag-IBIG tables and the BIR withholding tables a payslip is computed by' },
       // Gruntech Academy.
       { key: 'courses', own: 'courses you added', group: 'Academy', label: 'Courses', path: '/g-hr/academy/courses', actions: SHARED, phase: 6, note: 'Course master, and which positions must hold each course' },
       { key: 'training_calendar', group: 'Academy', label: 'Training Calendar', path: '/g-hr/academy/calendar', actions: READ, phase: 6 },

@@ -186,6 +186,7 @@ const DETAIL_LIST: Record<string, string> = {
  * `hr.rules` is edited under G-HR, `finance.rules` under G-FIN.
  */
 function settingLink(id: string): string {
+  if (id === 'hr.payroll') return '/g-hr/payroll/settings';
   if (id.startsWith('hr.') || id.startsWith('academy.')) return '/g-hr/settings';
   if (id.startsWith('finance.')) return '/g-fin/settings';
   if (id.startsWith('procurement.')) return '/g-chain/settings';

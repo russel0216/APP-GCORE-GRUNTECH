@@ -58,6 +58,7 @@ import { IncomingEditor } from './pages/chain/IncomingEditor';
 import { OutgoingEditor, StockIssueDetail, StockIssues } from './pages/chain/Outgoing';
 import { ChainReports } from './pages/chain/ChainReports';
 import { ProcurementSettings } from './pages/chain/ProcurementSettings';
+import { PayrollSettings } from './pages/hr/PayrollSettings';
 import { RfqDetail, RfqEditor, Rfqs } from './pages/chain/Rfq';
 import {
   PurchaseOrders,
@@ -1301,6 +1302,14 @@ function Routed() {
           element={
             <Guard permission="ghr.reports.view_all">
               <HrReports />
+            </Guard>
+          }
+        />
+        <Route
+          path="/g-hr/payroll/settings"
+          element={
+            <Guard permission="ghr.payroll_settings.view_all">
+              <PayrollSettings />
             </Guard>
           }
         />

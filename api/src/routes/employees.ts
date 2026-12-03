@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Prisma, EmploymentType } from '@prisma/client';
 import { prisma } from '../prisma';
 import { TAX_STATUS_CODES } from '../shared/records';
+import { PAY_BASES } from '../shared/payroll';
 import {
   handler,
   parseBody,
@@ -55,6 +56,10 @@ const RATE_FIELDS = [
   'philhealthNo',
   'pagibigNo',
   'tin',
+  // Payroll (2026-12-03): the pay basis, the monthly salary and the allowances.
+  'payBasis',
+  'monthlyRate',
+  'allowances',
 ] as const;
 
 function stripRates<T extends Record<string, unknown>>(row: T, allowed: boolean): T {
@@ -92,6 +97,10 @@ function decimalsToNumbers(row: Record<string, unknown>): Record<string, unknown
   const out = { ...row };
   if (out.dailyRate != null) out.dailyRate = Number(out.dailyRate);
   if (out.burdenMultiplier != null) out.burdenMultiplier = Number(out.burdenMultiplier);
+  if (out.monthlyRate != null) out.monthlyRate = Number(out.monthlyRate);
+  if (Array.isArray(out.allowances)) {
+    out.allowances = (out.allowances as { amount: unknown }[]).map((a) => ({ ...a, amount: Number(a.amount) }));
+  }
   return out;
 }
 
@@ -393,6 +402,7 @@ employeeRoutes.get(
             supervisor: { select: { id: true, name: true } },
           },
         },
+        allowances: { orderBy: { sortOrder: 'asc' }, select: { id: true, name: true, amount: true, taxable: true } },
       },
     });
     if (!employee) throw notFound('Employee not found');
@@ -457,6 +467,20 @@ const employeeSchema = z.object({
   philhealthNo: z.string().trim().optional().nullable(),
   pagibigNo: z.string().trim().optional().nullable(),
   tin: z.string().trim().optional().nullable(),
+  /** Payroll (2026-12-03): how the person is paid, and a monthly salary. */
+  payBasis: z.enum(PAY_BASES).optional().nullable(),
+  monthlyRate: z.number().nonnegative().optional().nullable(),
+  /** The allowances paid each cutoff, replaced whole when sent. */
+  allowances: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1, 'Name the allowance').max(80),
+        amount: z.number().nonnegative('An allowance is not below zero'),
+        taxable: z.boolean().default(false),
+      }),
+    )
+    .max(20)
+    .optional(),
   /** The BIR tax status (2026-10-20) — HR's, never Edit Own's. */
   taxStatus: z.enum(TAX_STATUS_CODES).optional().nullable(),
   isActive: z.boolean().default(true),
@@ -506,7 +530,37 @@ function rateData(
   for (const f of ['sssNo', 'philhealthNo', 'pagibigNo', 'tin'] as const) {
     if (body[f] !== undefined) out[f] = body[f] || null;
   }
+  if (body.payBasis !== undefined) out.payBasis = body.payBasis || null;
+  if (body.monthlyRate !== undefined) {
+    out.monthlyRate = body.monthlyRate != null ? new Prisma.Decimal(body.monthlyRate) : null;
+  }
   return out;
+}
+
+/**
+ * The allowances (2026-12-03, Payroll), replaced whole in the save's
+ * transaction — sent only by someone who may set the person's pay.
+ */
+async function writeAllowances(
+  tx: Prisma.TransactionClient,
+  employeeId: string,
+  list: { name: string; amount: number; taxable: boolean }[] | undefined,
+  allowed: boolean,
+): Promise<boolean> {
+  if (!allowed || list === undefined) return false;
+  await tx.employeeAllowance.deleteMany({ where: { employeeId } });
+  if (list.length) {
+    await tx.employeeAllowance.createMany({
+      data: list.map((a, i) => ({
+        employeeId,
+        name: a.name,
+        amount: new Prisma.Decimal(a.amount),
+        taxable: a.taxable,
+        sortOrder: i,
+      })),
+    });
+  }
+  return true;
 }
 
 /**
@@ -654,6 +708,7 @@ employeeRoutes.post(
           ...rateData(body, maySetRates),
         },
       });
+      await writeAllowances(tx, created.id, body.allowances, maySetRates);
       // An existing login linked here takes the record's identity (2026-10-16).
       if (!body.login) {
         if (created.userId) await syncLoginFromEmployee(tx, created.id);
@@ -893,8 +948,10 @@ employeeRoutes.patch(
     let loginSynced: string[] = [];
     let extrasBefore: string[] | null = null;
     let counter: CounterMove | null = null;
+    let allowancesChanged = false;
     const employee = await prisma.$transaction(async (tx) => {
       const updated = await tx.employee.update({ where: { id: req.params.id }, data });
+      allowancesChanged = await writeAllowances(tx, updated.id, body.allowances, maySetRates);
       // A number typed by hand moves the employee series up to it (never down).
       if (body.employeeNo && body.employeeNo !== before.employeeNo) {
         counter = await setCounter('employee', body.employeeNo, tx, { mode: 'raise' });
@@ -934,6 +991,8 @@ employeeRoutes.patch(
           ...stripRates(employee as Record<string, unknown>, false),
           ...(loginSynced.length ? { loginSynced } : {}),
           ...(counter ? { counter } : {}),
+          // Pay data never reaches the trail: only that the allowances changed.
+          ...(allowancesChanged ? { allowancesChanged: true } : {}),
           ...(extrasBefore ? { extraPositionsBefore: extrasBefore, extraPositionIds: body.extraPositionIds } : {}),
         },
       },

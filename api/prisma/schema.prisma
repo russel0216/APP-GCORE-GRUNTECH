@@ -956,6 +956,13 @@ model PartnerResource {
 enum EmploymentType {
   REGULAR
   PROBATIONARY
+/// How a person is paid (2026-12-03, Payroll): by the day worked, or a
+/// monthly salary (its daily rate the monthly ÷ Payroll Settings' working days).
+enum PayBasis {
+  DAILY
+  MONTHLY
+}
+
   PROJECT_BASED
   CONTRACTUAL
   PART_TIME
@@ -1023,10 +1030,10 @@ model Employee {
   // ── Sensitive ──────────────────────────────────────────────────────────
   // Gated by ghr.employee_rates.view_all and stripped from audit entries.
   // Projects see labour as a burdened cost, never as a wage.
-  dailyRate        Decimal? @db.Decimal(14, 2)
+  dailyRate        Decimal?            @db.Decimal(14, 2)
   /// Multiplier covering statutory contributions, leave accrual and overhead.
   /// Burdened cost = dailyRate × burdenMultiplier.
-  burdenMultiplier Decimal? @db.Decimal(6, 3)
+  burdenMultiplier Decimal?            @db.Decimal(6, 3)
   sssNo            String?
   philhealthNo     String?
   pagibigNo        String?
@@ -1037,6 +1044,11 @@ model Employee {
 
   isActive  Boolean  @default(true)
   notes     String?
+  /// Payroll (2026-12-03): how the person is paid and the monthly salary of a
+  /// monthly-rated one — pay data, behind the Pay Rates rights like the rest.
+  payBasis         PayBasis?
+  monthlyRate      Decimal?            @db.Decimal(14, 2)
+  allowances       EmployeeAllowance[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -4280,6 +4292,23 @@ enum TeamPostMode {
 /// A plantilla position an employee ALSO holds (2026-10-19, the owner's call:
 /// "Karen is Accounting and HR Manager"). The main one stays on
 /// Employee.positionId; these count as filled too, and the mirrored title
+/// An allowance paid each cutoff on top of the basic pay (2026-12-03,
+/// Payroll) — transportation, meal, communication … Pay data: read and written
+/// only behind the Pay Rates rights, replaced whole with the employee's save.
+model EmployeeAllowance {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name       String
+  /// What is paid each cutoff (a monthly allowance is half of it each cutoff).
+  amount     Decimal  @db.Decimal(14, 2)
+  /// Taxable allowances join the taxable pay; de minimis ones do not.
+  taxable    Boolean  @default(false)
+  sortOrder  Int      @default(0)
+
+  @@index([employeeId])
+}
+
 /// reads "Main / Extra". Roles, not positions, decide what one approves.
 model EmployeeExtraPosition {
   employeeId String

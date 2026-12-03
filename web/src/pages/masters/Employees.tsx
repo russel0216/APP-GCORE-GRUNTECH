@@ -117,6 +117,10 @@ interface EmployeeRow {
   // (ghr.employee_rates.view_all, or view_own on their own record)
   dailyRate?: number | null;
   burdenMultiplier?: number | null;
+  /** Payroll (2026-12-03): how the person is paid, the monthly salary, the allowances each cutoff. */
+  payBasis?: 'DAILY' | 'MONTHLY' | null;
+  monthlyRate?: number | null;
+  allowances?: { id?: string; name: string; amount: number; taxable: boolean }[];
   sssNo?: string | null;
   philhealthNo?: string | null;
   pagibigNo?: string | null;
@@ -574,6 +578,9 @@ function EmployeeForm({
   const loginField = useId();
   const seeUsers = can('admin.users.view_all');
   const [detail, setDetail] = useState<EmployeeRow | null>(null);
+  // The allowances paid each cutoff (Payroll), saved whole with the record.
+  const [allowances, setAllowances] = useState<{ name: string; amount: string; taxable: boolean }[]>([]);
+  const [allowancesTouched, setAllowancesTouched] = useState(false);
 
   /*
     "One creation": the person and their G-CORE login saved together, and the
@@ -649,6 +656,8 @@ function EmployeeForm({
     emergencyContactPhone: employee?.emergencyContactPhone ?? '',
     dailyRate: '',
     burdenMultiplier: '',
+    payBasis: '' as '' | 'DAILY' | 'MONTHLY',
+    monthlyRate: '',
     sssNo: '',
     philhealthNo: '',
     pagibigNo: '',
@@ -706,11 +715,14 @@ function EmployeeForm({
           ...f,
           dailyRate: full.dailyRate?.toString() ?? '',
           burdenMultiplier: full.burdenMultiplier?.toString() ?? '',
+          payBasis: full.payBasis ?? '',
+          monthlyRate: full.monthlyRate?.toString() ?? '',
           sssNo: full.sssNo ?? '',
           philhealthNo: full.philhealthNo ?? '',
           pagibigNo: full.pagibigNo ?? '',
           tin: full.tin ?? '',
         }));
+        setAllowances((full.allowances ?? []).map((a) => ({ name: a.name, amount: String(a.amount), taxable: a.taxable })));
       })
       .catch(() => {});
   }, [employee, seeRates]);
@@ -831,6 +843,15 @@ function EmployeeForm({
         payload.dailyRate = form.dailyRate === '' ? null : Number(form.dailyRate);
         payload.burdenMultiplier =
           form.burdenMultiplier === '' ? null : Number(form.burdenMultiplier);
+        payload.payBasis = form.payBasis || null;
+        payload.monthlyRate = form.monthlyRate === '' ? null : Number(form.monthlyRate);
+        // Sent only once touched, so a save that never opened the list keeps it.
+        if (allowancesTouched) {
+          const rows = allowances.filter((a) => a.name.trim() || a.amount !== '');
+          const blank = rows.find((a) => !a.name.trim() || a.amount === '');
+          if (blank) throw new Error('Each allowance needs a name and an amount — or remove the row');
+          payload.allowances = rows.map((a) => ({ name: a.name.trim(), amount: Number(a.amount), taxable: a.taxable }));
+        }
         payload.sssNo = form.sssNo || null;
         payload.philhealthNo = form.philhealthNo || null;
         payload.pagibigNo = form.pagibigNo || null;
@@ -1396,6 +1417,94 @@ function EmployeeForm({
               />
             </Field>
           </div>
+
+          <div className="svc-subhead">Payroll</div>
+          <div className="grid grid-2">
+            <Field label="Paid by" hint="A monthly salary is divided by the working days a month in Payroll Settings to give the daily rate.">
+              <select
+                value={form.payBasis}
+                disabled={!setRates}
+                onChange={(e) => setForm({ ...form, payBasis: e.target.value as '' | 'DAILY' | 'MONTHLY' })}
+              >
+                <option value="">— not set —</option>
+                <option value="DAILY">The day (daily rate)</option>
+                <option value="MONTHLY">The month (monthly salary)</option>
+              </select>
+            </Field>
+            <Field label="Monthly salary">
+              <NumberInput
+                kind="money"
+                step="0.01"
+                value={form.monthlyRate}
+                disabled={!setRates}
+                onChange={(e) => setForm({ ...form, monthlyRate: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Allowances each cutoff" hint="Paid on every payslip. A taxable allowance is added to the pay the withholding tax is worked on.">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Allowance</th>
+                  <th className="right">Amount each cutoff</th>
+                  <th>Taxable</th>
+                  {setRates && <th aria-label="Remove" />}
+                </tr>
+              </thead>
+              <tbody>
+                {allowances.length === 0 && (
+                  <tr>
+                    <td colSpan={setRates ? 4 : 3} className="muted">None.</td>
+                  </tr>
+                )}
+                {allowances.map((a, i) => {
+                  const change = (patch: Partial<typeof a>) => {
+                    setAllowancesTouched(true);
+                    setAllowances((list) => list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+                  };
+                  return (
+                    <tr key={i}>
+                      <td>
+                        <input value={a.name} disabled={!setRates} placeholder="Transportation" aria-label="Allowance" onChange={(e) => change({ name: e.target.value })} />
+                      </td>
+                      <td>
+                        <NumberInput kind="money" value={a.amount} disabled={!setRates} aria-label="Amount each cutoff" onChange={(e) => change({ amount: e.target.value })} />
+                      </td>
+                      <td>
+                        <input type="checkbox" checked={a.taxable} disabled={!setRates} aria-label="Taxable" onChange={(e) => change({ taxable: e.target.checked })} />
+                      </td>
+                      {setRates && (
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              setAllowancesTouched(true);
+                              setAllowances((list) => list.filter((_, j) => j !== i));
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {setRates && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setAllowancesTouched(true);
+                  setAllowances((list) => [...list, { name: '', amount: '', taxable: false }]);
+                }}
+              >
+                + Add allowance
+              </button>
+            )}
+          </Field>
 
           <div className="alert info">
             {burdened ? (

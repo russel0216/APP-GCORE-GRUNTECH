@@ -60,6 +60,7 @@ import { seedAlwaysStandIn } from '../src/shared/alwaysStandIn';
 import { dropOverrides } from '../src/shared/overridesDrop';
 import { applyEmployeeNumberList } from '../src/shared/employeeNumbersFromList';
 import { applyHrAccess } from '../src/shared/hrAccess';
+import { applyPayrollAccess } from '../src/shared/payrollAccess';
 import { applyFinAccess, applyMoneyInAccess } from '../src/shared/finAccess';
 import { clearBilledInvoiceEwt } from '../src/shared/invoiceEwtClear';
 import { backfillInvoiceRequestFiles } from '../src/shared/invoiceRequestFiles';
@@ -1375,6 +1376,13 @@ async function main() {
   // ── G-FIN's common rights on every role; all of G-FIN to the Finance Manager
   // Once (shared/finAccess.ts, 2026-10-19).
   {
+  // ── Payroll to the HR Officer and HR Manager alone ──────────────────────
+  // Once (shared/payrollAccess.ts, 2026-12-03).
+  {
+    const pay = await applyPayrollAccess();
+    if (pay) console.log(`  ✓ Payroll access: ${pay.added} box(es) on ${pay.roles} role(s) (HR Officer, HR Manager)`);
+  }
+
     const fin = await applyFinAccess();
     if (fin) console.log(`  ✓ G-FIN access: the common set on ${fin.roles} role(s), the selling roles' requests, the Finance Manager ${fin.manager} boxes`);
   }

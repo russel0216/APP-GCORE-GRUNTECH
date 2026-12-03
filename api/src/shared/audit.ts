@@ -79,6 +79,8 @@ const REDACTED = new Set([
   'salary',
   'dailyRate',
   'burdenMultiplier',
+  'monthlyRate',
+  'allowances',
   'sssNo',
   'philhealthNo',
   'pagibigNo',
