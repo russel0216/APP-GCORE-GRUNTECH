@@ -59,6 +59,7 @@ import { OutgoingEditor, StockIssueDetail, StockIssues } from './pages/chain/Out
 import { ChainReports } from './pages/chain/ChainReports';
 import { ProcurementSettings } from './pages/chain/ProcurementSettings';
 import { PayrollSettings } from './pages/hr/PayrollSettings';
+import { PayrollRuns, PayrollRunPage, PayslipPage } from './pages/hr/Payroll';
 import { RfqDetail, RfqEditor, Rfqs } from './pages/chain/Rfq';
 import {
   PurchaseOrders,
@@ -1302,6 +1303,30 @@ function Routed() {
           element={
             <Guard permission="ghr.reports.view_all">
               <HrReports />
+            </Guard>
+          }
+        />
+        <Route
+          path="/g-hr/payroll/runs"
+          element={
+            <Guard permission="ghr.payroll_runs.view_all">
+              <PayrollRuns />
+            </Guard>
+          }
+        />
+        <Route
+          path="/g-hr/payroll/runs/:id"
+          element={
+            <Guard permission="ghr.payroll_runs.view_all">
+              <PayrollRunPage />
+            </Guard>
+          }
+        />
+        <Route
+          path="/g-hr/payroll/runs/:id/payslips/:payslipId"
+          element={
+            <Guard permission="ghr.payroll_runs.view_all">
+              <PayslipPage />
             </Guard>
           }
         />

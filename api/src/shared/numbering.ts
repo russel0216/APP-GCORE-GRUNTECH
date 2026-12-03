@@ -149,6 +149,8 @@ export const DOCUMENT_TYPES: DocumentTypeDef[] = [
   { type: 'asset_slip', code: 'AIS', label: 'Asset Issuance Slip' },
   // G-HR › People › Evaluation Runs (2026-11-13): GT-EVR-2026-0001.
   { type: 'evaluation_run', code: 'EVR', label: 'Evaluation Run' },
+  // G-HR › Payroll (2026-12-03): one run per cutoff, GT-PAY-2026-0001.
+  { type: 'payroll_run', code: 'PAY', label: 'Payroll Run' },
 ];
 
 /** `2026` for a yearly counter, `2026-09` for a monthly one, '' for a flat one. */

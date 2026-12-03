@@ -205,6 +205,7 @@ model User {
 
   @@index([isActive])
   @@index([supervisorId])
+  payrollRunsCreated PayrollRun[] @relation("PayrollRunCreatedBy")
 }
 
 enum AccountTokenPurpose {
@@ -953,9 +954,6 @@ model PartnerResource {
   @@index([supplierId, kind])
 }
 
-enum EmploymentType {
-  REGULAR
-  PROBATIONARY
 /// How a person is paid (2026-12-03, Payroll): by the day worked, or a
 /// monthly salary (its daily rate the monthly ÷ Payroll Settings' working days).
 enum PayBasis {
@@ -963,6 +961,9 @@ enum PayBasis {
   MONTHLY
 }
 
+enum EmploymentType {
+  REGULAR
+  PROBATIONARY
   PROJECT_BASED
   CONTRACTUAL
   PART_TIME
@@ -1041,14 +1042,15 @@ model Employee {
   /// The BIR tax status code (2026-10-20, the Records module): S, S1–S4,
   /// M, M1–M4 or Z — `TAX_STATUSES` in shared/records.ts. Set by HR.
   taxStatus        String?
-
-  isActive  Boolean  @default(true)
-  notes     String?
   /// Payroll (2026-12-03): how the person is paid and the monthly salary of a
   /// monthly-rated one — pay data, behind the Pay Rates rights like the rest.
   payBasis         PayBasis?
   monthlyRate      Decimal?            @db.Decimal(14, 2)
   allowances       EmployeeAllowance[]
+  payslips         Payslip[]
+
+  isActive  Boolean  @default(true)
+  notes     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -3238,8 +3240,8 @@ model PurchaseOrder {
   notes          String?
 
   /// Snapshotted so an old order still prints the tax it was issued with.
-  vatRate        Decimal @default(0.12) @db.Decimal(6, 4)
-  vatInclusive   Boolean @default(false)
+  vatRate        Decimal  @default(0.12) @db.Decimal(6, 4)
+  vatInclusive   Boolean  @default(false)
   /// Local or importation (2026-12-02, the owner's call: a local supplier may
   /// sell without VAT). True sends the Purchasing Manager step to the
   /// Importation manager; null — an order from before — reads its VAT
@@ -3247,11 +3249,11 @@ model PurchaseOrder {
   importation    Boolean?
   /// SCORO's order-level discount (2026-10-23), a percentage to six
   /// decimals; `subtotal` stays BEFORE it, the quotation's arithmetic.
-  discountPct    Decimal @default(0) @db.Decimal(9, 6)
-  discountAmount Decimal @default(0) @db.Decimal(18, 2)
-  subtotal       Decimal @default(0) @db.Decimal(18, 2)
-  vatAmount      Decimal @default(0) @db.Decimal(18, 2)
-  total          Decimal @default(0) @db.Decimal(18, 2)
+  discountPct    Decimal  @default(0) @db.Decimal(9, 6)
+  discountAmount Decimal  @default(0) @db.Decimal(18, 2)
+  subtotal       Decimal  @default(0) @db.Decimal(18, 2)
+  vatAmount      Decimal  @default(0) @db.Decimal(18, 2)
+  total          Decimal  @default(0) @db.Decimal(18, 2)
 
   issuedAt     DateTime?
   approvedAt   DateTime?
@@ -4289,9 +4291,6 @@ enum TeamPostMode {
   PEOPLE
 }
 
-/// A plantilla position an employee ALSO holds (2026-10-19, the owner's call:
-/// "Karen is Accounting and HR Manager"). The main one stays on
-/// Employee.positionId; these count as filled too, and the mirrored title
 /// An allowance paid each cutoff on top of the basic pay (2026-12-03,
 /// Payroll) — transportation, meal, communication … Pay data: read and written
 /// only behind the Pay Rates rights, replaced whole with the employee's save.
@@ -4309,6 +4308,9 @@ model EmployeeAllowance {
   @@index([employeeId])
 }
 
+/// A plantilla position an employee ALSO holds (2026-10-19, the owner's call:
+/// "Karen is Accounting and HR Manager"). The main one stays on
+/// Employee.positionId; these count as filled too, and the mirrored title
 /// reads "Main / Extra". Roles, not positions, decide what one approves.
 model EmployeeExtraPosition {
   employeeId String
@@ -4928,7 +4930,7 @@ model Invoice {
   /// The number printed on the sales invoice booklet (BIR), typed by hand
   /// (2026-10-16, the owner's call); `number` stays G-CORE's own record.
   siNumber      String?
-  drNumber      String?  // the BIR-printed delivery receipt no. (2026-12-02)
+  drNumber      String? // the BIR-printed delivery receipt no. (2026-12-02)
 
   /// Who sold it — credited with the collection. Filled from the document
   /// behind the invoice (the sales order's or quotation's owner), editable.
@@ -5128,11 +5130,11 @@ model SupplierBillLine {
   billId String
   bill   SupplierBill @relation(fields: [billId], references: [id], onDelete: Cascade)
 
-  sortOrder   Int     @default(0)
-  description String
-  quantity    Decimal @default(1) @db.Decimal(18, 4)
-  unitPrice   Decimal @db.Decimal(18, 4)
-  amount      Decimal @db.Decimal(18, 2)
+  sortOrder        Int      @default(0)
+  description      String
+  quantity         Decimal  @default(1) @db.Decimal(18, 4)
+  unitPrice        Decimal  @db.Decimal(18, 4)
+  amount           Decimal  @db.Decimal(18, 2)
   /// On a bill in another currency: the price and amount as typed, in it.
   foreignUnitPrice Decimal? @db.Decimal(18, 4)
   foreignAmount    Decimal? @db.Decimal(18, 2)
@@ -6349,7 +6351,7 @@ model InvoiceRequest {
   /// "Reserved SI …" until the customer counters it. One live request or
   /// invoice holds a number.
   siNumber      String?
-  drNumber      String?  // the BIR-printed delivery receipt no. (2026-12-02)
+  drNumber      String? // the BIR-printed delivery receipt no. (2026-12-02)
   /// What the invoice will carry.
   invoiceDate   DateTime? @db.Date
   termsDays     Int?
@@ -7399,4 +7401,105 @@ model DeletedRow {
   @@index([txid])
   @@index([deletedAt])
   @@index([rowId])
+}
+
+/// G-HR › Payroll (2026-12-03, push 2): one run per cutoff — the people
+/// checked, the payslips generated. `docs/notes/P-payroll-2026-12-03.md`.
+enum PayrollRunStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  RELEASED
+  CANCELLED
+}
+
+enum PayslipLineKind {
+  EARNING
+  DEDUCTION
+  CONTRIBUTION
+  TAX
+  EMPLOYER
+}
+
+model PayrollRun {
+  id          String           @id @default(cuid())
+  number      String           @unique
+  /// The cutoff's key ('2026-11-B'), its days both ends.
+  cutoffKey   String
+  periodStart DateTime         @db.Date
+  periodEnd   DateTime         @db.Date
+  status      PayrollRunStatus @default(DRAFT)
+  notes       String?
+  createdById String?
+  createdBy   User?            @relation("PayrollRunCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  generatedAt DateTime?
+  payslips    Payslip[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([cutoffKey])
+  @@index([status])
+}
+
+/// One person on a run: ticked in or out at checking, then their figures,
+/// SNAPSHOTTED when generated (a rate changed later moves nothing here).
+model Payslip {
+  id               String        @id @default(cuid())
+  runId            String
+  run              PayrollRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employeeId       String
+  employee         Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  included         Boolean       @default(true)
+  excludeReason    String?
+  generatedAt      DateTime?
+  payBasis         PayBasis?
+  dailyRate        Decimal?      @db.Decimal(14, 4)
+  hourlyRate       Decimal?      @db.Decimal(14, 4)
+  monthlyRate      Decimal?      @db.Decimal(14, 2)
+  daysWorked       Decimal       @default(0) @db.Decimal(6, 2)
+  paidLeaveDays    Decimal       @default(0) @db.Decimal(6, 2)
+  unpaidLeaveDays  Decimal       @default(0) @db.Decimal(6, 2)
+  absentDays       Decimal       @default(0) @db.Decimal(6, 2)
+  holidayDays      Decimal       @default(0) @db.Decimal(6, 2)
+  restDaysWorked   Decimal       @default(0) @db.Decimal(6, 2)
+  overtimeHours    Decimal       @default(0) @db.Decimal(8, 2)
+  lateMinutes      Int           @default(0)
+  undertimeMinutes Int           @default(0)
+  /// Basic, paid leave and holiday pay — what the month's contributions read.
+  basicPay         Decimal       @default(0) @db.Decimal(14, 2)
+  grossPay         Decimal       @default(0) @db.Decimal(14, 2)
+  taxableIncome    Decimal       @default(0) @db.Decimal(14, 2)
+  contributions    Decimal       @default(0) @db.Decimal(14, 2)
+  employerShare    Decimal       @default(0) @db.Decimal(14, 2)
+  withholdingTax   Decimal       @default(0) @db.Decimal(14, 2)
+  deductions       Decimal       @default(0) @db.Decimal(14, 2)
+  netPay           Decimal       @default(0) @db.Decimal(14, 2)
+  lines            PayslipLine[]
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@unique([runId, employeeId])
+  @@index([employeeId])
+}
+
+/// A line of a payslip. `computedAmount` is what the rules gave; `amount` is
+/// what is paid — the same unless HR overrode it, with its reason.
+model PayslipLine {
+  id             String          @id @default(cuid())
+  payslipId      String
+  payslip        Payslip         @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+  kind           PayslipLineKind
+  code           String
+  label          String
+  quantity       Decimal?        @db.Decimal(10, 2)
+  unit           String?
+  rate           Decimal?        @db.Decimal(14, 4)
+  amount         Decimal         @db.Decimal(14, 2)
+  computedAmount Decimal         @db.Decimal(14, 2)
+  overridden     Boolean         @default(false)
+  overrideReason String?
+  taxable        Boolean         @default(true)
+  sortOrder      Int             @default(0)
+
+  @@index([payslipId])
 }

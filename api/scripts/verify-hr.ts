@@ -100,14 +100,18 @@ import {
   PAYROLL_DEFAULTS,
   PAYROLL_SETTINGS_KEY,
   cents,
+  computePayslip,
   dailyRateOf,
   hourlyRateOf,
   mergePayrollSettings,
+  nightMinutesOf,
   pagibigShare,
+  payDayKind,
   payrollSettingsProblem,
   philhealthShare,
   sssShare,
   withholdingTax,
+  type PayDay,
 } from '../src/shared/payroll';
 import { PAYROLL_ROLES } from '../src/shared/payrollAccess';
 import { cutoffFor, cutoffByKey, shiftCutoff, daysOf, dtrDay, serviceLength, taxStatusLabel, TAX_STATUSES, type CutoffRule, type DtrPunch } from '../src/shared/records';
@@ -206,6 +210,9 @@ async function cleanup() {
   // Approvals route to whoever really holds the role, so real people were told
   // about this script's documents too. Every such title carries TAG.
   await prisma.notification.deleteMany({ where: { title: { contains: TAG } } });
+  // Payroll runs (2026-12-03) hold their people's payslips by a Restrict.
+  await prisma.payrollRun.deleteMany({ where: { createdBy: { email: { endsWith: '@verifyhr.local' } } } });
+  await prisma.payslip.deleteMany({ where: { employee: { employeeNo: { startsWith: TAG } } } });
   // Company assets (2026-10-21): their issuances hold employees and users by a Restrict.
   await prisma.companyAsset.deleteMany({ where: { OR: [{ brandModel: { startsWith: TAG } }, { createdBy: { email: { endsWith: '@verifyhr.local' } } }] } });
   // Issuance slips (2026-11-13) hold their employee and issuer by a Restrict; the stamped PDFs are files.
@@ -5908,12 +5915,6 @@ async function main() {
     check('API is reachable for the evaluation run checks', false, `nothing answered at ${BASE}`);
   }
 
-  await cleanup();
-  console.log(`\n${passed} passed, ${failed} failed\n`);
-  if (failed > 0) process.exitCode = 1;
-}
-
-main()
   // ══ Payroll — push 1: the rules (2026-12-03) ═══════════════════════════
   console.log('\nPayroll — the rules');
   {
@@ -6008,6 +6009,174 @@ main()
     }
   }
 
+  // ══ Payroll — push 2: the run, the checking, the payslip (2026-12-03) ═════
+  console.log('\nPayroll — the run and the payslip');
+  {
+    const d = PAYROLL_DEFAULTS;
+    const day = (date: string, kind: PayDay['kind'], o: Partial<PayDay> = {}): PayDay => ({
+      date,
+      kind,
+      employed: true,
+      past: true,
+      workedMinutes: 0,
+      lateMinutes: 0,
+      undertimeMinutes: 0,
+      nightMinutes: 0,
+      leave: null,
+      overtimeHours: 0,
+      ...o,
+    });
+    // A monthly-paid person's first cutoff: 22,000 a month.
+    const a = computePayslip({
+      basis: 'MONTHLY',
+      dailyRate: null,
+      monthlyRate: 22000,
+      allowances: [{ name: 'Rice', amount: 1000, taxable: false }],
+      hoursPerDay: 8,
+      settings: d,
+      part: 'FIRST',
+      firstHalfBasic: null,
+      days: [
+        day('2026-11-02', 'WORKDAY', { workedMinutes: 480, lateMinutes: 15 }),
+        day('2026-11-03', 'WORKDAY', { workedMinutes: 480 }),
+        day('2026-11-04', 'WORKDAY'),
+        day('2026-11-05', 'WORKDAY', { leave: 'PAID' }),
+        day('2026-11-08', 'REST', { workedMinutes: 720, overtimeHours: 4 }),
+        day('2026-11-09', 'SPECIAL', { workedMinutes: 480 }),
+        day('2026-11-10', 'WORKDAY', { past: false }),
+      ],
+    })!;
+    const line = (code: string) => a.lines.find((l) => l.code === code)?.amount;
+    check('a monthly salary pays half the month a cutoff', line('BASIC') === 11000);
+    check('a workday with no work and no leave is an absence at the daily rate; a day to come is not', line('ABSENCES') === -846.15 && a.absentDays === 1);
+    check('a paid leave day costs a monthly-paid person nothing', a.paidLeaveDays === 1 && line('PAID_LEAVE') === undefined);
+    check('a Sunday worked: 8 hours × the hourly × 130% = 1,100.00 — the 4 hours past the day only as filed overtime', line('PREMIUM_REST') === 1100);
+    check('filed overtime on a rest day: 4 hours × 130% × 130% = 715.00', line('OT_1690') === 715);
+    check('a special day worked adds its 30% on a monthly-paid person', line('PREMIUM_SPECIAL') === 253.85);
+    check('15 minutes late come off at the hourly rate', line('LATE') === -26.44);
+    check('a de minimis allowance is paid and not taxed', line('ALLOW_1') === 1000 && a.taxableIncome === 12196.26);
+    check('no contributions on the first cutoff (the month’s are taken on the second)', a.contributions === 0 && a.employerShare === 0);
+    check('withholding on the cutoff’s table: 15% over 10,417 = 266.89', a.withholdingTax === 266.89);
+    check('net pay is gross less deductions', a.grossPay === 13196.26 && a.netPay === 12929.37);
+    // A daily-paid person's second cutoff, the first already run.
+    const b = computePayslip({
+      basis: 'DAILY',
+      dailyRate: 700,
+      monthlyRate: null,
+      allowances: [],
+      hoursPerDay: 8,
+      settings: d,
+      part: 'SECOND',
+      firstHalfBasic: 7000,
+      days: [...Array.from({ length: 10 }, (_, i) => day(`2026-11-${16 + i}`, 'WORKDAY', { workedMinutes: 480 })), day('2026-11-30', 'REGULAR')],
+    })!;
+    const bl = (code: string) => b.lines.find((l) => l.code === code)?.amount;
+    check('a daily-paid person is paid the days worked', bl('BASIC') === 7000 && b.daysWorked === 10);
+    check('a regular holiday not worked is still paid', bl('HOLIDAY_PAY') === 700 && b.holidayDays === 1);
+    check('the second cutoff takes the month’s contributions on both halves’ pay (14,700): SSS 725, PhilHealth 367.50, Pag-IBIG 200', bl('SSS') === 725 && bl('PHILHEALTH') === 367.5 && bl('PAGIBIG') === 200);
+    check('the employer’s share is listed, never deducted', b.employerShare === 2027.5 && b.deductions === 1292.5 && b.netPay === 6407.5);
+    const split = computePayslip({ basis: 'MONTHLY', dailyRate: null, monthlyRate: 22000, allowances: [], hoursPerDay: 8, settings: { ...d, contributionsOn: 'SPLIT' }, part: 'FIRST', firstHalfBasic: null, days: [] })!;
+    check('split, half the month’s SSS is taken each cutoff', split.lines.find((l) => l.code === 'SSS')?.amount === 550);
+    check('no rate, no payslip', computePayslip({ basis: null, dailyRate: null, monthlyRate: null, allowances: [], hoursPerDay: 8, settings: d, part: 'FIRST', firstHalfBasic: null, days: [] }) === null);
+    check(
+      'a day kind reads its holiday and rest day',
+      payDayKind(true, 'REGULAR') === 'REGULAR_REST' && payDayKind(false, 'SPECIAL') === 'SPECIAL' && payDayKind(true, null) === 'REST' && payDayKind(false, null) === 'WORKDAY',
+    );
+    // Night differential: 20:00 to 02:00 Manila holds four hours of the 22:00–06:00 window.
+    check('night hours are counted across midnight', nightMinutesOf(new Date('2026-11-02T20:00:00+08:00'), new Date('2026-11-03T02:00:00+08:00'), '22:00', '06:00') === 240);
+    check('a day shift has no night hours', nightMinutesOf(new Date('2026-11-02T08:00:00+08:00'), new Date('2026-11-02T17:00:00+08:00'), '22:00', '06:00') === 0);
+
+    if (await apiReachable()) {
+      const runRole = await makeRole('zzhr_payroll_runs', `${TAG} Payroll runs`, [
+        'ghr.payroll_runs.view_all',
+        'ghr.payroll_runs.create',
+        'ghr.payroll_runs.edit_all',
+        'ghr.payroll_runs.delete',
+        'ghr.payroll_settings.view_all',
+      ]);
+      const outsiderRole = await makeRole('zzhr_payroll_runs_no', `${TAG} No payroll runs`, ['ghr.employees.view_all', 'ghr.employee_rates.view_all']);
+      const preparer = await makeUser('ZZ Payroll Preparer', 'payrollrun@verifyhr.local', [runRole.id]);
+      const outsider = await makeUser('ZZ Payroll Outsider', 'payrollno@verifyhr.local', [outsiderRole.id]);
+      const pT = signToken(preparer.id, preparer.email);
+      const oT = signToken(outsider.id, outsider.email);
+      // An old cutoff nobody runs payroll for: 16–31 March 2020.
+      const CUT = '2020-03-B';
+      const stale = await prisma.payrollRun.findFirst({ where: { cutoffKey: CUT, status: { not: 'CANCELLED' } } });
+      if (stale) await prisma.payrollRun.delete({ where: { id: stale.id } });
+      const daily = await prisma.employee.create({
+        data: { employeeNo: `${TAG}-PAY2`, firstName: `${TAG} Daily`, lastName: 'Paid', dateHired: new Date('2020-01-06T00:00:00Z'), payBasis: 'DAILY', dailyRate: 800 },
+      });
+      const norate = await prisma.employee.create({ data: { employeeNo: `${TAG}-PAY3`, firstName: `${TAG} No`, lastName: 'Rate', dateHired: new Date('2020-01-06T00:00:00Z') } });
+      const at = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00+08:00`);
+      // Mon 16 and Tue 17 March worked; Wed 18 worked 15 hours with nothing filed; Thu 19 open; Sun 22 worked.
+      await prisma.attendance.createMany({
+        data: [
+          { employeeId: daily.id, date: new Date('2020-03-16T00:00:00Z'), timeIn: at('2020-03-16', '08:00'), timeOut: at('2020-03-16', '17:00'), workedMinutes: 480 },
+          { employeeId: daily.id, date: new Date('2020-03-17T00:00:00Z'), timeIn: at('2020-03-17', '08:00'), timeOut: at('2020-03-17', '17:00'), workedMinutes: 480 },
+          { employeeId: daily.id, date: new Date('2020-03-18T00:00:00Z'), timeIn: at('2020-03-18', '06:00'), timeOut: at('2020-03-18', '21:00'), workedMinutes: 840 },
+          { employeeId: daily.id, date: new Date('2020-03-19T00:00:00Z'), timeIn: at('2020-03-19', '08:00'), workedMinutes: 0 },
+          { employeeId: daily.id, date: new Date('2020-03-22T00:00:00Z'), timeIn: at('2020-03-22', '08:00'), timeOut: at('2020-03-22', '17:00'), workedMinutes: 480 },
+        ],
+      });
+      check('Payroll Runs are closed to someone without their right', (await api(oT, 'GET', '/payroll/runs')).status === 403);
+      check('a cutoff that is not one is refused', (await api(pT, 'POST', '/payroll/runs', { cutoffKey: '2020-03' })).status === 400);
+      const opened = await api(pT, 'POST', '/payroll/runs', { cutoffKey: CUT });
+      check('HR opens a run for a cutoff', opened.status === 201 && /PAY/.test(String(opened.body.number)), JSON.stringify(opened.body));
+      const runId = String(opened.body.id);
+      check('a second run for the same cutoff is refused', (await api(pT, 'POST', '/payroll/runs', { cutoffKey: CUT })).status === 409);
+      type RunBody = {
+        people: { employeeId: string; payslipId: string; included: boolean; problems: { code: string; dates: string[] }[]; netPay: number; generatedAt: string | null }[];
+        totals: { payslips: number; net: number };
+        canEdit: boolean;
+        canDelete: boolean;
+        cutoffLabel: string;
+      };
+      const run = (await api(pT, 'GET', `/payroll/runs/${runId}`)).body as RunBody;
+      const me = run.people?.find((p) => p.employeeId === daily.id);
+      const nr = run.people?.find((p) => p.employeeId === norate.id);
+      const codes = (p: typeof me) => new Set((p?.problems ?? []).map((x) => x.code));
+      check('everyone employed in the cutoff is on the run', !!me && !!nr && run.cutoffLabel === 'Mar 16–31, 2020', run.cutoffLabel);
+      check('the checking finds the missing clock-out', codes(me).has('OPEN_DAY') && me!.problems.find((x) => x.code === 'OPEN_DAY')!.dates.includes('2020-03-19'));
+      check('the checking finds clock hours past the day with no overtime filed', codes(me).has('UNFILED_OT'));
+      check('the checking finds the day over 14 hours', codes(me).has('LONG_DAY'));
+      check('the checking notes the Sunday worked', codes(me).has('PREMIUM_DAY'));
+      check('the checking finds no pay rate', codes(nr).has('NO_RATE'));
+      check('only the run’s own people get a payslip page', (await api(pT, 'GET', `/payroll/runs/${runId}/payslips/nope`)).status === 404);
+      const gen = await api(pT, 'POST', `/payroll/runs/${runId}/generate`, { employeeIds: [daily.id, norate.id] });
+      const skipped = (gen.body.skipped ?? []) as { name: string }[];
+      check('generating pays the ones with a rate and names the rest', gen.status === 200 && gen.body.generated === 1 && skipped.length === 1 && skipped[0].name.includes('No'), JSON.stringify(gen.body));
+      const slip = (await api(pT, 'GET', `/payroll/runs/${runId}/payslips/${me!.payslipId}`)).body as {
+        daysWorked: number;
+        restDaysWorked: number;
+        absentDays: number;
+        grossPay: number;
+        lines: { code: string; amount: number }[];
+      };
+      // 16, 17, 18 worked at 800 (19 is open: 0 minutes) = 2,400; the Sunday 8 h × 100 × 1.3 = 1,040.
+      check('the payslip pays the days worked at the daily rate', slip.daysWorked === 3 && slip.lines?.find((l) => l.code === 'BASIC')?.amount === 2400, JSON.stringify(slip).slice(0, 300));
+      check('the Sunday is paid at 130%, unfiled hours are not', slip.restDaysWorked === 1 && slip.lines.find((l) => l.code === 'PREMIUM_REST')?.amount === 1040 && !slip.lines.some((l) => l.code === 'OT'));
+      check('a daily-paid person’s absence pays nothing and costs nothing', !slip.lines.some((l) => l.code === 'ABSENCES') && slip.absentDays > 0);
+      check('the second cutoff takes contributions on a month estimated from it', slip.lines.some((l) => l.code === 'SSS') && slip.lines.some((l) => l.code === 'SSS_ER'));
+      const trail = await prisma.auditLog.findMany({ where: { entityType: 'payroll_run', entityId: runId } });
+      check('the trail says payslips were generated, never what anybody is paid', trail.some((r) => /Generated 1 payslip/.test(r.summary ?? '')) && !trail.some((r) => /2,?400|1,?040/.test(`${r.summary} ${JSON.stringify(r.after ?? null)}`)));
+      const left = await api(pT, 'PUT', `/payroll/runs/${runId}/include`, { employeeIds: [norate.id], included: false, reason: 'No rate yet' });
+      const after = (await api(pT, 'GET', `/payroll/runs/${runId}`)).body as RunBody;
+      check('a person is left out with the reason kept', left.status === 200 && after.people.find((p) => p.employeeId === norate.id)?.included === false);
+      check('the run’s net is the included payslips’', after.totals.payslips === 1 && after.totals.net === after.people.find((p) => p.employeeId === daily.id)?.netPay);
+      check('the run lists and prints', (await api(pT, 'GET', '/payroll/runs?status=DRAFT')).status === 200 && (await fetch(`${BASE}/payroll/runs/pdf`, { headers: { Authorization: `Bearer ${pT}` } })).status === 200);
+      check('its preparer may delete the draft', after.canDelete === true);
+      check('the draft run is deleted, payslips and all', (await api(pT, 'DELETE', `/payroll/runs/${runId}`)).status === 204 && (await prisma.payslip.count({ where: { runId } })) === 0);
+    } else {
+      check('API is reachable for the payroll run checks', false, `nothing answered at ${BASE}`);
+    }
+  }
+
+  await cleanup();
+  console.log(`\n${passed} passed, ${failed} failed\n`);
+  if (failed > 0) process.exitCode = 1;
+}
+
+main()
   .catch(async (err) => {
     console.error('\nVerification crashed:', err);
     await cleanup().catch(() => {});

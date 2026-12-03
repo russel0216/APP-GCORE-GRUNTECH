@@ -1373,9 +1373,6 @@ async function main() {
     if (hr) console.log(`  ✓ G-HR access: the common set on ${hr.roles} role(s) (${hr.common} boxes), the HR Officer ${hr.officer} more`);
   }
 
-  // ── G-FIN's common rights on every role; all of G-FIN to the Finance Manager
-  // Once (shared/finAccess.ts, 2026-10-19).
-  {
   // ── Payroll to the HR Officer and HR Manager alone ──────────────────────
   // Once (shared/payrollAccess.ts, 2026-12-03).
   {
@@ -1383,6 +1380,9 @@ async function main() {
     if (pay) console.log(`  ✓ Payroll access: ${pay.added} box(es) on ${pay.roles} role(s) (HR Officer, HR Manager)`);
   }
 
+  // ── G-FIN's common rights on every role; all of G-FIN to the Finance Manager
+  // Once (shared/finAccess.ts, 2026-10-19).
+  {
     const fin = await applyFinAccess();
     if (fin) console.log(`  ✓ G-FIN access: the common set on ${fin.roles} role(s), the selling roles' requests, the Finance Manager ${fin.manager} boxes`);
   }

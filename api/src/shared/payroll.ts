@@ -299,3 +299,333 @@ export function payrollSettingsProblem(s: PayrollSettings): string | null {
   }
   return null;
 }
+
+// ── The payslip (push 2) ─────────────────────────────────────────────────────
+
+/** What a calendar day is, for pay: an ordinary day, the rest day (Sunday), or a holiday on either. */
+export type PayDayKind = 'WORKDAY' | 'REST' | 'SPECIAL' | 'SPECIAL_REST' | 'REGULAR' | 'REGULAR_REST';
+
+export function payDayKind(isRestDay: boolean, holiday: 'REGULAR' | 'SPECIAL' | null): PayDayKind {
+  if (holiday === 'REGULAR') return isRestDay ? 'REGULAR_REST' : 'REGULAR';
+  if (holiday === 'SPECIAL') return isRestDay ? 'SPECIAL_REST' : 'SPECIAL';
+  return isRestDay ? 'REST' : 'WORKDAY';
+}
+
+/** One day of a person's cutoff, as the records say it. */
+export interface PayDay {
+  date: string;
+  kind: PayDayKind;
+  /** Hired by then and not yet separated. */
+  employed: boolean;
+  /** The day has come (a day still to come is never an absence). */
+  past: boolean;
+  /** Minutes worked, net of breaks (the attendance row's figure). */
+  workedMinutes: number;
+  lateMinutes: number;
+  undertimeMinutes: number;
+  /** Minutes worked inside the night differential's hours. */
+  nightMinutes: number;
+  /** An approved leave on the day, paid or not. */
+  leave: 'PAID' | 'UNPAID' | null;
+  /** Approved overtime filed for the day (actual hours). */
+  overtimeHours: number;
+}
+
+export interface PayAllowance {
+  name: string;
+  amount: number;
+  taxable: boolean;
+}
+
+/** Which part of the month the cutoff is: the first half, the second, or the whole month. */
+export type CutoffPart = 'FIRST' | 'SECOND' | 'MONTH';
+
+export interface PayslipInput {
+  basis: PayBasis | null;
+  dailyRate: number | null;
+  monthlyRate: number | null;
+  allowances: PayAllowance[];
+  hoursPerDay: number;
+  settings: PayrollSettings;
+  days: PayDay[];
+  part: CutoffPart;
+  /**
+   * The basic pay of the month's FIRST cutoff already run for this person
+   * (contributions on the second cutoff read the whole month); null when none.
+   */
+  firstHalfBasic: number | null;
+}
+
+export interface PayLine {
+  kind: 'EARNING' | 'DEDUCTION' | 'CONTRIBUTION' | 'TAX' | 'EMPLOYER';
+  code: string;
+  label: string;
+  quantity: number | null;
+  unit: string | null;
+  rate: number | null;
+  amount: number;
+  taxable: boolean;
+}
+
+export interface PayslipFigures {
+  basis: PayBasis;
+  dailyRate: number;
+  hourlyRate: number;
+  monthlyRate: number | null;
+  daysWorked: number;
+  paidLeaveDays: number;
+  unpaidLeaveDays: number;
+  absentDays: number;
+  holidayDays: number;
+  restDaysWorked: number;
+  overtimeHours: number;
+  lateMinutes: number;
+  undertimeMinutes: number;
+  basicPay: number;
+  grossPay: number;
+  taxableIncome: number;
+  contributions: number;
+  employerShare: number;
+  withholdingTax: number;
+  deductions: number;
+  netPay: number;
+  lines: PayLine[];
+}
+
+const KIND_ORDER: Record<PayLine['kind'], number> = { EARNING: 0, DEDUCTION: 1, CONTRIBUTION: 2, TAX: 3, EMPLOYER: 4 };
+
+/** The day's rate on a premium day (1 on an ordinary day). */
+export function dayRateOf(kind: PayDayKind, p: PayrollSettings['premiums']): number {
+  switch (kind) {
+    case 'REST':
+      return p.restDay;
+    case 'SPECIAL':
+      return p.specialDay;
+    case 'SPECIAL_REST':
+      return p.specialRestDay;
+    case 'REGULAR':
+      return p.regularHoliday;
+    case 'REGULAR_REST':
+      return p.regularHolidayRestDay;
+    default:
+      return 1;
+  }
+}
+
+const PREMIUM_LABEL: Record<Exclude<PayDayKind, 'WORKDAY'>, string> = {
+  REST: 'Rest day worked',
+  SPECIAL: 'Special day worked — premium',
+  SPECIAL_REST: 'Special day on the rest day, worked',
+  REGULAR: 'Regular holiday worked — premium',
+  REGULAR_REST: 'Regular holiday on the rest day, worked',
+};
+
+/**
+ * Minutes of [timeIn, timeOut] that fall in the night window (Manila clock,
+ * 'HH:MM' to 'HH:MM', running past midnight when the end is earlier).
+ */
+export function nightMinutesOf(timeIn: Date, timeOut: Date, start: string, end: string): number {
+  if (!(timeOut > timeIn)) return 0;
+  const toMin = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+  };
+  const offset = 8 * 60; // Manila, no daylight saving
+  const a = Math.floor(timeIn.getTime() / 60000) + offset;
+  const b = Math.floor(timeOut.getTime() / 60000) + offset;
+  const s = toMin(start);
+  const e = toMin(end);
+  let total = 0;
+  for (let day = Math.floor(a / 1440) - 1; day <= Math.floor(b / 1440); day += 1) {
+    const ws = day * 1440 + s;
+    const we = e > s ? day * 1440 + e : (day + 1) * 1440 + e;
+    total += Math.max(0, Math.min(b, we) - Math.max(a, ws));
+  }
+  return total;
+}
+
+/**
+ * One person's payslip for a cutoff, from the records — the rules HR used to
+ * type by hand. Null when no rate is on file (the checking says so).
+ *
+ * - Daily-paid: each day worked, each paid leave day and (setting) each
+ *   regular holiday not worked is a day's pay. Monthly-paid: half the month
+ *   each semi-monthly cutoff, less unpaid leave and absences at the daily rate.
+ * - A rest day or holiday worked is paid on top at its premium; overtime is
+ *   APPROVED filings only (hourly × 125%, or × the day's rate × 130%).
+ * - Late and undertime come off at the hourly rate (setting).
+ * - Contributions: the month's share on the second cutoff (or half on each);
+ *   the employer's share is listed, never deducted. Tax is the period's table
+ *   on taxable pay less the employee's contributions.
+ */
+export function computePayslip(input: PayslipInput): PayslipFigures | null {
+  const { settings: s, hoursPerDay } = input;
+  const daily = dailyRateOf(input.basis, input.dailyRate, input.monthlyRate, s);
+  if (daily == null) return null;
+  const basis: PayBasis = input.basis ?? (input.monthlyRate && !input.dailyRate ? 'MONTHLY' : 'DAILY');
+  const monthly = basis === 'MONTHLY' ? input.monthlyRate ?? daily * s.workDaysPerMonth : null;
+  const hourly = hourlyRateOf(daily, hoursPerDay);
+  const p = s.premiums;
+  const dayMinutes = hoursPerDay * 60;
+
+  let daysWorked = 0;
+  let paidLeave = 0;
+  let unpaidLeave = 0;
+  let absent = 0;
+  let holidayUnworked = 0;
+  let restWorked = 0;
+  let late = 0;
+  let undertime = 0;
+  let night = 0;
+  let otOrdinaryHours = 0;
+  const otPremium = new Map<number, number>(); // factor → hours
+  const premiumHours = new Map<Exclude<PayDayKind, 'WORKDAY'>, number>();
+
+  for (const d of input.days) {
+    if (!d.employed) continue;
+    const worked = d.workedMinutes > 0;
+    const regMinutes = Math.min(d.workedMinutes, dayMinutes);
+    const ordinaryDay = d.kind === 'WORKDAY' || d.kind === 'SPECIAL' || d.kind === 'REGULAR';
+    if (worked) {
+      if (ordinaryDay) daysWorked += 1;
+      else restWorked += 1;
+      if (d.kind !== 'WORKDAY') premiumHours.set(d.kind, (premiumHours.get(d.kind) ?? 0) + regMinutes / 60);
+      if (ordinaryDay && s.deductLateUndertime) {
+        late += d.lateMinutes;
+        undertime += d.undertimeMinutes;
+      }
+      night += d.nightMinutes;
+    } else if (d.leave && ordinaryDay) {
+      if (d.leave === 'PAID') paidLeave += 1;
+      else unpaidLeave += 1;
+    } else if (d.kind === 'REGULAR' || d.kind === 'REGULAR_REST') {
+      if (p.unworkedRegularHolidayPaid) holidayUnworked += 1;
+    } else if (d.kind === 'WORKDAY' && d.past) {
+      absent += 1;
+    }
+    if (d.overtimeHours > 0) {
+      if (d.kind === 'WORKDAY') otOrdinaryHours += d.overtimeHours;
+      else {
+        const f = dayRateOf(d.kind, p) * p.overtimeOnPremium;
+        otPremium.set(f, (otPremium.get(f) ?? 0) + d.overtimeHours);
+      }
+    }
+  }
+
+  const lines: PayLine[] = [];
+  const earn = (code: string, label: string, quantity: number | null, unit: string | null, rate: number | null, amount: number, taxable = true) => {
+    const a = cents(amount);
+    if (a !== 0) lines.push({ kind: 'EARNING', code, label, quantity, unit, rate, amount: a, taxable });
+  };
+
+  // Basic pay.
+  let basic: number;
+  if (basis === 'MONTHLY') {
+    const share = input.part === 'MONTH' ? monthly! : monthly! / 2;
+    earn('BASIC', input.part === 'MONTH' ? 'Basic pay — the month' : 'Basic pay — half the month', null, null, null, share);
+    earn('UNPAID_LEAVE', 'Unpaid leave', unpaidLeave, 'day', daily, -unpaidLeave * daily);
+    earn('ABSENCES', 'Absences', absent, 'day', daily, -absent * daily);
+    basic = cents(share) - cents(unpaidLeave * daily) - cents(absent * daily);
+  } else {
+    earn('BASIC', 'Basic pay — days worked', daysWorked, 'day', daily, daysWorked * daily);
+    earn('PAID_LEAVE', 'Paid leave', paidLeave, 'day', daily, paidLeave * daily);
+    earn('HOLIDAY_PAY', 'Regular holiday pay (not worked)', holidayUnworked, 'day', daily, holidayUnworked * daily);
+    basic = cents(daysWorked * daily) + cents(paidLeave * daily) + cents(holidayUnworked * daily);
+  }
+
+  // Premiums: a rest day is paid whole at its rate; a holiday on a workday adds its premium over the day already counted.
+  for (const kind of ['REST', 'SPECIAL', 'REGULAR', 'SPECIAL_REST', 'REGULAR_REST'] as const) {
+    const hours = premiumHours.get(kind) ?? 0;
+    if (!hours) continue;
+    const whole = kind === 'REST' || kind === 'SPECIAL_REST' || kind === 'REGULAR_REST';
+    const factor = whole ? dayRateOf(kind, p) : dayRateOf(kind, p) - 1;
+    earn(`PREMIUM_${kind}`, PREMIUM_LABEL[kind], cents(hours), 'hour', hourly * factor, hours * hourly * factor);
+  }
+  earn('OT', 'Overtime', cents(otOrdinaryHours), 'hour', hourly * p.overtime, otOrdinaryHours * hourly * p.overtime);
+  for (const [f, hours] of [...otPremium.entries()].sort((a, b) => a[0] - b[0])) {
+    earn(`OT_${Math.round(f * 1000)}`, `Overtime on a rest day or holiday (${Math.round(f * 1000) / 10}%)`, cents(hours), 'hour', hourly * f, hours * hourly * f);
+  }
+  earn('NIGHT_DIFF', 'Night differential', cents(night / 60), 'hour', hourly * p.nightDiff, (night / 60) * hourly * p.nightDiff);
+  if (late) earn('LATE', 'Late', late, 'min', hourly / 60, -(late / 60) * hourly);
+  if (undertime) earn('UNDERTIME', 'Undertime', undertime, 'min', hourly / 60, -(undertime / 60) * hourly);
+  input.allowances.forEach((a, i) => earn(`ALLOW_${i + 1}`, a.name, null, null, null, a.amount, a.taxable));
+
+
+  // Contributions on the month's compensation.
+  const monthComp =
+    basis === 'MONTHLY'
+      ? monthly!
+      : input.part === 'MONTH'
+        ? basic
+        : input.part === 'SECOND' && input.firstHalfBasic != null
+          ? input.firstHalfBasic + basic
+          : basic * 2;
+  const portion = input.part === 'MONTH' ? 1 : s.contributionsOn === 'SPLIT' ? 0.5 : input.part === 'SECOND' ? 1 : 0;
+  let employee = 0;
+  let employer = 0;
+  if (portion > 0) {
+    const shares: [string, string, Share][] = [
+      ['SSS', 'SSS', sssShare(monthComp, s.sss)],
+      ['PHILHEALTH', 'PhilHealth', philhealthShare(monthComp, s.philhealth)],
+      ['PAGIBIG', 'Pag-IBIG', pagibigShare(monthComp, s.pagibig)],
+    ];
+    for (const [code, label, share] of shares) {
+      const ee = cents(share.employee * portion);
+      const er = cents(share.employer * portion);
+      if (ee) lines.push({ kind: 'CONTRIBUTION', code, label, quantity: null, unit: null, rate: null, amount: ee, taxable: false });
+      if (er) lines.push({ kind: 'EMPLOYER', code: `${code}_ER`, label: `${label} — employer`, quantity: null, unit: null, rate: null, amount: er, taxable: false });
+      employee += ee;
+      employer += er;
+    }
+  }
+  employee = cents(employee);
+  employer = cents(employer);
+
+  const taxableEarnings = lines.filter((l) => l.kind === 'EARNING' && l.taxable).reduce((t, l) => t + l.amount, 0);
+  const taxable = Math.max(0, cents(taxableEarnings - employee));
+  const tax = withholdingTax(taxable, input.part === 'MONTH' ? s.tax.monthly : s.tax.semiMonthly);
+  if (tax) lines.push({ kind: 'TAX', code: 'TAX', label: 'Withholding tax', quantity: null, unit: null, rate: null, amount: tax, taxable: false });
+
+  lines.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
+  return summarisePayslip(lines, {
+    basis,
+    dailyRate: daily,
+    hourlyRate: hourly,
+    monthlyRate: monthly,
+    daysWorked,
+    paidLeaveDays: paidLeave,
+    unpaidLeaveDays: unpaidLeave,
+    absentDays: absent,
+    holidayDays: holidayUnworked,
+    restDaysWorked: restWorked,
+    overtimeHours: cents(otOrdinaryHours + [...otPremium.values()].reduce((t, h) => t + h, 0)),
+    lateMinutes: late,
+    undertimeMinutes: undertime,
+    basicPay: cents(basic),
+  });
+}
+
+/** The totals of a payslip, from its lines — the one rule, also after an override. */
+export function summarisePayslip<T extends object>(
+  lines: PayLine[],
+  facts: T,
+): T & { lines: PayLine[]; grossPay: number; taxableIncome: number; contributions: number; employerShare: number; withholdingTax: number; deductions: number; netPay: number } {
+  const sum = (k: PayLine['kind']) => cents(lines.filter((l) => l.kind === k).reduce((t, l) => t + l.amount, 0));
+  const gross = sum('EARNING');
+  const contributions = sum('CONTRIBUTION');
+  const tax = sum('TAX');
+  const other = sum('DEDUCTION');
+  const taxableEarnings = lines.filter((l) => l.kind === 'EARNING' && l.taxable).reduce((t, l) => t + l.amount, 0);
+  const deductions = cents(contributions + tax + other);
+  return {
+    ...facts,
+    lines,
+    grossPay: gross,
+    taxableIncome: Math.max(0, cents(taxableEarnings - contributions)),
+    contributions,
+    employerShare: sum('EMPLOYER'),
+    withholdingTax: tax,
+    deductions,
+    netPay: cents(gross - deductions),
+  };
+}

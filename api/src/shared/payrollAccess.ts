@@ -9,10 +9,10 @@ import { PAYROLL_DEFAULTS, PAYROLL_SETTINGS_KEY, mergePayrollSettings, type Payr
  * changes them. The pay rates and allowances the payslips read stay behind
  * Pay Rates' own boxes, which the two roles already hold.
  */
-export const PAYROLL_ACCESS_MARK = 'seed.payrollAccess20261203';
+export const PAYROLL_ACCESS_MARK = 'seed.payrollAccess20261203.runs';
 export const PAYROLL_ROLES = ['hr', 'hr_manager'];
 /** Each later push adds its own keys here and a new mark, so the grant reaches them too. */
-export const PAYROLL_PREFIXES = ['ghr.payroll_settings.', 'ghr.employee_rates.'];
+export const PAYROLL_PREFIXES = ['ghr.payroll_runs.', 'ghr.payroll_settings.', 'ghr.employee_rates.'];
 
 export async function applyPayrollAccess(): Promise<{ roles: number; added: number } | null> {
   if (await prisma.setting.findUnique({ where: { key: PAYROLL_ACCESS_MARK } })) return null;
@@ -37,7 +37,7 @@ export async function applyPayrollAccess(): Promise<{ roles: number; added: numb
             entityType: 'role',
             entityId: r.id,
             action: 'UPDATED',
-            summary: `${r.name}: the Payroll rights added (${count}) — Payroll Settings and the pay rates`,
+            summary: `${r.name}: the Payroll rights added (${count}) — Payroll Runs, Payroll Settings and the pay rates`,
             after: { added: count },
           },
           undefined,

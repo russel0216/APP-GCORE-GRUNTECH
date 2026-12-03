@@ -72,6 +72,7 @@ const DETAIL: Record<string, string> = {
   company_asset: '/g-hr/assets',
   asset_slip: '/g-hr/assets/slips',
   evaluation_run: '/g-hr/evaluation-runs',
+  payroll_run: '/g-hr/payroll/runs',
   manpower_request: '/g-hr/hiring/mpr',
   candidate: '/g-hr/hiring/candidates',
   employment_contract: '/g-hr/hiring/contracts',

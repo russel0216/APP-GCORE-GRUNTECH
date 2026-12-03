@@ -416,6 +416,7 @@ export const REGISTRY: ModuleDef[] = [
       // Payroll (2026-12-03): the HR Officer and HR Manager alone (the seed
       // gives these boxes to those two roles, once). The runs and payslips
       // follow in later pushes; push 1 is the rules a payslip is computed by.
+      { key: 'payroll_runs', own: 'the payroll runs you prepared', group: 'Payroll', label: 'Payroll Runs', path: '/g-hr/payroll/runs', actions: OWNED, phase: 10, note: 'Create opens a run for a cutoff — the people checked, the payslips generated; Delete takes a draft run' },
       { key: 'payroll_settings', own: 'the page itself — it keeps no record of anybody’s', group: 'Payroll', label: 'Payroll Settings', path: '/g-hr/payroll/settings', actions: SETTINGS, phase: 10, note: 'The premiums, the SSS, PhilHealth and Pag-IBIG tables and the BIR withholding tables a payslip is computed by' },
       // Gruntech Academy.
       { key: 'courses', own: 'courses you added', group: 'Academy', label: 'Courses', path: '/g-hr/academy/courses', actions: SHARED, phase: 6, note: 'Course master, and which positions must hold each course' },
