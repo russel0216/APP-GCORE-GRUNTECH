@@ -14,7 +14,7 @@ import {
   forbidden,
   type ListQuery,
 } from '../http/kit';
-import { authenticate, require_, requireAny, currentUser } from '../auth/middleware';
+import { authenticate, require_, requireAny, requireAnyOrDecider, currentUser } from '../auth/middleware';
 import { canEditRecord } from '../permissions/resolve';
 import { audit } from '../shared/audit';
 import { nextNumber } from '../shared/numbering';
@@ -422,18 +422,26 @@ async function loadAdvance(id: string) {
   });
 }
 
-function assertCanSee(me: ReturnType<typeof currentUser>, row: { requestedById: string }) {
-  if (!visibleOwners(me, 'gfin', 'cash_advances').includes(row.requestedById) && ownOnly(me)) throw forbidden('That is someone else’s advance');
+/**
+ * Who opens one advance: the register's readers under their own scope, and —
+ * as every routed document (2026-12-03: an approver's My Work row opened a
+ * 403) — whoever may decide its open request, while it waits on them.
+ */
+async function assertCanSee(me: ReturnType<typeof currentUser>, row: { id: string; requestedById: string }, deciderOnly = false) {
+  const reads = !deciderOnly && (visibleOwners(me, 'gfin', 'cash_advances').includes(row.requestedById) || !ownOnly(me));
+  if (reads) return;
+  if (await mayDecide(me.id, 'cash_advance', [row.id])) return;
+  throw forbidden('That is someone else’s advance');
 }
 
 advanceRoutes.get(
   '/:id',
-  requireAny('gfin.cash_advances.view_all', 'gfin.cash_advances.view_own'),
+  requireAnyOrDecider('gfin.cash_advances.view_all', 'gfin.cash_advances.view_own'),
   handler(async (req, res) => {
     const me = currentUser(req);
     const row = await loadAdvance(req.params.id);
     if (!row) throw notFound('Cash advance not found');
-    assertCanSee(me, row);
+    await assertCanSee(me, row, Boolean(res.locals.deciderOnly));
     res.json({
       ...presentAdvance(row),
       allocations: row.allocations.map((a) => ({ ...a, amount: num(a.amount) })),
@@ -782,12 +790,12 @@ advanceRoutes.post(
  */
 advanceRoutes.get(
   '/:id/pdf',
-  requireAny('gfin.cash_advances.view_all', 'gfin.cash_advances.view_own'),
+  requireAnyOrDecider('gfin.cash_advances.view_all', 'gfin.cash_advances.view_own'),
   handler(async (req, res) => {
     const me = currentUser(req);
     const row = await loadAdvance(req.params.id);
     if (!row) throw notFound('Cash advance not found');
-    assertCanSee(me, row);
+    await assertCanSee(me, row, Boolean(res.locals.deciderOnly));
     const view = presentAdvance(row);
 
     const release = row.allocations.find((a) => a.payment.kind === 'DISBURSEMENT');

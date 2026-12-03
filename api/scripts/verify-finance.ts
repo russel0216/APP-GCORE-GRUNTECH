@@ -2500,6 +2500,26 @@ async function main() {
           )).includes(pm.id),
         `${rootSubmit.status} requester ${rootRequest?.requesterId === engineer.id ? 'the engineer' : rootRequest?.requesterId} · ${rootRequest?.subject}`,
       );
+      // Whoever may decide it opens it with no right to the register
+      // (2026-12-03: an approver's My Work row opened a 403). The stand-in —
+      // the approver's own "Reports to" — holds no role at all.
+      const pmBoss = await prisma.user.findUniqueOrThrow({ where: { id: pm.id }, select: { supervisorId: true } });
+      const standIn = await prisma.user.create({
+        data: { name: `${TAG} Standin`, email: 'standin@verifyf.local', passwordHash: await bcrypt.hash('x', 10) },
+      });
+      const outsider = await prisma.user.create({
+        data: { name: `${TAG} Stranger`, email: 'stranger@verifyf.local', passwordHash: await bcrypt.hash('x', 10) },
+      });
+      await prisma.user.update({ where: { id: pm.id }, data: { supervisorId: standIn.id } });
+      const deciderPage = await as(standIn)('GET', `/cash-advances/${allowed.body.id}`);
+      const deciderPdf = await as(standIn)('GET', `/cash-advances/${allowed.body.id}/pdf`);
+      const strangerPage = await as(outsider)('GET', `/cash-advances/${allowed.body.id}`);
+      await prisma.user.update({ where: { id: pm.id }, data: { supervisorId: pmBoss.supervisorId } });
+      check(
+        'whoever may decide a pending cash advance opens it and its paper with no right to the register; a stranger does not',
+        deciderPage.status === 200 && deciderPdf.status === 200 && strangerPage.status === 403,
+        `decider ${deciderPage.status} · paper ${deciderPdf.status} · stranger ${strangerPage.status}`,
+      );
       // Cancelled while pending: no approval is coming, so nothing is "Pending".
       const advCancel = await eng('POST', `/cash-advances/${allowed.body.id}/cancel`, { reason: 'trip called off' });
       const cancelledAdvancePdf = await eng('GET', `/cash-advances/${allowed.body.id}/pdf`);

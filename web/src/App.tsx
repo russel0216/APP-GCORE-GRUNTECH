@@ -1582,11 +1582,7 @@ function Routed() {
         />
         <Route
           path="/g-fin/cash-advances/:id"
-          element={
-            <GuardAny permissions={['gfin.cash_advances.view_all', 'gfin.cash_advances.view_own']}>
-              <CashAdvanceDetail />
-            </GuardAny>
-          }
+          element={<CashAdvanceDetail />}
         />
         {/* A sales order's commission, raised once fully collected (2026-10-16). */}
         <Route
