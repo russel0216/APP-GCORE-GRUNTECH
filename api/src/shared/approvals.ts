@@ -196,6 +196,16 @@ export interface ApprovalContext {
 export const MONEY_DOCUMENTS: ReadonlySet<string> = new Set(['budget_request', 'travel_request', 'cash_advance', 'expense', 'commission']);
 const isMoney = (ctx: ApprovalContext) => !!ctx.documentType && MONEY_DOCUMENTS.has(ctx.documentType);
 
+/**
+ * Documents whose preparer never signs a step at submit, beside the money
+ * documents (2026-12-03, the owner's Time Appeals routes: "nobody approves
+ * their own appeal" — the HR Officer's own goes to the HR Manager she reports
+ * to). A step the requester holds goes to their "Reports to", as on a money
+ * document; the CEO rules of the money documents do not apply.
+ */
+export const SELF_SIGN_NEVER: ReadonlySet<string> = new Set(['attendance_correction']);
+const heldGoesUp = (ctx: ApprovalContext) => isMoney(ctx) || (!!ctx.documentType && SELF_SIGN_NEVER.has(ctx.documentType));
+
 /** The context a stored request carries. */
 export const ctxOf = (r: { id?: string; jobId: string | null; projectManagerId?: string | null; importation?: boolean; teamId?: string | null; jobIds?: string[]; documentType?: string }): ApprovalContext => ({
   documentType: r.documentType ?? null,
@@ -405,10 +415,11 @@ export async function approversForStep(
   // step fall to every other team's Technical Manager — "Carter approves").
   // Never another team's holder; with nobody above them, the step's own
   // holders other than the requester, as before.
-  if (!isMoney(ctx) || step.approverType === 'PROJECT_MANAGERS') return ids;
+  if (!heldGoesUp(ctx) || step.approverType === 'PROJECT_MANAGERS') return ids;
   if (!ids.includes(requesterId) && !(await holdsStep(step, requesterId, tx, ctx))) return ids;
   const up = await activeSupervisor(requesterId, tx);
   if (!up || up === requesterId) return ids;
+  if (!isMoney(ctx)) return [up];
   // For BOSS staff "up" is never the CEO (2026-11-26): the Cost Controller's
   // own claim goes to the Finance Manager, not to the CEO she reports to.
   return bossInsteadOfCeo([up], requesterId, tx);
@@ -490,6 +501,11 @@ async function stepHolders(
     }
 
     case 'SUPERVISOR': {
+      // A LINE_FIRST role (the Project Engineer, 2026-12-03): the first holder
+      // up the requester's own reporting line, else the holders on their team;
+      // with neither, the ordinary "Reports to" below.
+      const line = step.roleId ? await lineFirstHolders(step.roleId, requesterId, tx, ctx.teamId) : [];
+      if (line.length) return line;
       // The requester's "Reports to" — the first ACTIVE one up the line
       // (2026-10-23: a manager deactivated or gone left every request of
       // their reports waiting on a login nobody uses).
@@ -648,6 +664,35 @@ export async function managerAtLevelOf(userId: string, roleId: string, tx: Prism
   return !!held;
 }
 
+/**
+ * Roles a SUPERVISOR step names whose holder is looked for UP THE
+ * REQUESTER'S REPORTING LINE (2026-12-03, the owner's Time Appeals: a
+ * welder's appeal goes to "the Project Engineer in their Reports-to line").
+ * The first active holder up the line (eight levels at most), else the
+ * holders on the requester's team, else nobody — the step then takes the
+ * ordinary "Reports to".
+ */
+export const LINE_FIRST_ROLES = ['project_engineer'];
+
+/** The LINE_FIRST holder for this requester (see above); empty for any other role. */
+export async function lineFirstHolders(roleId: string, requesterId: string, tx: Prisma.TransactionClient = prisma, teamId?: string | null): Promise<string[]> {
+  const role = await tx.role.findUnique({ where: { id: roleId }, select: { key: true } });
+  if (!role || !LINE_FIRST_ROLES.includes(role.key)) return [];
+  const seen = new Set<string>([requesterId]);
+  let at = (await tx.user.findUnique({ where: { id: requesterId }, select: { supervisorId: true } }))?.supervisorId ?? null;
+  for (let hop = 0; hop < 8 && at && !seen.has(at); hop++) {
+    seen.add(at);
+    const u: { id: string; isActive: boolean; supervisorId: string | null; roles: { roleId: string }[] } | null = await tx.user.findUnique({
+      where: { id: at },
+      select: { id: true, isActive: true, supervisorId: true, roles: { where: { roleId }, select: { roleId: true } } },
+    });
+    if (!u) break;
+    if (u.isActive && u.roles.length) return [u.id];
+    at = u.supervisorId;
+  }
+  return teamHoldersOf([roleId], requesterId, tx, teamId);
+}
+
 /** The TEAM_FIRST holders of `roleId` on the requester's own team, never the requester; empty for any other role. */
 async function teamFirstHolders(roleId: string, requesterId: string, tx: Prisma.TransactionClient, teamId?: string | null): Promise<string[]> {
   const role = await tx.role.findUnique({ where: { id: roleId }, select: { key: true } });
@@ -796,7 +841,7 @@ export async function heldSequences(
   ctx: ApprovalContext = {},
 ): Promise<Set<number>> {
   const held = new Set<number>();
-  if (!workflow.preparerSigns || isMoney(ctx)) return held;
+  if (!workflow.preparerSigns || heldGoesUp(ctx)) return held;
   for (const step of workflow.steps) if (await holdsStep(step, requesterId, tx, ctx)) held.add(step.sequence);
   return held;
 }

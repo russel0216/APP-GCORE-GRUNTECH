@@ -72,6 +72,51 @@ export const WORKFLOWS: WorkflowSeed[] = [
       { sequence: 2, name: 'HR approval', approverType: 'HR' },
     ],
   },
+  // ── Time Appeals by who files them (2026-12-03, the owner's call) ──────
+  // Picked by `timeAppealRoute()` (shared/timeAppealRoutes.ts) from the
+  // requester's roles, by option label; anyone it places nowhere keeps the
+  // route above. On every one the preparer never signs their own step (it
+  // goes to their "Reports to", `SELF_SIGN_NEVER`), and an approver who
+  // holds a later step signs it with the same Approve.
+  {
+    documentType: 'attendance_correction',
+    name: 'Time appeal — field crew (project engineer, team leader, HR officer)',
+    optionLabel: 'Time appeal — field crew',
+    preparerSigns: true,
+    steps: [
+      { sequence: 1, name: 'Project Engineer', approverType: 'SUPERVISOR', roleKey: 'project_engineer' },
+      { sequence: 2, name: 'Team Leader', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
+      { sequence: 3, name: 'HR Officer', approverType: 'ROLE', roleKey: 'hr' },
+    ],
+  },
+  {
+    documentType: 'attendance_correction',
+    name: 'Time appeal — engineers (team leader, HR officer)',
+    optionLabel: 'Time appeal — engineers',
+    preparerSigns: true,
+    steps: [
+      { sequence: 1, name: 'Team Leader', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
+      { sequence: 2, name: 'HR Officer', approverType: 'ROLE', roleKey: 'hr' },
+    ],
+  },
+  {
+    documentType: 'attendance_correction',
+    name: 'Time appeal — team heads (HR officer)',
+    optionLabel: 'Time appeal — team heads',
+    preparerSigns: true,
+    steps: [{ sequence: 1, name: 'HR Officer', approverType: 'ROLE', roleKey: 'hr' }],
+  },
+  {
+    documentType: 'attendance_correction',
+    name: 'Time appeal — BOSS staff (their manager, HR officer, HR manager)',
+    optionLabel: 'Time appeal — BOSS staff',
+    preparerSigns: true,
+    steps: [
+      { sequence: 1, name: 'BOSS Manager', approverType: 'SUPERVISOR' },
+      { sequence: 2, name: 'HR Officer', approverType: 'ROLE', roleKey: 'hr' },
+      { sequence: 3, name: 'HR Manager', approverType: 'ROLE', roleKey: 'hr_manager' },
+    ],
+  },
   {
     documentType: 'overtime_request',
     name: 'Overtime — supervisor then HR',

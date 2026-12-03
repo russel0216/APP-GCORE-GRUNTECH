@@ -23,6 +23,7 @@ import { LIST_CAP, listReference, sendListPdf, choice } from '../shared/listPape
 import { manilaDate } from '../shared/day';
 import { classifyArrival, hrSettings, undertimeMinutes, workedMinutes } from '../shared/hr';
 import { filingRoute } from './hr';
+import { timeAppealRoute } from '../shared/timeAppealRoutes';
 
 /**
  * G-HR › ATTENDANCE CORRECTIONS (2026-10-23, the owner's report: "approval
@@ -112,7 +113,7 @@ async function present(me: ResolvedUser, r: Row, withRoute = false) {
     canWithdraw: r.status === 'PENDING_APPROVAL' && editor,
     canCancel: (draft || r.status === 'PENDING_APPROVAL') && editor,
     canDelete: ['DRAFT', 'REJECTED', 'CANCELLED'].includes(r.status) && mayDeleteDocument(me, r.requestedById) && can(me, 'ghr.attendance_corrections.delete'),
-    approvalRoute: withRoute && draft && r.employee.userId ? await routeBrief(DOC, null, r.employee.userId) : null,
+    approvalRoute: withRoute && draft && r.employee.userId ? await routeBrief(DOC, null, r.employee.userId, (await timeAppealRoute(r.employee.userId)).optionId, { documentType: DOC }) : null,
   };
 }
 
@@ -281,7 +282,8 @@ attendanceCorrectionRoutes.get(
     const me = currentUser(req);
     const id = req.query.requestId ? String(req.query.requestId) : null;
     const row = id ? await prisma.attendanceCorrection.findUnique({ where: { id }, select: { employee: { select: { userId: true } } } }) : null;
-    res.json(await filingRoute(DOC, row?.employee.userId ?? me.id));
+    const requester = row?.employee.userId ?? me.id;
+    res.json(await filingRoute(DOC, requester, (await timeAppealRoute(requester)).optionId));
   }),
 );
 
@@ -334,6 +336,8 @@ attendanceCorrectionRoutes.post(
         subject: `${nameOf(row.employee)} — ${keyOf(row.date)}${row.timeIn ? ` in ${row.timeIn}` : ''}${row.timeOut ? ` out ${row.timeOut}` : ''}`,
         link: CORRECTION_LINK(row.id),
         requesterId: row.employee.userId,
+        // The Time Appeals route of who files it (2026-12-03): crew, engineers, team heads or BOSS staff.
+        optionId: (await timeAppealRoute(row.employee.userId)).optionId,
       });
     } catch (err) {
       await prisma.attendanceCorrection.updateMany({ where: { id: row.id, status: 'PENDING_APPROVAL' }, data: { status: 'DRAFT' } });

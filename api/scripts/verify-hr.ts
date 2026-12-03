@@ -43,6 +43,7 @@ import { signToken } from '../src/auth/middleware';
 import { lookalikeAllowed } from '../src/shared/faceLookalikes';
 import { nextNumber } from '../src/shared/numbering';
 import { submitForApproval, act, pendingFor, reopenApproved, mayReopen, activeSupervisor, routeBrief } from '../src/shared/approvals';
+import { timeAppealRoute, timeAppealGroup } from '../src/shared/timeAppealRoutes';
 import { resolveUser } from '../src/permissions/resolve';
 import {
   hrSettings,
@@ -5712,6 +5713,82 @@ async function main() {
     const adminList = await api(signToken(corrAdmin.id, corrAdmin.email), 'GET', '/attendance-corrections');
     check('HR lists every correction', ((adminList.body.rows ?? []) as { id: string }[]).some((r) => r.id === corrId));
     check('the list prints', (await fetch(`${BASE}/attendance-corrections/pdf`, { headers: { Authorization: `Bearer ${signToken(corrAdmin.id, corrAdmin.email)}` } })).status === 200);
+    // Time Appeals by who files them (2026-12-03): crew, engineers, team heads, BOSS staff.
+    check(
+      'the groups: heads before engineers before crew, BOSS for any other chart role, none with no role',
+      timeAppealGroup(['project_engineer', 'team_leader']) === 'heads' &&
+        timeAppealGroup(['industry_specialist']) === 'engineers' &&
+        timeAppealGroup(['project_support', 'project_engineer']) === 'engineers' &&
+        timeAppealGroup(['service_technician']) === 'crew' &&
+        timeAppealGroup(['accounting_clerk']) === 'boss' &&
+        timeAppealGroup([]) === null,
+    );
+    const appealTeam = await prisma.industry.create({ data: { code: `${TAG}TA`, name: `${TAG} Appeal Team` } });
+    const person = async (name: string, key: string, roleKeys: string[], supervisorId?: string, team = true) => {
+      const u = await makeUser(`ZZ ${name}`, `${key}@verifyhr.local`, [...(await rolesLike('zzhr_', roleKeys)).map((r) => r.id), workerRole.id], supervisorId);
+      await prisma.employee.create({ data: { employeeNo: `${TAG}-TA-${key}`, firstName: `${TAG} ${name}`, lastName: 'Appeal', userId: u.id, industryId: team ? appealTeam.id : null } });
+      return u;
+    };
+    const taLeader = await person('TA Leader', 'taleader', ['team_leader']);
+    const taEngineer = await person('TA Engineer', 'taengineer', ['project_engineer'], taLeader.id);
+    const taLead = await person('TA Lead', 'talead', ['project_lead'], taEngineer.id);
+    const taWelder = await person('TA Welder', 'tawelder', ['project_support'], taLead.id);
+    const taHelper = await person('TA Helper', 'tahelper', ['project_support'], taLeader.id);
+    const taHrManager = await person('TA HR Manager', 'tahrmgr', ['hr_manager'], undefined, false);
+    const taBossManager = await person('TA Accounting Manager', 'taboss', ['accounting'], undefined, false);
+    const taClerk = await person('TA Accounting Clerk', 'taclerk', ['accounting_clerk'], taBossManager.id, false);
+    const taHrOfficer = await person('TA HR Officer', 'tahrofficer', ['hr'], taHrManager.id, false);
+    const appealRoute = async (userId: string) =>
+      (await routeBrief('attendance_correction', null, userId, (await timeAppealRoute(userId)).optionId, { documentType: 'attendance_correction' }))!;
+    const ids = (r: Awaited<ReturnType<typeof appealRoute>>) => r.steps.map((st) => st.approvers.map((a) => a.id));
+    const welderRoute = await appealRoute(taWelder.id);
+    check(
+      'a welder’s appeal: the Project Engineer up their line (past the Project Lead), the Team Leader, the HR Officer',
+      /field crew/.test(welderRoute.name) && ids(welderRoute)[0].join() === taEngineer.id && ids(welderRoute)[1].join() === taLeader.id && ids(welderRoute)[2].includes(taHrOfficer.id),
+      JSON.stringify(welderRoute),
+    );
+    const helperRoute = await appealRoute(taHelper.id);
+    check('crew with no Project Engineer up the line go to the Project Engineers on their team', ids(helperRoute)[0].join() === taEngineer.id, JSON.stringify(helperRoute.steps[0]));
+    const leadRoute = await appealRoute(taLead.id);
+    check('a Project Lead takes the field crew route', /field crew/.test(leadRoute.name) && ids(leadRoute)[0].join() === taEngineer.id, leadRoute.name);
+    const engRoute = await appealRoute(taEngineer.id);
+    check('a Project Engineer’s: the Team Leader, then the HR Officer', /engineers/.test(engRoute.name) && engRoute.steps.length === 2 && ids(engRoute)[0].join() === taLeader.id && ids(engRoute)[1].includes(taHrOfficer.id), JSON.stringify(engRoute));
+    const leaderRoute = await appealRoute(taLeader.id);
+    check('a Team Leader’s: the HR Officer alone', /team heads/.test(leaderRoute.name) && leaderRoute.steps.length === 1 && ids(leaderRoute)[0].includes(taHrOfficer.id), JSON.stringify(leaderRoute));
+    const clerkRoute = await appealRoute(taClerk.id);
+    check(
+      'BOSS staff: their manager, the HR Officer, the HR Manager',
+      /BOSS/.test(clerkRoute.name) && clerkRoute.steps.length === 3 && ids(clerkRoute)[0].join() === taBossManager.id && ids(clerkRoute)[1].includes(taHrOfficer.id) && ids(clerkRoute)[2].includes(taHrManager.id),
+      JSON.stringify(clerkRoute),
+    );
+    const ownRoute = await appealRoute(taHrOfficer.id);
+    check(
+      'the HR Officer’s own appeal never comes back to her: her HR Officer step goes to the HR Manager she reports to, nothing signed at submit',
+      ids(ownRoute).every((st) => !st.includes(taHrOfficer.id)) && ids(ownRoute)[1].join() === taHrManager.id && ownRoute.steps.every((st) => !st.held),
+      JSON.stringify(ownRoute),
+    );
+    check('a person with no chart role keeps the standard route', (await timeAppealRoute(corrEmp.userId!)).optionId === null);
+    // The welder's appeal, end to end: three signatures write the day.
+    const welderT = signToken(taWelder.id, taWelder.email);
+    const wRaised = await api(welderT, 'POST', '/attendance-corrections', { date: '2026-09-21', timeIn: '08:00', timeOut: '17:00', reason: `${TAG} welder forgot to clock` });
+    const wId = String(wRaised.body.id);
+    const wSent = await api(welderT, 'POST', `/attendance-corrections/${wId}/submit`);
+    check('the welder’s appeal goes out on the field crew route', wSent.status === 200 && (await pendingFor(taEngineer.id)).some((r) => r.documentId === wId), JSON.stringify(wSent.body).slice(0, 200));
+    const wReq = await prisma.approvalRequest.findFirst({ where: { documentType: 'attendance_correction', documentId: wId, status: 'PENDING' } });
+    await act({ requestId: wReq!.id, userId: taEngineer.id, action: 'APPROVED' });
+    check('…then waits on the Team Leader', (await pendingFor(taLeader.id)).some((r) => r.documentId === wId));
+    await act({ requestId: wReq!.id, userId: taLeader.id, action: 'APPROVED' });
+    await act({ requestId: wReq!.id, userId: taHrOfficer.id, action: 'APPROVED' });
+    check('the HR Officer’s approval writes the day', (await prisma.attendanceCorrection.findUnique({ where: { id: wId } }))?.status === 'APPROVED');
+    // The HR Officer's own: the HR Manager approves once and signs both of her steps.
+    const hrT = signToken(taHrOfficer.id, taHrOfficer.email);
+    const hRaised = await api(hrT, 'POST', '/attendance-corrections', { date: '2026-09-22', timeIn: '08:00', reason: `${TAG} HR's own appeal` });
+    const hId = String(hRaised.body.id);
+    await api(hrT, 'POST', `/attendance-corrections/${hId}/submit`);
+    const hReq = await prisma.approvalRequest.findFirst({ where: { documentType: 'attendance_correction', documentId: hId, status: 'PENDING' } });
+    check('the HR Officer’s own appeal waits on the HR Manager first', !!hReq && (await pendingFor(taHrManager.id)).some((r) => r.documentId === hId) && !(await pendingFor(taHrOfficer.id)).some((r) => r.documentId === hId));
+    if (hReq) await act({ requestId: hReq.id, userId: taHrManager.id, action: 'APPROVED' });
+    check('one Approve from the HR Manager signs all three steps', (await prisma.attendanceCorrection.findUnique({ where: { id: hId } }))?.status === 'APPROVED');
   } else {
     check('API is reachable for the superior’s door checks', false, `nothing answered at ${BASE}`);
   }

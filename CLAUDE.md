@@ -5013,6 +5013,39 @@ appearing to superior". Four causes, four changes:
   approval ("waiting on <step>") or rejected in the last seven days; the
   approver's side is the approval queue.
 
+## Time Appeals route by who files them (2026-12-03)
+
+The owner's routing: "Support / Skilled / P.L. — P.E. > T.L. > HR officer; P.E. —
+T.L. > HR; T.L. — HR; Admin — BOSS manager where they report > HR (Penny) > HR
+Manager"; his answers: Admin is everyone on the BOSS side, the crew's P.E. is
+the one up their Reports-to line, unlisted roles map by level, HR is the HR
+Officer alone.
+
+- **Four optional `attendance_correction` routes** (`workflowSeeds.ts`, told
+  apart by `optionLabel`, `TIME_APPEAL_OPTIONS`): field crew (Project
+  Support, Project Lead, Technician) — Project Engineer › Team Leader › HR
+  Officer; engineers (Project, Sales, Service Engineer) — Team Leader › HR
+  Officer; team heads (Team Leader, Technical / Sales / Aftermarket Manager) —
+  HR Officer; BOSS staff (any other role on the chart) — their "Reports to" ›
+  HR Officer › HR Manager. `timeAppealRoute(userId)` (`shared/
+  timeAppealRoutes.ts`) picks it from the requester's ROLES WITH A LEVEL
+  (`Role.rank`), heads first, then engineers, crew, BOSS; the submit, the
+  form's `/route` and the draft's `approvalRoute` pass its `optionId`. No
+  chart role, or a route switched off or relabelled: the standard route
+  (supervisor, then HR) as before.
+- **The Project Engineer step** is a SUPERVISOR step naming
+  `project_engineer`, a `LINE_FIRST_ROLES` role (`lineFirstHolders()` in
+  `shared/approvals.ts`): the first active holder up the requester's
+  "Reports to" line (eight levels), else the holders on their team, else the
+  ordinary "Reports to".
+- **Nobody signs their own appeal**: `attendance_correction` is in
+  `SELF_SIGN_NEVER` — as on a money document, nothing is signed at submit and
+  a step the requester holds goes to their "Reports to" alone (the HR
+  Officer's own goes to the HR Manager, whose one Approve co-signs the rest).
+  The money documents' CEO rules do not apply.
+- verify-hr pins the groups, each route's people, the line-first P.E., the
+  HR Officer's own and a welder's appeal end to end.
+
 ## Migrating the inventory from Odoo (2026-10-25)
 
 The owner's Odoo product export (`Product (product.template).xlsx`: Name,

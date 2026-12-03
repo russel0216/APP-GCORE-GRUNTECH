@@ -146,9 +146,9 @@ async function mayReadHrRecord(
  * active, set but inactive (the step goes to the next one up, else HR), or
  * not set.
  */
-export async function filingRoute(documentType: string, requesterId: string) {
+export async function filingRoute(documentType: string, requesterId: string, optionId?: string | null) {
   const [route, me, effective] = await Promise.all([
-    routeBrief(documentType, null, requesterId),
+    routeBrief(documentType, null, requesterId, optionId, { documentType }),
     prisma.user.findUnique({ where: { id: requesterId }, select: { supervisor: { select: { id: true, name: true, isActive: true } } } }),
     activeSupervisor(requesterId),
   ]);
