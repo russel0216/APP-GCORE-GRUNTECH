@@ -59,6 +59,7 @@ const PURPOSE_OPTIONS = [
   { value: 'SITE_INSTALLATION', label: 'Site installation' },
   { value: 'TESTING_AUDIT', label: 'Testing / audit' },
   { value: 'REPAIR_SERVICE', label: 'Repair / service' },
+  { value: 'WARRANTY_CLAIM', label: 'Warranty claim' },
   { value: 'SUPPLIER_RETURN', label: 'Supplier return' },
   { value: 'OTHER', label: 'Other' },
 ];

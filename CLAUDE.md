@@ -9018,8 +9018,8 @@ previews `docs/mockups/chain-flow-*.png`), built push by push.
   job cost; `loadSource()` answers `NO_SOURCE` and `GET /source?kind=OTHER`
   the warehouses and stock. Every slip carries `purpose` (`PulloutPurpose`:
   Sales order fulfilment, Project / site use, Site installation, Testing /
-  audit, Repair / service, Supplier return, Other — `PULLOUT_PURPOSES`;
-  OTHER takes only the last five; null on a slip from before reads from its
+  audit, Repair / service, Warranty claim (2026-12-05), Supplier return, Other — `PULLOUT_PURPOSES`;
+  OTHER takes every purpose but the sales order; null on a slip from before reads from its
   kind through `purposeOf()`, in the list's `?purpose=` filter too),
   `requestedById` (who asked — sales or the project; the form starts on the
   sales order's author or the request's requester, the API on the

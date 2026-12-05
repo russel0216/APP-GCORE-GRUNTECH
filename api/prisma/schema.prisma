@@ -3545,6 +3545,7 @@ enum PulloutPurpose {
   SUPPLIER_RETURN
   OTHER
 }
+  WARRANTY_CLAIM
 
 enum PulloutStatus {
   DRAFT

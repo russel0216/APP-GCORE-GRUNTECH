@@ -99,6 +99,7 @@ export const PULLOUT_PURPOSES: Record<PulloutPurpose, string> = {
   SITE_INSTALLATION: 'Site installation',
   TESTING_AUDIT: 'Testing / audit',
   REPAIR_SERVICE: 'Repair / service',
+  WARRANTY_CLAIM: 'Warranty claim',
   SUPPLIER_RETURN: 'Supplier return',
   OTHER: 'Other',
 };
@@ -109,7 +110,7 @@ export const PULLOUT_PURPOSES: Record<PulloutPurpose, string> = {
  * a STOCK order for a project, which no request names): such a slip names
  * the project it charges.
  */
-const OTHER_PURPOSES: PulloutPurpose[] = ['PROJECT_USE', 'SITE_INSTALLATION', 'TESTING_AUDIT', 'REPAIR_SERVICE', 'SUPPLIER_RETURN', 'OTHER'];
+const OTHER_PURPOSES: PulloutPurpose[] = ['PROJECT_USE', 'SITE_INSTALLATION', 'TESTING_AUDIT', 'REPAIR_SERVICE', 'WARRANTY_CLAIM', 'SUPPLIER_RETURN', 'OTHER'];
 /** A slip's purpose: its own, else what its kind means (a slip from before the purposes). */
 export const purposeOf = (slip: { purpose: PulloutPurpose | null; kind: PulloutKind }): PulloutPurpose =>
   slip.purpose ??
