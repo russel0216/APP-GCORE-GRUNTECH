@@ -212,6 +212,8 @@ export function StockMovements() {
           { value: 'pullout_slip', label: 'Pull-out slip' },
           { value: 'borrow_slip', label: 'Borrow slip' },
           { value: 'odoo_opening', label: 'Opening balance from Odoo' },
+          { value: 'stock_count', label: 'Stock count' },
+          { value: 'stock_adjustment', label: 'Stock adjustment' },
           { value: 'other', label: 'Anything else' },
         ],
       },

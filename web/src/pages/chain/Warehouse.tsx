@@ -1385,6 +1385,7 @@ export function StockCard() {
   const [error, setError] = useState<unknown>(null);
   // The card lists the newest 200 movements until asked for them all (2026-11-25).
   const [allMoves, setAllMoves] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
 
   useEffect(() => {
     if (!itemId) return;
@@ -1418,7 +1419,7 @@ export function StockCard() {
     borrowedQty: number;
     averageCost: number;
     value: number;
-    warehouse: { name: string; locations: { id: string; code: string; name: string | null }[] };
+    warehouse: { id: string; name: string; locations: { id: string; code: string; name: string | null }[] };
     location: { id: string; code: string } | null;
   }[];
   const project = data.project as { id: string; number: string; name: string } | null | undefined;
@@ -1436,6 +1437,11 @@ export function StockCard() {
     }
   }
   const movements = data.movements as StockMovement[];
+  // A manual stock adjustment (2026-12-05): the company's card, for the warehouse's leads.
+  const mayAdjust = data.canAdjust === true && !jobId && !salesOrderId;
+  async function reload() {
+    setData(await api.get<Record<string, unknown>>(`/inventory/${itemId}/card${qs({ warehouseId, all: allMoves ? 'true' : undefined })}`));
+  }
 
   return (
     <div>
@@ -1468,9 +1474,35 @@ export function StockCard() {
             'Every warehouse'
           )
         }
+        actions={
+          mayAdjust && !adjusting ? (
+            <button type="button" className="btn btn-primary" onClick={() => setAdjusting(true)}>
+              Adjust stock
+            </button>
+          ) : undefined
+        }
       />
 
       <ErrorBox error={error} />
+
+      {mayAdjust && adjusting && (
+        <AdjustStockPanel
+          itemId={itemId!}
+          unit={item.unit}
+          balances={balances.map((b) => ({ warehouseId: b.warehouse.id, quantity: b.quantity, borrowedQty: b.borrowedQty, averageCost: b.averageCost }))}
+          startWarehouseId={warehouseId ?? (balances.length === 1 ? balances[0].warehouse.id : '')}
+          onClose={() => setAdjusting(false)}
+          onSaved={async (message) => {
+            setAdjusting(false);
+            toast('ok', message);
+            try {
+              await reload();
+            } catch (err) {
+              setError(err);
+            }
+          }}
+        />
+      )}
 
       {!jobId && !salesOrderId && (
         <PhotoCard
@@ -1542,6 +1574,144 @@ export function StockCard() {
 
       <StockMovements movements={movements} total={data.movementsTotal as number | undefined} showingAll={allMoves} onShowAll={() => setAllMoves(true)} />
       {!jobId && !salesOrderId && <OdooHistoryCard history={data.odooHistory as OdooHistory | null | undefined} unit={item.unit} />}
+    </div>
+  );
+}
+
+/**
+ * Adjust stock (2026-12-05, the owner's call): set the company's stock of the
+ * item at one warehouse to what is on the shelf, with the reason. Posts one
+ * Stock adjustment movement (`POST /inventory/:itemId/adjust`). A rise takes
+ * the unit cost typed (blank: the shelf's average, else the item's standard
+ * cost); a fall goes out at the average.
+ */
+function AdjustStockPanel({
+  itemId,
+  unit,
+  balances,
+  startWarehouseId,
+  onClose,
+  onSaved,
+}: {
+  itemId: string;
+  unit: string;
+  balances: { warehouseId: string; quantity: number; borrowedQty: number; averageCost: number }[];
+  startWarehouseId: string;
+  onClose: () => void;
+  onSaved: (message: string) => void | Promise<void>;
+}) {
+  const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
+  const [warehouse, setWarehouse] = useState(startWarehouseId);
+  const [quantity, setQuantity] = useState('');
+  const [unitCost, setUnitCost] = useState('');
+  const [reason, setReason] = useState('');
+  const [attempted, setAttempted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  useEffect(() => {
+    api
+      .get<{ id: string; name: string }[]>('/warehouses/lookup')
+      .then((list) => {
+        setWarehouses(list);
+        if (!startWarehouseId && list.length === 1) setWarehouse(list[0].id);
+      })
+      .catch(setError);
+  }, [startWarehouseId]);
+
+  const line = balances.find((b) => b.warehouseId === warehouse);
+  const onHand = line?.quantity ?? 0;
+  const borrowed = line?.borrowedQty ?? 0;
+  const average = line?.averageCost ?? 0;
+  const counted = quantity.trim() === '' ? null : Number(quantity);
+  const change = counted == null || !Number.isFinite(counted) ? null : Math.round((counted - onHand) * 1000) / 1000;
+  const cost = change != null && change > 0 ? (unitCost.trim() === '' ? average : Number(unitCost)) : average;
+
+  const problems: string[] = [];
+  if (!warehouse) problems.push('Choose the warehouse');
+  if (counted == null) problems.push('Enter the quantity on the shelf');
+  else if (change === 0) problems.push(`It already holds ${onHand} ${unit}`);
+  else if (counted < borrowed) problems.push(`${borrowed} ${unit} is out on loan — the stock on hand cannot go below that`);
+  if (reason.trim().length < 3) problems.push('Say why');
+
+  async function save() {
+    setAttempted(true);
+    if (problems.length || counted == null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<{ change: number }>(`/inventory/${itemId}/adjust`, {
+        warehouseId: warehouse,
+        quantity: counted,
+        expected: onHand,
+        unitCost: change != null && change > 0 && unitCost.trim() !== '' ? Number(unitCost) : null,
+        reason: reason.trim(),
+      });
+      await onSaved(`Stock adjusted ${r.change > 0 ? '+' : '−'}${Math.abs(r.change)} ${unit}`);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3 className="card-title">Adjust stock</h3>
+      </div>
+      <p className="faint">
+        Sets the company’s stock at one warehouse to what is on the shelf. It is posted as a Stock adjustment on the stock card and in Stock
+        Movements, with your reason.
+      </p>
+      <ErrorBox error={error} />
+      <div className="grid grid-2">
+        <Field label="Warehouse" required error={attempted && !warehouse ? 'Choose the warehouse' : null}>
+          <SearchSelect value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
+            <option value="">— choose —</option>
+            {warehouses.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </SearchSelect>
+        </Field>
+        <Field label="On hand now">
+          <input readOnly value={`${onHand} ${unit}${borrowed > 0 ? ` (${borrowed} on loan)` : ''}`} />
+        </Field>
+        <Field
+          label="Quantity on the shelf"
+          required
+          hint={change == null || change === 0 ? `In ${unit}, what is really there` : `${change > 0 ? '+' : '−'}${Math.abs(change)} ${unit}`}
+          error={attempted && counted == null ? 'Enter the quantity on the shelf' : null}
+        >
+          <NumberInput kind="quantity" min={0} value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+        </Field>
+        <Field
+          label="Unit cost"
+          hint={
+            change != null && change > 0
+              ? `Blank takes ${average > 0 ? `the shelf's average, ${formatMoney(average)}` : "the item's standard cost"} · adds ${formatMoney(change * (Number.isFinite(cost) ? cost : 0))}`
+              : change != null && change < 0
+                ? `Goes out at the average, ${formatMoney(average)} · ${formatMoney(change * average)}`
+                : 'Only asked when the stock goes up'
+          }
+        >
+          <NumberInput kind="money" min={0} value={unitCost} disabled={!(change != null && change > 0)} onChange={(e) => setUnitCost(e.target.value)} />
+        </Field>
+      </div>
+      <Field label="Reason" required error={attempted && reason.trim().length < 3 ? 'Say why the stock is adjusted' : null}>
+        <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Warranty item found on the shelf, never received" />
+      </Field>
+      {attempted && problems.length > 0 && <p className="field-error">{problems.join(' · ')}</p>}
+      <div className="card-foot">
+        <button type="button" className="btn btn-sm" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => void save()} disabled={busy}>
+          {busy ? 'Saving…' : 'Save adjustment'}
+        </button>
+      </div>
     </div>
   );
 }

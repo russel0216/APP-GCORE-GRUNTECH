@@ -36,6 +36,8 @@ const DOCUMENTS = {
   pullout_slip: 'Pull-out slip',
   borrow_slip: 'Borrow slip',
   odoo_opening: 'Opening balance from Odoo',
+  stock_count: 'Stock count',
+  stock_adjustment: 'Stock adjustment',
   other: 'Anything else',
 } as const;
 type DocumentKind = keyof typeof DOCUMENTS;

@@ -6703,6 +6703,7 @@ async function main() {
 
   await odooMigration();
   await stockCount(job.id);
+  await stockAdjust();
   await officePurchasing(supplier.id);
 
   // ── 10d. Buying ahead for a quotation, and one order for several requests (2026-11-10) ──
@@ -7252,6 +7253,77 @@ async function stockCount(jobId: string) {
     byStore.status === 403 && byAdmin.status === 200 && byAdmin.body.total === 3,
     `${byStore.status} ${byStore.body.error}; ${byAdmin.status} ${byAdmin.body.total}`,
   );
+}
+
+/**
+ * A manual stock adjustment from the stock card (2026-12-05): the company's
+ * stock at one warehouse set to the shelf's figure, by one Stock adjustment
+ * movement with the reason; up at the cost typed, down at the average; a
+ * stale figure, no reason, below the loan, and anyone but the warehouse's
+ * leads refused.
+ */
+async function stockAdjust() {
+  console.log('\nStock adjustment');
+  const warehouse = await mainWarehouse();
+  if (!warehouse) {
+    check('a main warehouse to adjust', false);
+    return;
+  }
+  const admin = await prisma.user.findFirstOrThrow({ where: { isSuperAdmin: true, isActive: true }, select: { id: true, email: true } });
+  const token = signToken(admin.id, admin.email);
+  const materials = await prisma.costCategory.findFirstOrThrow({ orderBy: { sortOrder: 'asc' } });
+  const item = await prisma.item.create({
+    data: { code: `${TAG}-ADJ-A`, partNumber: `${TAG} ADJUST-A`, name: `${TAG} adjusted`, unit: 'pcs', costCategoryId: materials.id, standardCost: D(80) },
+  });
+  const adjust = (body: Record<string, unknown>, as = token) =>
+    api(as, 'POST', `/inventory/${item.id}/adjust`, { warehouseId: warehouse.id, ...body });
+  const bal = () => prisma.inventoryBalance.findFirst({ where: { itemId: item.id, warehouseId: warehouse.id } });
+  const before = Number((await bal())?.quantity ?? 0);
+
+  const up = await adjust({ quantity: before + 3, expected: before, unitCost: 50, reason: `${TAG} found on the shelf` });
+  const afterUp = await bal();
+  const moveUp = await prisma.inventoryTransaction.findFirst({ where: { itemId: item.id, sourceType: 'stock_adjustment' }, orderBy: { occurredAt: 'desc' } });
+  check(
+    'up: the shelf takes the counted figure by one Stock adjustment at the cost typed, the reason on its note',
+    up.status === 200 &&
+      Number(afterUp?.quantity) === before + 3 &&
+      Number(afterUp?.averageCost) === 50 &&
+      moveUp?.type === 'ADJUSTMENT' &&
+      Number(moveUp.quantity) === 3 &&
+      Number(moveUp.unitCost) === 50 &&
+      /found on the shelf/.test(moveUp.notes ?? ''),
+    JSON.stringify({ up, q: afterUp?.quantity, move: moveUp }),
+  );
+
+  const down = await adjust({ quantity: before + 1, expected: before + 3, reason: `${TAG} two damaged` });
+  const afterDown = await bal();
+  const moveDown = await prisma.inventoryTransaction.findFirst({ where: { itemId: item.id, sourceType: 'stock_adjustment', quantity: { lt: 0 } } });
+  check(
+    'down: goes out at the average, which does not move',
+    down.status === 200 && Number(afterDown?.quantity) === before + 1 && Number(afterDown?.averageCost) === 50 && Number(moveDown?.quantity) === -2 && Number(moveDown?.unitCost) === 50,
+    JSON.stringify({ down, q: afterDown?.quantity, avg: afterDown?.averageCost }),
+  );
+
+  const stale = await adjust({ quantity: 9, expected: before + 3, reason: `${TAG} stale` });
+  const noReason = await adjust({ quantity: 9, expected: before + 1, reason: '' });
+  await prisma.inventoryBalance.update({ where: { id: afterDown!.id }, data: { borrowedQty: D(1) } });
+  const belowLoan = await adjust({ quantity: 0, expected: before + 1, reason: `${TAG} below the loan` });
+  const storekeeper = await makeUser('Verify Adjuster', 'adjuster@verifyc.local', ['warehouse']);
+  const byStore = await adjust({ quantity: 9, expected: before + 1, reason: `${TAG} storekeeper` }, signToken(storekeeper.id, storekeeper.email));
+  const card = await api(token, 'GET', `/inventory/${item.id}/card`);
+  check(
+    'refused: a figure that moved since the card was read, no reason, below what is on loan, and a warehouse hand who is not one of its leads; the card offers it to the lead',
+    stale.status === 400 &&
+      /moved a moment ago/.test(String(stale.body.error)) &&
+      noReason.status === 400 &&
+      belowLoan.status === 400 &&
+      /on loan/.test(String(belowLoan.body.error)) &&
+      byStore.status === 403 &&
+      card.body.canAdjust === true &&
+      (await prisma.inventoryTransaction.count({ where: { itemId: item.id, sourceType: 'stock_adjustment' } })) === 2,
+    JSON.stringify({ stale: stale.body, noReason: noReason.status, belowLoan: belowLoan.body, byStore: byStore.status, canAdjust: card.body.canAdjust }),
+  );
+  await prisma.inventoryBalance.update({ where: { id: afterDown!.id }, data: { borrowedQty: D(0) } });
 }
 
 /**

@@ -10729,3 +10729,27 @@ G-CORE stock now and ACTUAL COUNT (Odoo in / out and Remarks if there).
   Officer, whoever they report to, the CEO, a super admin) — `Registered.allow`
   in routes/imports.ts, the import framework's door for a rule beyond the
   permission. verify-chain pins it.
+
+## Adjusting stock from the stock card (2026-12-05)
+
+The owner's call: "add a manual stock adjustment button on the stock card" —
+the single-item twin of "Apply a stock count". **Adjust stock** on the
+company's stock card (not a project's or a sales order's) opens a panel in
+the page (`AdjustStockPanel` in `pages/chain/Warehouse.tsx`): the warehouse,
+the on-hand figure, the quantity on the shelf, a unit cost when it goes up,
+and the reason. `POST /inventory/:itemId/adjust { warehouseId, quantity,
+expected, unitCost?, reason }` (routes/warehouse.ts) — Inventory › Edit All
+AND `mayManageItems()`, the card's `canAdjust`:
+
+- ONE `ADJUSTMENT` movement, `sourceType` `stock_adjustment`, the reason on
+  its note, an `item` UPDATED audit row in the same transaction.
+- Up: at the unit cost given, else the shelf's average, else the item's
+  standard or last cost; the moving average worked out as a receipt's. Down:
+  at the average, which never moves; never below what is on loan.
+- `expected` is the on-hand the card showed: the balance is claimed on it,
+  so a line that moved since is a 400 ("reload the card").
+- Only the company's line: a project's, sales order's or quotation's own
+  stock on the shelf leaves by its own slips.
+- Stock Movements' Document filter names "Stock count" and "Stock
+  adjustment"; the stock card's From / To says so.
+- verify-chain pins it (510 passed).
