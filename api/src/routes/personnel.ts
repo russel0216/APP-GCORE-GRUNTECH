@@ -157,7 +157,7 @@ personnelRoutes.get(
         name: true,
         position: true,
         photoPath: true,
-        employee: { select: { id: true, dateHired: true, industry: { select: { code: true, name: true } } } },
+        employee: { select: { id: true, dateHired: true, workWeek: true, industry: { select: { code: true, name: true } } } },
       },
     });
     const employeeIds = users.map((u) => u.employee?.id).filter((x): x is string => !!x);
@@ -181,7 +181,7 @@ personnelRoutes.get(
         for (const k of daysOf(day(l.startDate)!, day(l.endDate)!)) leaveByDay.set(k, l.leaveType.name);
       }
       const days = span.map((date) =>
-        dtrDay({ date, today, now, punch: byDay.get(date) ?? null, holiday: holidayByDay.get(date) ?? null, leave: leaveByDay.get(date) ?? null, hired: day(emp.dateHired) }),
+        dtrDay({ date, today, now, punch: byDay.get(date) ?? null, holiday: holidayByDay.get(date) ?? null, leave: leaveByDay.get(date) ?? null, hired: day(emp.dateHired), workWeek: emp.workWeek }),
       );
       return {
         userId: u.id,

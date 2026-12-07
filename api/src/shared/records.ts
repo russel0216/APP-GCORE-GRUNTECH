@@ -113,7 +113,7 @@ export function daysOf(from: string, to: string): string[] {
 // ── One day of the daily time record ─────────────────────────────────────────
 
 /** What a day of the record says, in the spec's pills. */
-export type DtrStatus = 'NOT_EMPLOYED' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'OPEN' | 'ON_LEAVE' | 'REST_DAY' | 'HOLIDAY' | 'ABSENT' | 'UPCOMING';
+export type DtrStatus = 'NOT_EMPLOYED' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'OPEN' | 'ON_LEAVE' | 'REST_DAY' | 'DAY_OFF' | 'HOLIDAY' | 'ABSENT' | 'UPCOMING';
 
 export interface DtrPunch {
   timeIn: Date | null;
@@ -158,8 +158,10 @@ export function dtrDay(input: {
   leave: string | null;
   /** The hire date: an empty day before it is no absence. */
   hired?: string | null;
+  /** Monday to Friday: Saturday is a day off, never an absence (payroll push 3). */
+  workWeek?: 'MON_SAT' | 'MON_FRI' | null;
 }): DtrDay {
-  const { date, today, now, punch, holiday, leave, hired } = input;
+  const { date, today, now, punch, holiday, leave, hired, workWeek } = input;
   const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
   const base = {
     date,
@@ -185,6 +187,7 @@ export function dtrDay(input: {
   if (punch?.status === 'ON_LEAVE' || leave) return { ...base, status: 'ON_LEAVE' };
   if (holiday) return { ...base, status: 'HOLIDAY' };
   if (dow === 0 || punch?.status === 'REST_DAY') return { ...base, status: 'REST_DAY' };
+  if (dow === 6 && workWeek === 'MON_FRI') return { ...base, status: 'DAY_OFF' };
   if (date >= today) return { ...base, status: 'UPCOMING' };
   return { ...base, status: 'ABSENT' };
 }

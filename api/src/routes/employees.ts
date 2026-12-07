@@ -483,6 +483,8 @@ const employeeSchema = z.object({
     .optional(),
   /** The BIR tax status (2026-10-20) — HR's, never Edit Own's. */
   taxStatus: z.enum(TAX_STATUS_CODES).optional().nullable(),
+  /** Monday to Saturday, or Monday to Friday (payroll push 3) — HR's. */
+  workWeek: z.enum(['MON_SAT', 'MON_FRI']).optional(),
   isActive: z.boolean().default(true),
   notes: z.string().optional().nullable(),
 });
@@ -703,6 +705,7 @@ employeeRoutes.post(
           emergencyContactName: body.emergencyContactName || null,
           emergencyContactPhone: body.emergencyContactPhone || null,
           taxStatus: body.taxStatus || null,
+          ...(body.workWeek ? { workWeek: body.workWeek } : {}),
           isActive: body.isActive,
           notes: body.notes || null,
           ...rateData(body, maySetRates),
@@ -934,6 +937,7 @@ employeeRoutes.patch(
       data.industryId = await teamId(prisma, body.industryId);
     }
     if (body.employmentType !== undefined) data.employmentType = body.employmentType;
+    if (body.workWeek !== undefined) data.workWeek = body.workWeek;
     if (body.isActive !== undefined) data.isActive = body.isActive;
     for (const f of [
       'dateHired',

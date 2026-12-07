@@ -302,13 +302,28 @@ export function payrollSettingsProblem(s: PayrollSettings): string | null {
 
 // ── The payslip (push 2) ─────────────────────────────────────────────────────
 
-/** What a calendar day is, for pay: an ordinary day, the rest day (Sunday), or a holiday on either. */
-export type PayDayKind = 'WORKDAY' | 'REST' | 'SPECIAL' | 'SPECIAL_REST' | 'REGULAR' | 'REGULAR_REST';
+/**
+ * What a calendar day is, for pay: an ordinary day, the rest day (Sunday), a
+ * holiday on either, or — on a Monday-to-Friday week — the DAY OFF
+ * (Saturday, push 3): no absence, no basic pay, its filed hours overtime.
+ */
+export type PayDayKind = 'WORKDAY' | 'DAY_OFF' | 'REST' | 'SPECIAL' | 'SPECIAL_REST' | 'REGULAR' | 'REGULAR_REST';
 
-export function payDayKind(isRestDay: boolean, holiday: 'REGULAR' | 'SPECIAL' | null): PayDayKind {
+/** A holiday on the day off reads as a holiday on a workday. */
+export function payDayKind(isRestDay: boolean, holiday: 'REGULAR' | 'SPECIAL' | null, isDayOff = false): PayDayKind {
   if (holiday === 'REGULAR') return isRestDay ? 'REGULAR_REST' : 'REGULAR';
   if (holiday === 'SPECIAL') return isRestDay ? 'SPECIAL_REST' : 'SPECIAL';
-  return isRestDay ? 'REST' : 'WORKDAY';
+  if (isRestDay) return 'REST';
+  return isDayOff ? 'DAY_OFF' : 'WORKDAY';
+}
+
+export const WORK_WEEKS = ['MON_SAT', 'MON_FRI'] as const;
+export type WorkWeek = (typeof WORK_WEEKS)[number];
+
+/** The day's kind for a person's work week: Sunday is the rest day, Saturday a day off on Monday to Friday. */
+export function payDayKindOn(date: string, holiday: 'REGULAR' | 'SPECIAL' | null, week: WorkWeek | null | undefined): PayDayKind {
+  const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return payDayKind(dow === 0, holiday, dow === 6 && week === 'MON_FRI');
 }
 
 /** One day of a person's cutoff, as the records say it. */
@@ -378,6 +393,8 @@ export interface PayslipFigures {
   absentDays: number;
   holidayDays: number;
   restDaysWorked: number;
+  /** Saturdays worked on a Monday-to-Friday week. */
+  dayOffDaysWorked: number;
   overtimeHours: number;
   lateMinutes: number;
   undertimeMinutes: number;
@@ -412,7 +429,7 @@ export function dayRateOf(kind: PayDayKind, p: PayrollSettings['premiums']): num
   }
 }
 
-const PREMIUM_LABEL: Record<Exclude<PayDayKind, 'WORKDAY'>, string> = {
+const PREMIUM_LABEL: Record<Exclude<PayDayKind, 'WORKDAY' | 'DAY_OFF'>, string> = {
   REST: 'Rest day worked',
   SPECIAL: 'Special day worked — premium',
   SPECIAL_REST: 'Special day on the rest day, worked',
@@ -478,18 +495,24 @@ export function computePayslip(input: PayslipInput): PayslipFigures | null {
   let undertime = 0;
   let night = 0;
   let otOrdinaryHours = 0;
+  let otDayOffHours = 0;
+  let dayOffWorked = 0;
   const otPremium = new Map<number, number>(); // factor → hours
-  const premiumHours = new Map<Exclude<PayDayKind, 'WORKDAY'>, number>();
+  const premiumHours = new Map<Exclude<PayDayKind, 'WORKDAY' | 'DAY_OFF'>, number>();
 
   for (const d of input.days) {
     if (!d.employed) continue;
     const worked = d.workedMinutes > 0;
     const regMinutes = Math.min(d.workedMinutes, dayMinutes);
     const ordinaryDay = d.kind === 'WORKDAY' || d.kind === 'SPECIAL' || d.kind === 'REGULAR';
-    if (worked) {
+    if (worked && d.kind === 'DAY_OFF') {
+      // Outside the week: no basic, no premium, no late — its filed hours are overtime.
+      dayOffWorked += 1;
+      night += d.nightMinutes;
+    } else if (worked) {
       if (ordinaryDay) daysWorked += 1;
       else restWorked += 1;
-      if (d.kind !== 'WORKDAY') premiumHours.set(d.kind, (premiumHours.get(d.kind) ?? 0) + regMinutes / 60);
+      if (d.kind !== 'WORKDAY' && d.kind !== 'DAY_OFF') premiumHours.set(d.kind, (premiumHours.get(d.kind) ?? 0) + regMinutes / 60);
       if (ordinaryDay && s.deductLateUndertime) {
         late += d.lateMinutes;
         undertime += d.undertimeMinutes;
@@ -505,6 +528,7 @@ export function computePayslip(input: PayslipInput): PayslipFigures | null {
     }
     if (d.overtimeHours > 0) {
       if (d.kind === 'WORKDAY') otOrdinaryHours += d.overtimeHours;
+      else if (d.kind === 'DAY_OFF') otDayOffHours += d.overtimeHours;
       else {
         const f = dayRateOf(d.kind, p) * p.overtimeOnPremium;
         otPremium.set(f, (otPremium.get(f) ?? 0) + d.overtimeHours);
@@ -542,6 +566,7 @@ export function computePayslip(input: PayslipInput): PayslipFigures | null {
     earn(`PREMIUM_${kind}`, PREMIUM_LABEL[kind], cents(hours), 'hour', hourly * factor, hours * hourly * factor);
   }
   earn('OT', 'Overtime', cents(otOrdinaryHours), 'hour', hourly * p.overtime, otOrdinaryHours * hourly * p.overtime);
+  earn('OT_DAY_OFF', 'Overtime on the day off (Saturday)', cents(otDayOffHours), 'hour', hourly * p.overtime, otDayOffHours * hourly * p.overtime);
   for (const [f, hours] of [...otPremium.entries()].sort((a, b) => a[0] - b[0])) {
     earn(`OT_${Math.round(f * 1000)}`, `Overtime on a rest day or holiday (${Math.round(f * 1000) / 10}%)`, cents(hours), 'hour', hourly * f, hours * hourly * f);
   }
@@ -598,7 +623,8 @@ export function computePayslip(input: PayslipInput): PayslipFigures | null {
     absentDays: absent,
     holidayDays: holidayUnworked,
     restDaysWorked: restWorked,
-    overtimeHours: cents(otOrdinaryHours + [...otPremium.values()].reduce((t, h) => t + h, 0)),
+    overtimeHours: cents(otOrdinaryHours + otDayOffHours + [...otPremium.values()].reduce((t, h) => t + h, 0)),
+    dayOffDaysWorked: dayOffWorked,
     lateMinutes: late,
     undertimeMinutes: undertime,
     basicPay: cents(basic),
@@ -628,4 +654,113 @@ export function summarisePayslip<T extends object>(
     deductions,
     netPay: cents(gross - deductions),
   };
+}
+
+// ── HR's overrides (push 3) ──────────────────────────────────────────────────
+
+/** A line as it is PAID: what the rules gave, and HR's override with its reason. */
+export interface PaidLine extends PayLine {
+  computedAmount: number;
+  overridden: boolean;
+  overrideReason: string | null;
+}
+
+/** An adjustment HR adds by hand (a refund, a cash advance deduction …): its code starts so. */
+export const MANUAL_PREFIX = 'ADJ_';
+
+/**
+ * The lines after HR's overrides, settled: the withholding tax is worked out
+ * again on the taxable pay that is now PAID (unless HR overrode the tax line
+ * itself — then its rule figure is refreshed beside it), and the totals read
+ * off the lines. Contributions stay as the rules gave them: they read the
+ * month's basic, not this payslip's adjustments.
+ */
+export function settleLines<T extends object>(
+  lines: PaidLine[],
+  taxTable: TaxBracket[],
+  facts: T,
+): ReturnType<typeof summarisePayslip<T>> & { lines: PaidLine[] } {
+  const contributions = cents(lines.filter((l) => l.kind === 'CONTRIBUTION').reduce((t, l) => t + l.amount, 0));
+  const taxableEarnings = lines.filter((l) => l.kind === 'EARNING' && l.taxable).reduce((t, l) => t + l.amount, 0);
+  const tax = withholdingTax(Math.max(0, cents(taxableEarnings - contributions)), taxTable);
+  let out = lines.map((l) => ({ ...l }));
+  const at = out.findIndex((l) => l.kind === 'TAX' && l.code === 'TAX');
+  if (at >= 0) {
+    const t = out[at];
+    if (t.overridden) t.computedAmount = tax;
+    else if (tax) t.amount = t.computedAmount = tax;
+    else out = out.filter((_, i) => i !== at);
+  } else if (tax) {
+    out.push({ kind: 'TAX', code: 'TAX', label: 'Withholding tax', quantity: null, unit: null, rate: null, amount: tax, taxable: false, computedAmount: tax, overridden: false, overrideReason: null });
+  }
+  out.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
+  return summarisePayslip(out, facts) as ReturnType<typeof summarisePayslip<T>> & { lines: PaidLine[] };
+}
+
+// ── The register (push 3) ────────────────────────────────────────────────────
+
+/** The register's money columns, in order — what a payslip's lines add up to. */
+export const REGISTER_COLUMNS = [
+  { key: 'basic', label: 'Basic pay' },
+  { key: 'lateUndertime', label: 'Late & undertime' },
+  { key: 'overtime', label: 'Overtime & premiums' },
+  { key: 'allowances', label: 'Allowances' },
+  { key: 'adjustments', label: 'Adjustments' },
+  { key: 'gross', label: 'Gross pay' },
+  { key: 'sss', label: 'SSS' },
+  { key: 'philhealth', label: 'PhilHealth' },
+  { key: 'pagibig', label: 'Pag-IBIG' },
+  { key: 'tax', label: 'Withholding tax' },
+  { key: 'otherDeductions', label: 'Other deductions' },
+  { key: 'net', label: 'Net pay' },
+  { key: 'employer', label: 'Employer share' },
+] as const;
+export type RegisterKey = (typeof REGISTER_COLUMNS)[number]['key'];
+export type RegisterFigures = Record<RegisterKey, number>;
+
+const BASIC_CODES = new Set(['BASIC', 'PAID_LEAVE', 'HOLIDAY_PAY', 'UNPAID_LEAVE', 'ABSENCES']);
+
+/** Which register column a line counts in. */
+export function registerColumn(l: Pick<PayLine, 'kind' | 'code'>): RegisterKey {
+  switch (l.kind) {
+    case 'EARNING':
+      if (BASIC_CODES.has(l.code)) return 'basic';
+      if (l.code === 'LATE' || l.code === 'UNDERTIME') return 'lateUndertime';
+      if (l.code.startsWith('OT') || l.code.startsWith('PREMIUM_') || l.code === 'NIGHT_DIFF') return 'overtime';
+      if (l.code.startsWith('ALLOW_')) return 'allowances';
+      return 'adjustments';
+    case 'CONTRIBUTION':
+      return l.code === 'SSS' ? 'sss' : l.code === 'PHILHEALTH' ? 'philhealth' : l.code === 'PAGIBIG' ? 'pagibig' : 'otherDeductions';
+    case 'TAX':
+      return 'tax';
+    case 'EMPLOYER':
+      return 'employer';
+    default:
+      return 'otherDeductions';
+  }
+}
+
+export const emptyRegister = (): RegisterFigures =>
+  Object.fromEntries(REGISTER_COLUMNS.map((c) => [c.key, 0])) as RegisterFigures;
+
+/**
+ * One payslip as a register row: its lines added up by column — gross the
+ * earnings, net gross less the employee's deductions, the employer's share
+ * apart. A row's gross and net are its payslip's own, to the centavo.
+ */
+export function registerRow(lines: Pick<PayLine, 'kind' | 'code' | 'amount'>[]): RegisterFigures {
+  const r = emptyRegister();
+  for (const l of lines) r[registerColumn(l)] += l.amount;
+  r.gross = r.basic + r.lateUndertime + r.overtime + r.allowances + r.adjustments;
+  r.net = r.gross - r.sss - r.philhealth - r.pagibig - r.tax - r.otherDeductions;
+  for (const c of REGISTER_COLUMNS) r[c.key] = cents(r[c.key]);
+  return r;
+}
+
+/** Rows added up, column by column. */
+export function addRegister(rows: RegisterFigures[]): RegisterFigures {
+  const t = emptyRegister();
+  for (const r of rows) for (const c of REGISTER_COLUMNS) t[c.key] += r[c.key];
+  for (const c of REGISTER_COLUMNS) t[c.key] = cents(t[c.key]);
+  return t;
 }

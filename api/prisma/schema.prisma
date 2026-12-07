@@ -961,6 +961,14 @@ enum PayBasis {
   MONTHLY
 }
 
+/// The days a person works (payroll push 3, 2026-12-07): Monday to Saturday,
+/// or Monday to Friday — whose Saturday is a DAY OFF (no absence; hours on it
+/// are overtime). Sunday is the rest day either way.
+enum WorkWeek {
+  MON_SAT
+  MON_FRI
+}
+
 enum EmploymentType {
   REGULAR
   PROBATIONARY
@@ -1042,6 +1050,8 @@ model Employee {
   /// The BIR tax status code (2026-10-20, the Records module): S, S1–S4,
   /// M, M1–M4 or Z — `TAX_STATUSES` in shared/records.ts. Set by HR.
   taxStatus        String?
+  /// Monday to Saturday, or Monday to Friday (payroll push 3) — HR's.
+  workWeek         WorkWeek            @default(MON_SAT)
   /// Payroll (2026-12-03): how the person is paid and the monthly salary of a
   /// monthly-rated one — pay data, behind the Pay Rates rights like the rest.
   payBasis         PayBasis?

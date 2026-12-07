@@ -18,7 +18,7 @@ import { MemosReceived } from './Memos';
  * which only ever answers for the caller.
  */
 
-type DtrStatus = 'NOT_EMPLOYED' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'OPEN' | 'ON_LEAVE' | 'REST_DAY' | 'HOLIDAY' | 'ABSENT' | 'UPCOMING';
+type DtrStatus = 'NOT_EMPLOYED' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'OPEN' | 'ON_LEAVE' | 'REST_DAY' | 'DAY_OFF' | 'HOLIDAY' | 'ABSENT' | 'UPCOMING';
 interface DtrDay {
   date: string;
   weekday: string;
@@ -117,6 +117,7 @@ const DTR_LABEL: Record<DtrStatus, string> = {
   OPEN: 'In progress',
   ON_LEAVE: 'On leave',
   REST_DAY: 'Rest day',
+  DAY_OFF: 'Day off',
   HOLIDAY: 'Holiday',
   ABSENT: 'Absent',
   UPCOMING: 'Upcoming',
@@ -129,6 +130,7 @@ const DTR_TONES: Record<string, Tone> = {
   OPEN: 'info',
   ON_LEAVE: 'info',
   REST_DAY: '',
+  DAY_OFF: '',
   HOLIDAY: 'info',
   ABSENT: 'danger',
   UPCOMING: '',

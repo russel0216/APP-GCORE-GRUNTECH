@@ -81,6 +81,7 @@ interface EmployeeRow {
   employmentType: string;
   /** The BIR tax status code (2026-10-20) — S, S1–S4, M, M1–M4, Z. */
   taxStatus?: string | null;
+  workWeek?: 'MON_SAT' | 'MON_FRI';
   dateHired: string | null;
   dateRegularized: string | null;
   /** When probation or training is due to end — the evaluation clock. */
@@ -644,6 +645,7 @@ function EmployeeForm({
     extraPositionIds: (employee?.extraPositions ?? []).map((x) => x.position.id),
     employmentType: employee?.employmentType ?? prefill?.employmentType ?? 'REGULAR',
     taxStatus: employee?.taxStatus ?? '',
+    workWeek: (employee?.workWeek ?? 'MON_SAT') as 'MON_SAT' | 'MON_FRI',
     dateHired: employee?.dateHired?.slice(0, 10) ?? prefill?.dateHired ?? '',
     dateRegularized: employee?.dateRegularized?.slice(0, 10) ?? '',
     periodEndDate: employee?.periodEndDate?.slice(0, 10) ?? prefill?.periodEndDate ?? '',
@@ -838,6 +840,8 @@ function EmployeeForm({
       // HR's alone, so sent only when it changed — a save of one's own contact
       // details never carries it.
       if ((form.taxStatus || null) !== (employee?.taxStatus ?? null)) payload.taxStatus = form.taxStatus || null;
+      // HR's too, and sent the same way (payroll push 3).
+      if (form.workWeek !== (employee?.workWeek ?? 'MON_SAT')) payload.workWeek = form.workWeek;
 
       if (setRates) {
         payload.dailyRate = form.dailyRate === '' ? null : Number(form.dailyRate);
@@ -1155,6 +1159,12 @@ function EmployeeForm({
                     {t.label}
                   </option>
                 ))}
+              </select>
+            </Field>
+            <Field label="Work week" hint="Monday to Friday makes Saturday a day off: no absence, and hours worked on it are overtime">
+              <select value={form.workWeek} onChange={(e) => setForm({ ...form, workWeek: e.target.value as 'MON_SAT' | 'MON_FRI' })}>
+                <option value="MON_SAT">Monday to Saturday</option>
+                <option value="MON_FRI">Monday to Friday</option>
               </select>
             </Field>
             <Field label="Tax status" hint="The BIR code on the 201 file">

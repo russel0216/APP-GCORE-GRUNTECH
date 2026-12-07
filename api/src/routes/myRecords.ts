@@ -49,7 +49,7 @@ myRecordsRoutes.get(
   requireAny('ghr.my_records.view_own', 'ghr.clock.view_own'),
   handler(async (req, res) => {
     const me = currentUser(req);
-    const employee = await prisma.employee.findUnique({ where: { userId: me.id }, select: { id: true, dateHired: true } });
+    const employee = await prisma.employee.findUnique({ where: { userId: me.id }, select: { id: true, dateHired: true, workWeek: true } });
     if (!employee) {
       res.json({ employee: false, rows: [] });
       return;
@@ -84,7 +84,7 @@ myRecordsRoutes.get(
     // Every day of the span (daysOf stops at a cutoff's 62).
     const span_days = Array.from({ length: span }, (_, i) => new Date(Date.parse(`${fromKey}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
     const rows = span_days
-      .map((date) => dtrDay({ date, today, now, punch: byDay.get(date) ?? null, holiday: holidayByDay.get(date) ?? null, leave: leaveByDay.get(date) ?? null, hired: day(employee.dateHired) }))
+      .map((date) => dtrDay({ date, today, now, punch: byDay.get(date) ?? null, holiday: holidayByDay.get(date) ?? null, leave: leaveByDay.get(date) ?? null, hired: day(employee.dateHired), workWeek: employee.workWeek }))
       .flatMap((d) => {
         const issues: string[] = [];
         if (d.lateMinutes > 0) issues.push('LATE');
@@ -183,7 +183,7 @@ myRecordsRoutes.get(
       for (const k of daysOf(day(l.startDate)!, day(l.endDate)!)) leaveByDay.set(k, l.leaveType.name);
     }
     const days: DtrDay[] = daysOf(cutoff.from, cutoff.to).map((date) =>
-      dtrDay({ date, today, now, punch: byDay.get(date) ?? null, holiday: holidayByDay.get(date) ?? null, leave: leaveByDay.get(date) ?? null, hired: day(employee.dateHired) }),
+      dtrDay({ date, today, now, punch: byDay.get(date) ?? null, holiday: holidayByDay.get(date) ?? null, leave: leaveByDay.get(date) ?? null, hired: day(employee.dateHired), workWeek: employee.workWeek }),
     );
     const totals = {
       present: days.filter((d) => ['PRESENT', 'LATE', 'HALF_DAY', 'OPEN'].includes(d.status)).length,

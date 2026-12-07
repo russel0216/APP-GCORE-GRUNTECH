@@ -33,11 +33,19 @@ import {
   PAYROLL_SETTINGS_KEY,
   computePayslip,
   mergePayrollSettings,
+  MANUAL_PREFIX,
+  REGISTER_COLUMNS,
+  addRegister,
   nightMinutesOf,
-  payDayKind,
+  payDayKindOn,
   payrollSettingsProblem,
+  registerRow,
+  settleLines,
   type CutoffPart,
+  type PaidLine,
   type PayDay,
+  type PayrollSettings,
+  type RegisterFigures,
 } from '../shared/payroll';
 import { payrollSettings } from '../shared/payrollAccess';
 
@@ -178,6 +186,7 @@ const PERSON_SELECT = {
   dateSeparated: true,
   isActive: true,
   payBasis: true,
+  workWeek: true,
   dailyRate: true,
   monthlyRate: true,
   industry: { select: { id: true, code: true, name: true } },
@@ -218,8 +227,8 @@ export const PAYROLL_PROBLEMS = {
   PENDING_APPEAL: 'A time appeal is still waiting',
   PENDING_LEAVE: 'A leave is still waiting',
   PENDING_OT: 'Overtime is still waiting',
-  UNFILED_OT: 'Clock hours past the day with no overtime filed',
-  PREMIUM_DAY: 'Worked a rest day or a holiday',
+  UNFILED_OT: 'Clock hours past the day, or on the day off, with no overtime filed',
+  PREMIUM_DAY: 'Worked a rest day, a day off or a holiday',
 } as const;
 export type PayrollProblem = keyof typeof PAYROLL_PROBLEMS;
 /** Worth a look, nothing to fix; every other problem wants fixing at its source first. */
@@ -272,8 +281,7 @@ async function loadFacts(c: Cutoff, people: Person[]): Promise<Map<string, Perso
     const myOt = overtime.filter((o) => o.employeeId === p.id);
     for (const a of appeals.filter((x) => x.employeeId === p.id)) flag('PENDING_APPEAL', key(a.date));
     const days: PayDay[] = daysOf(c.from, c.to).map((date) => {
-      const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
-      const kind = payDayKind(dow === 0, holidayOf.get(date) ?? null);
+      const kind = payDayKindOn(date, holidayOf.get(date) ?? null, p.workWeek);
       const row = rows.get(date);
       let worked = row?.workedMinutes ?? 0;
       let night = 0;
@@ -289,7 +297,8 @@ async function loadFacts(c: Cutoff, people: Person[]): Promise<Map<string, Perso
       const ot = myOt.filter((o) => key(o.date) === date);
       if (ot.some((o) => o.stage !== 'APPROVED')) flag('PENDING_OT', date);
       const otHours = ot.filter((o) => o.stage === 'APPROVED').reduce((t, o) => t + Number(o.actualHours ?? 0), 0);
-      if (worked > dayMinutes + 30 && !ot.length) flag('UNFILED_OT', date);
+      // On the day off every hour is overtime, so any real work wants a filing.
+      if (worked > (kind === 'DAY_OFF' ? 30 : dayMinutes + 30) && !ot.length) flag('UNFILED_OT', date);
       if (worked > 0 && kind !== 'WORKDAY') flag('PREMIUM_DAY', date);
       return {
         date,
@@ -615,6 +624,63 @@ payrollRoutes.post(
   }),
 );
 
+/** The withholding table of the cutoff's part. */
+const taxTableOf = (settings: PayrollSettings, part: CutoffPart) => (part === 'MONTH' ? settings.tax.monthly : settings.tax.semiMonthly);
+
+type StoredLine = Prisma.PayslipLineGetPayload<object>;
+
+/** A stored line, as the rules' shape. */
+function storedLine(l: StoredLine): PaidLine {
+  return {
+    kind: l.kind,
+    code: l.code,
+    label: l.label,
+    quantity: l.quantity == null ? null : Number(l.quantity),
+    unit: l.unit,
+    rate: l.rate == null ? null : Number(l.rate),
+    amount: Number(l.amount),
+    computedAmount: Number(l.computedAmount),
+    overridden: l.overridden,
+    overrideReason: l.overrideReason,
+    taxable: l.taxable,
+  };
+}
+
+/** A payslip's lines replaced whole, in order. */
+async function writeLines(tx: Prisma.TransactionClient, payslipId: string, lines: PaidLine[]) {
+  await tx.payslipLine.deleteMany({ where: { payslipId } });
+  await tx.payslipLine.createMany({
+    data: lines.map((l, i) => ({
+      payslipId,
+      kind: l.kind,
+      code: l.code,
+      label: l.label,
+      quantity: l.quantity,
+      unit: l.unit,
+      rate: l.rate == null ? null : Math.round(l.rate * 10000) / 10000,
+      amount: l.amount,
+      computedAmount: l.computedAmount,
+      overridden: l.overridden,
+      overrideReason: l.overrideReason,
+      taxable: l.taxable,
+      sortOrder: i,
+    })),
+  });
+}
+
+/** The payslip's stored totals, from its settled lines. */
+function totalsOf(t: { grossPay: number; taxableIncome: number; contributions: number; employerShare: number; withholdingTax: number; deductions: number; netPay: number }) {
+  return {
+    grossPay: t.grossPay,
+    taxableIncome: t.taxableIncome,
+    contributions: t.contributions,
+    employerShare: t.employerShare,
+    withholdingTax: t.withholdingTax,
+    deductions: t.deductions,
+    netPay: t.netPay,
+  };
+}
+
 /**
  * Generates the payslips of the people included (all, or those named): the
  * records read again, the rules applied, the figures SNAPSHOTTED. A line HR
@@ -669,29 +735,16 @@ payrollRoutes.post(
         skipped.push({ name: nameOf(e), why: PAYROLL_PROBLEMS.NO_RATE });
         continue;
       }
-      const kept = new Map(slip.lines.map((l) => [l.code, l]));
+      // A computed line HR overrode keeps its amount; a line HR added by hand stays.
+      const kept = new Map(slip.lines.filter((l) => !l.code.startsWith(MANUAL_PREFIX)).map((l) => [l.code, l]));
+      const paid: PaidLine[] = figures.lines.map((l) => {
+        const over = kept.get(l.code);
+        return { ...l, computedAmount: l.amount, amount: over ? Number(over.amount) : l.amount, overridden: !!over, overrideReason: over?.overrideReason ?? null };
+      });
+      for (const l of slip.lines.filter((x) => x.code.startsWith(MANUAL_PREFIX))) paid.push(storedLine(l));
+      const settled = settleLines(paid, taxTableOf(settings, part), figures);
       await prisma.$transaction(async (tx) => {
-        await tx.payslipLine.deleteMany({ where: { payslipId: slip.id } });
-        await tx.payslipLine.createMany({
-          data: figures.lines.map((l, i) => {
-            const over = kept.get(l.code);
-            return {
-              payslipId: slip.id,
-              kind: l.kind,
-              code: l.code,
-              label: l.label,
-              quantity: l.quantity,
-              unit: l.unit,
-              rate: l.rate == null ? null : Math.round(l.rate * 10000) / 10000,
-              amount: over ? over.amount : l.amount,
-              computedAmount: l.amount,
-              overridden: !!over,
-              overrideReason: over?.overrideReason ?? null,
-              taxable: l.taxable,
-              sortOrder: i,
-            };
-          }),
-        });
+        await writeLines(tx, slip.id, settled.lines);
         await tx.payslip.update({
           where: { id: slip.id },
           data: {
@@ -710,13 +763,7 @@ payrollRoutes.post(
             lateMinutes: figures.lateMinutes,
             undertimeMinutes: figures.undertimeMinutes,
             basicPay: figures.basicPay,
-            grossPay: figures.grossPay,
-            taxableIncome: figures.taxableIncome,
-            contributions: figures.contributions,
-            employerShare: figures.employerShare,
-            withholdingTax: figures.withholdingTax,
-            deductions: figures.deductions,
-            netPay: figures.netPay,
+            ...totalsOf(settled),
           },
         });
       });
@@ -780,6 +827,7 @@ payrollRoutes.get(
       withholdingTax: Number(slip.withholdingTax),
       deductions: Number(slip.deductions),
       netPay: Number(slip.netPay),
+      canEdit: run.status === 'DRAFT' && slip.included && !!slip.generatedAt && mayEdit(me, M, S, run.createdById === me.id, run.createdById),
       lines: slip.lines.map((l) => ({
         id: l.id,
         kind: l.kind,
@@ -793,8 +841,243 @@ payrollRoutes.get(
         overridden: l.overridden,
         overrideReason: l.overrideReason,
         taxable: l.taxable,
+        manual: l.code.startsWith(MANUAL_PREFIX),
       })),
     });
+  }),
+);
+
+// ══ Push 3: HR's overrides and hand-added lines, then the register ═════════
+
+/** A generated payslip of a draft run HR may change, with its person. */
+async function slipForEdit(me: ResolvedUser, runId: string, payslipId: string) {
+  const run = await runForEdit(me, runId);
+  const slip = await prisma.payslip.findFirst({
+    where: { id: payslipId, runId: run.id },
+    include: { employee: { select: { firstName: true, lastName: true, suffix: true } } },
+  });
+  if (!slip) throw notFound('Payslip not found');
+  if (!slip.included) throw badRequest(`${nameOf(slip.employee)} is left out of this run`);
+  if (!slip.generatedAt) throw badRequest('Generate the payslip first');
+  return { run, slip };
+}
+
+/**
+ * The payslip's lines settled again after a change — the tax worked out on
+ * what is now paid (`settleLines`), the totals stored — in the change's
+ * transaction.
+ */
+async function resettle(tx: Prisma.TransactionClient, run: { cutoffKey: string; periodStart: Date; periodEnd: Date }, payslipId: string) {
+  const [settings, rule] = await Promise.all([payrollSettings(), cutoffRule()]);
+  const lines = await tx.payslipLine.findMany({ where: { payslipId }, orderBy: { sortOrder: 'asc' } });
+  const settled = settleLines(lines.map(storedLine), taxTableOf(settings, partOf(cutoffOfRun(run, rule))), {});
+  await writeLines(tx, payslipId, settled.lines);
+  await tx.payslip.update({ where: { id: payslipId }, data: totalsOf(settled) });
+}
+
+const reasonText = z.string().trim().min(3, 'Say why — the payslip keeps the reason').max(500);
+
+/**
+ * Overrides a line's amount, with the reason (kept on the line and on the
+ * trail), or — `amount: null` — puts the rules' figure back. A regenerate
+ * keeps an override. The trail names the line and the reason, never a figure.
+ */
+payrollRoutes.put(
+  '/runs/:id/payslips/:payslipId/lines/:lineId',
+  requireAny(...EDIT_KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const { run, slip } = await slipForEdit(me, req.params.id, req.params.payslipId);
+    const body = parseBody(
+      z.object({ amount: z.number().min(-100_000_000).max(100_000_000).nullable(), reason: reasonText.optional().nullable() }),
+      req.body ?? {},
+    );
+    const line = await prisma.payslipLine.findFirst({ where: { id: req.params.lineId, payslipId: slip.id } });
+    if (!line) throw notFound('Line not found');
+    if (line.code.startsWith(MANUAL_PREFIX)) throw badRequest('A line added by hand is removed, not overridden — remove it and add it again');
+    if (body.amount != null) {
+      if (!body.reason) throw badRequest('Say why — the payslip keeps the reason');
+      if (line.kind !== 'EARNING' && body.amount < 0) throw badRequest('A deduction, contribution or tax is not below zero');
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.payslipLine.update({
+        where: { id: line.id },
+        data:
+          body.amount == null
+            ? { amount: line.computedAmount, overridden: false, overrideReason: null }
+            : { amount: Math.round(body.amount * 100) / 100, overridden: true, overrideReason: body.reason! },
+      });
+      await resettle(tx, run, slip.id);
+    });
+    await audit(
+      {
+        entityType: DOC,
+        entityId: run.id,
+        action: 'UPDATED',
+        summary:
+          body.amount == null
+            ? `Put the rules' figure back on "${line.label}" of ${nameOf(slip.employee)}'s payslip`
+            : `Overrode "${line.label}" on ${nameOf(slip.employee)}'s payslip — ${body.reason}`,
+      },
+      req,
+    );
+    res.json({ ok: true });
+  }),
+);
+
+/** Adds a line by hand — an adjustment paid, or a deduction (a cash advance, a loan) — with its reason. */
+payrollRoutes.post(
+  '/runs/:id/payslips/:payslipId/lines',
+  requireAny(...EDIT_KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const { run, slip } = await slipForEdit(me, req.params.id, req.params.payslipId);
+    const body = parseBody(
+      z.object({
+        kind: z.enum(['EARNING', 'DEDUCTION']),
+        label: z.string().trim().min(2, 'Name the line').max(80),
+        amount: z.number().min(-100_000_000).max(100_000_000).refine((v) => v !== 0, 'An amount of zero changes nothing'),
+        taxable: z.boolean().default(false),
+        reason: reasonText,
+      }),
+      req.body ?? {},
+    );
+    if (body.kind === 'DEDUCTION' && body.amount < 0) throw badRequest('A deduction is not below zero — add an adjustment paid instead');
+    const count = await prisma.payslipLine.count({ where: { payslipId: slip.id, code: { startsWith: MANUAL_PREFIX } } });
+    if (count >= 20) throw badRequest('Twenty lines added by hand is the most a payslip takes');
+    await prisma.$transaction(async (tx) => {
+      await tx.payslipLine.create({
+        data: {
+          payslipId: slip.id,
+          kind: body.kind,
+          code: `${MANUAL_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+          label: body.label,
+          amount: Math.round(body.amount * 100) / 100,
+          computedAmount: 0,
+          overridden: true,
+          overrideReason: body.reason,
+          taxable: body.kind === 'EARNING' && body.taxable,
+          sortOrder: 9999,
+        },
+      });
+      await resettle(tx, run, slip.id);
+    });
+    await audit({ entityType: DOC, entityId: run.id, action: 'UPDATED', summary: `Added "${body.label}" to ${nameOf(slip.employee)}'s payslip — ${body.reason}` }, req);
+    res.status(201).json({ ok: true });
+  }),
+);
+
+/** Removes a line added by hand. */
+payrollRoutes.delete(
+  '/runs/:id/payslips/:payslipId/lines/:lineId',
+  requireAny(...EDIT_KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const { run, slip } = await slipForEdit(me, req.params.id, req.params.payslipId);
+    const line = await prisma.payslipLine.findFirst({ where: { id: req.params.lineId, payslipId: slip.id } });
+    if (!line) throw notFound('Line not found');
+    if (!line.code.startsWith(MANUAL_PREFIX)) throw badRequest('Only a line added by hand is removed — put the rules’ figure back instead');
+    await prisma.$transaction(async (tx) => {
+      await tx.payslipLine.delete({ where: { id: line.id } });
+      await resettle(tx, run, slip.id);
+    });
+    await audit({ entityType: DOC, entityId: run.id, action: 'UPDATED', summary: `Removed "${line.label}" from ${nameOf(slip.employee)}'s payslip` }, req);
+    res.status(204).end();
+  }),
+);
+
+/**
+ * The run's register: every generated payslip of the people included, a row
+ * each, grouped by TEAM ("No team" last), each team's subtotal and the
+ * run's total — the employer's share apart. `registerRow()` adds a payslip's
+ * lines up by column, so a row's gross and net are its payslip's own.
+ */
+async function registerOf(runId: string) {
+  const slips = await prisma.payslip.findMany({
+    where: { runId, included: true, generatedAt: { not: null } },
+    include: { employee: { select: PERSON_SELECT }, lines: { select: { kind: true, code: true, amount: true, overridden: true } } },
+    orderBy: [{ employee: { lastName: 'asc' } }, { employee: { firstName: 'asc' } }],
+  });
+  const groups = new Map<string, { team: { id: string; code: string; name: string } | null; rows: ReturnType<typeof rowOf>[] }>();
+  function rowOf(x: (typeof slips)[number]) {
+    return {
+      payslipId: x.id,
+      employeeNo: x.employee.employeeNo,
+      name: nameOf(x.employee),
+      position: x.employee.position,
+      payBasis: x.payBasis,
+      daysWorked: Number(x.daysWorked),
+      overtimeHours: Number(x.overtimeHours),
+      overridden: x.lines.some((l) => l.overridden),
+      ...registerRow(x.lines.map((l) => ({ kind: l.kind, code: l.code, amount: Number(l.amount) }))),
+    };
+  }
+  for (const x of slips) {
+    const t = x.employee.industry;
+    const k = t?.id ?? '';
+    if (!groups.has(k)) groups.set(k, { team: t ?? null, rows: [] });
+    groups.get(k)!.rows.push(rowOf(x));
+  }
+  const ordered = [...groups.values()].sort((a, b) => (a.team ? 0 : 1) - (b.team ? 0 : 1) || (a.team?.code ?? '').localeCompare(b.team?.code ?? ''));
+  const out = ordered.map((g) => ({ team: g.team, rows: g.rows, total: addRegister(g.rows) }));
+  return { columns: REGISTER_COLUMNS, groups: out, total: addRegister(out.map((g) => g.total)), people: slips.length };
+}
+
+payrollRoutes.get(
+  '/runs/:id/register',
+  requireAny(...KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await loadRun(me, req.params.id);
+    const c = cutoffOfRun(run, await cutoffRule());
+    const reg = await registerOf(run.id);
+    // The Excel is written in the browser from this answer; asking for it is the export.
+    if (req.query.export === 'xlsx') {
+      await audit({ entityType: DOC, entityId: run.id, action: 'EXPORTED', summary: `Exported the payroll register of ${run.number} as Excel (${reg.people} payslips)` }, req);
+    }
+    res.json({ run: { id: run.id, number: run.number, status: run.status, cutoffLabel: c.label, periodStart: c.from, periodEnd: c.to }, ...reg });
+  }),
+);
+
+payrollRoutes.get(
+  '/runs/:id/register.pdf',
+  requireAny(...KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await loadRun(me, req.params.id);
+    const c = cutoffOfRun(run, await cutoffRule());
+    const reg = await registerOf(run.id);
+    const money = REGISTER_COLUMNS.map((x) => x.key);
+    const head = ['Employee', ...REGISTER_COLUMNS.map((x) => x.label)];
+    const figure = (r: RegisterFigures) => money.map((k) => peso(r[k]));
+    const rows: ({ heading: string } | (string | { title: string; body?: string })[])[] = [];
+    for (const g of reg.groups) {
+      rows.push({ heading: g.team ? `${g.team.code} — ${g.team.name}` : 'No team' });
+      for (const r of g.rows) rows.push([{ title: r.name, body: [r.employeeNo, r.position].filter(Boolean).join(' · ') }, ...figure(r)]);
+      rows.push([{ title: `Subtotal — ${g.team?.code ?? 'no team'} (${g.rows.length})` }, ...figure(g.total)]);
+    }
+    const pdf = await renderDocument({
+      title: 'Payroll Register',
+      documentNumber: run.number,
+      date: new Date(),
+      reference: `${c.label} · ${reg.people} payslip${reg.people === 1 ? '' : 's'} · ${statusLabel(run.status)}`,
+      landscape: true,
+      sections: [
+        { kind: 'table', title: 'By team', head, rows, headingSpan: head.length },
+        {
+          kind: 'totals',
+          rows: [
+            { label: 'Gross pay', value: peso(reg.total.gross) },
+            { label: 'Employee deductions', value: peso(reg.total.gross - reg.total.net) },
+            { label: "Employer's share (SSS, PhilHealth, Pag-IBIG)", value: peso(reg.total.employer) },
+            { label: 'Net pay', value: peso(reg.total.net), bold: true },
+          ],
+        },
+      ],
+      signatories: [{ role: 'Prepared by', name: run.createdBy?.name, at: run.generatedAt ?? run.createdAt }],
+    });
+    await audit({ entityType: DOC, entityId: run.id, action: 'EXPORTED', summary: `Printed the payroll register of ${run.number} (${reg.people} payslips)` }, req);
+    sendListPdf(res, pdf, 'payroll-register.pdf');
   }),
 );
 

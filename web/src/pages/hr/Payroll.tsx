@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -8,6 +8,7 @@ import { RecordHeader } from '../../components/RecordHeader';
 import { useConfirm } from '../../components/Confirm';
 import { useBackLink } from '../../components/Navigation';
 import { Stat } from '../../components/charts';
+import { NumberInput } from '../../components/NumberInput';
 
 /**
  * G-HR › Payroll › Payroll Runs (2026-12-03, push 2): a run per cutoff — the
@@ -279,6 +280,7 @@ export function PayrollRunPage() {
         amount={formatMoney(run.totals.net)}
         amountLabel="Net pay"
         confirm={confirm}
+        print={run.totals.payslips ? `/api/payroll/runs/${run.id}/register.pdf` : undefined}
         actions={
           run.canEdit ? (
             <button className="btn btn-primary" onClick={generate} disabled={busy || run.totals.included === 0}>
@@ -287,6 +289,10 @@ export function PayrollRunPage() {
           ) : null
         }
         more={[
+          run.totals.payslips > 0 && {
+            label: 'Register in Excel',
+            onSelect: () => registerExcel(run.id).catch(setError),
+          },
           run.canEdit && {
             label: 'Add people new to the cutoff',
             onSelect: async () => {
@@ -324,6 +330,8 @@ export function PayrollRunPage() {
         <Stat label="Net pay" value={formatMoney(run.totals.net)} />
         <Stat label="Employer share" value={formatMoney(run.totals.employerShare)} hint="SSS, PhilHealth, Pag-IBIG — the company’s cost" />
       </div>
+
+      {run.totals.payslips > 0 && <RegisterCard runId={run.id} stamp={run.generatedAt ?? ''} />}
 
       <div className="card">
         <div className="card-head">
@@ -480,6 +488,115 @@ export function PayrollRunPage() {
   );
 }
 
+// ── The register (push 3) ────────────────────────────────────────────────────
+
+type RegisterKey =
+  | 'basic'
+  | 'lateUndertime'
+  | 'overtime'
+  | 'allowances'
+  | 'adjustments'
+  | 'gross'
+  | 'sss'
+  | 'philhealth'
+  | 'pagibig'
+  | 'tax'
+  | 'otherDeductions'
+  | 'net'
+  | 'employer';
+type RegisterFigures = Record<RegisterKey, number>;
+interface RegisterRow extends RegisterFigures {
+  payslipId: string;
+  employeeNo: string | null;
+  name: string;
+  position: string | null;
+  daysWorked: number;
+  overtimeHours: number;
+  overridden: boolean;
+}
+interface Register {
+  run: { number: string; cutoffLabel: string };
+  columns: { key: RegisterKey; label: string }[];
+  groups: { team: { id: string; code: string; name: string } | null; rows: RegisterRow[]; total: RegisterFigures }[];
+  total: RegisterFigures;
+  people: number;
+}
+
+/** The register as an .xlsx, written in the browser: a row a person, a subtotal a team, the total. */
+async function registerExcel(runId: string) {
+  const reg = await api.get<Register>(`/payroll/runs/${runId}/register?export=xlsx`);
+  const { downloadWorkbook } = await import('../../lib/spreadsheetWrite');
+  const head = ['Team', 'Employee no.', 'Employee', 'Position', 'Days worked', 'OT hours', ...reg.columns.map((c) => c.label), 'Changed by HR'];
+  const money = (r: RegisterFigures) => reg.columns.map((c) => r[c.key]);
+  const rows: (string | number | null)[][] = [];
+  for (const g of reg.groups) {
+    const team = g.team?.code ?? 'No team';
+    for (const r of g.rows) rows.push([team, r.employeeNo, r.name, r.position, r.daysWorked, r.overtimeHours, ...money(r), r.overridden ? 'Yes' : '']);
+    rows.push([team, null, `Subtotal — ${team} (${g.rows.length})`, null, null, null, ...money(g.total), null]);
+  }
+  rows.push([null, null, `Total (${reg.people})`, null, null, null, ...money(reg.total), null]);
+  downloadWorkbook(`Payroll Register ${reg.run.number}.xlsx`, 'Register', head, rows, [8, 14, 28, 22, 10, 9, ...reg.columns.map(() => 14), 12]);
+}
+
+/** The run's figures by team — the register's subtotals. */
+function RegisterCard({ runId, stamp }: { runId: string; stamp: string }) {
+  const [reg, setReg] = useState<Register | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => {
+    api.get<Register>(`/payroll/runs/${runId}/register`).then(setReg).catch(setError);
+  }, [runId, stamp]);
+  if (error) return <ErrorBox error={error} />;
+  if (!reg) return null;
+  const deductions = (r: RegisterFigures) => r.gross - r.net;
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3 className="card-title">Summary by team</h3>
+      </div>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Team</th>
+              <th className="right">Payslips</th>
+              <th className="right">Basic pay</th>
+              <th className="right">Overtime & premiums</th>
+              <th className="right">Gross</th>
+              <th className="right">Deductions</th>
+              <th className="right">Net pay</th>
+              <th className="right">Employer share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reg.groups.map((g) => (
+              <tr key={g.team?.id ?? 'none'}>
+                <td>{g.team ? `${g.team.code} — ${g.team.name}` : 'No team'}</td>
+                <td className="right">{g.rows.length}</td>
+                <td className="right">{formatMoney(g.total.basic)}</td>
+                <td className="right">{formatMoney(g.total.overtime)}</td>
+                <td className="right">{formatMoney(g.total.gross)}</td>
+                <td className="right">{formatMoney(deductions(g.total))}</td>
+                <td className="right">{formatMoney(g.total.net)}</td>
+                <td className="right">{formatMoney(g.total.employer)}</td>
+              </tr>
+            ))}
+            <tr>
+              <th>Total</th>
+              <th className="right">{reg.people}</th>
+              <th className="right">{formatMoney(reg.total.basic)}</th>
+              <th className="right">{formatMoney(reg.total.overtime)}</th>
+              <th className="right">{formatMoney(reg.total.gross)}</th>
+              <th className="right">{formatMoney(deductions(reg.total))}</th>
+              <th className="right">{formatMoney(reg.total.net)}</th>
+              <th className="right">{formatMoney(reg.total.employer)}</th>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // ── One payslip ──────────────────────────────────────────────────────────────
 
 interface Line {
@@ -495,6 +612,7 @@ interface Line {
   overridden: boolean;
   overrideReason: string | null;
   taxable: boolean;
+  manual: boolean;
 }
 
 interface PayslipDetail {
@@ -522,18 +640,108 @@ interface PayslipDetail {
   withholdingTax: number;
   deductions: number;
   netPay: number;
+  canEdit: boolean;
   lines: Line[];
 }
 
 const UNIT: Record<string, [string, string]> = { day: ['day', 'days'], hour: ['hr', 'hrs'], min: ['min', 'min'] };
 const qty = (l: Line) => (l.quantity == null ? '' : `${l.quantity.toLocaleString('en-PH', { maximumFractionDigits: 2 })} ${l.unit ? UNIT[l.unit]?.[l.quantity === 1 ? 0 : 1] ?? l.unit : ''}`);
 
-function LineTable({ title, lines, total, totalLabel }: { title: string; lines: Line[]; total: number; totalLabel: string }) {
+/** What a change to a line sends: an override, or a line added by hand. */
+type LineEdit =
+  | { line: Line; amount: string; reason: string }
+  | { add: 'EARNING' | 'DEDUCTION'; label: string; amount: string; taxable: boolean; reason: string };
+
+function LineTable({
+  title,
+  lines,
+  total,
+  totalLabel,
+  canEdit,
+  add,
+  base,
+  onChanged,
+}: {
+  title: string;
+  lines: Line[];
+  total: number;
+  totalLabel: string;
+  canEdit?: boolean;
+  /** The kind a line added by hand on this card is. */
+  add?: 'EARNING' | 'DEDUCTION';
+  base?: string;
+  onChanged?: () => void;
+}) {
+  const confirm = useConfirm();
+  const [edit, setEdit] = useState<LineEdit | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    if (!edit || !base) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if ('line' in edit) await api.put(`${base}/lines/${edit.line.id}`, { amount: Number(edit.amount), reason: edit.reason });
+      else await api.post(`${base}/lines`, { kind: edit.add, label: edit.label, amount: Number(edit.amount), taxable: edit.taxable, reason: edit.reason });
+      setEdit(null);
+      onChanged?.();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const panel = edit && (
+    <tr>
+      <td colSpan={canEdit ? 5 : 4}>
+        <div className="stack">
+          <ErrorBox error={error} />
+          <div className="grid grid-2">
+            {'add' in edit && (
+              <Field label={edit.add === 'EARNING' ? 'Adjustment paid' : 'Deduction'} required>
+                <input value={edit.label} maxLength={80} placeholder={edit.add === 'EARNING' ? 'Salary adjustment, refund …' : 'Cash advance, loan …'} onChange={(e) => setEdit({ ...edit, label: e.target.value })} />
+              </Field>
+            )}
+            <Field label={'line' in edit ? `Amount — the rules give ${formatMoney(edit.line.computedAmount)}` : 'Amount'} required>
+              <NumberInput kind="money" value={edit.amount} onChange={(e) => setEdit({ ...edit, amount: e.target.value })} />
+            </Field>
+            <Field label="Why" required hint="Kept on the payslip">
+              <input value={edit.reason} maxLength={500} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} />
+            </Field>
+            {'add' in edit && edit.add === 'EARNING' && (
+              <Field label="Taxable">
+                <label className="row">
+                  <input type="checkbox" checked={edit.taxable} onChange={(e) => setEdit({ ...edit, taxable: e.target.checked })} /> Added to the pay the tax is worked on
+                </label>
+              </Field>
+            )}
+          </div>
+          <div className="row">
+            <button type="button" className="btn btn-sm" onClick={() => setEdit(null)} disabled={busy}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={save} disabled={busy || edit.amount === '' || edit.reason.trim().length < 3 || ('add' in edit && edit.label.trim().length < 2)}>
+              Save
+            </button>
+          </div>
+        </div>
+      </td>
+    </tr>
+  );
+
   return (
     <div className="card">
       <div className="card-head">
         <h3 className="card-title">{title}</h3>
+        {canEdit && add && !edit && (
+          <button type="button" className="btn btn-sm" onClick={() => setEdit({ add, label: '', amount: '', taxable: false, reason: '' })}>
+            + Add line
+          </button>
+        )}
       </div>
+      {confirm.bar}
       <table className="data">
         <thead>
           <tr>
@@ -541,33 +749,81 @@ function LineTable({ title, lines, total, totalLabel }: { title: string; lines: 
             <th className="right">Quantity</th>
             <th className="right">Rate</th>
             <th className="right">Amount</th>
+            {canEdit && <th aria-label="Change" />}
           </tr>
         </thead>
         <tbody>
           {lines.length === 0 && (
             <tr>
-              <td colSpan={4} className="muted">
+              <td colSpan={canEdit ? 5 : 4} className="muted">
                 None.
               </td>
             </tr>
           )}
           {lines.map((l) => (
-            <tr key={l.id}>
-              <td>
-                {l.label}
-                {l.kind === 'EARNING' && !l.taxable && <span className="muted"> · not taxable</span>}
-                {l.overridden && <div className="muted">Changed from {formatMoney(l.computedAmount)}{l.overrideReason ? ` — ${l.overrideReason}` : ''}</div>}
-              </td>
-              <td className="right">{qty(l)}</td>
-              <td className="right">{l.rate == null ? '' : formatMoney(l.rate)}</td>
-              <td className="right">{formatMoney(l.amount)}</td>
-            </tr>
+            <Fragment key={l.id}>
+              <tr>
+                <td>
+                  {l.label}
+                  {l.kind === 'EARNING' && !l.taxable && <span className="muted"> · not taxable</span>}
+                  {l.manual ? (
+                    <div className="muted">Added by hand{l.overrideReason ? ` — ${l.overrideReason}` : ''}</div>
+                  ) : (
+                    l.overridden && <div className="muted">Changed from {formatMoney(l.computedAmount)}{l.overrideReason ? ` — ${l.overrideReason}` : ''}</div>
+                  )}
+                </td>
+                <td className="right">{qty(l)}</td>
+                <td className="right">{l.rate == null ? '' : formatMoney(l.rate)}</td>
+                <td className="right">{formatMoney(l.amount)}</td>
+                {canEdit && (
+                  <td className="right">
+                    {l.manual ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          confirm.ask({
+                            title: `Remove "${l.label}"?`,
+                            body: 'The payslip is worked out again without it.',
+                            confirmLabel: 'Remove',
+                            onConfirm: async () => {
+                              await api.del(`${base}/lines/${l.id}`);
+                              onChanged?.();
+                            },
+                          })
+                        }
+                      >
+                        Remove
+                      </button>
+                    ) : l.overridden ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={async () => {
+                          await api.put(`${base}/lines/${l.id}`, { amount: null });
+                          onChanged?.();
+                        }}
+                      >
+                        Put back {formatMoney(l.computedAmount)}
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-sm" disabled={!!edit} onClick={() => setEdit({ line: l, amount: String(l.amount), reason: '' })}>
+                        Change
+                      </button>
+                    )}
+                  </td>
+                )}
+              </tr>
+              {edit && 'line' in edit && edit.line.id === l.id && panel}
+            </Fragment>
           ))}
+          {edit && 'add' in edit && panel}
           <tr>
             <th>{totalLabel}</th>
             <td />
             <td />
             <th className="right">{formatMoney(total)}</th>
+            {canEdit && <td />}
           </tr>
         </tbody>
       </table>
@@ -581,9 +837,11 @@ export function PayslipPage() {
   const [error, setError] = useState<unknown>(null);
   useBackLink(`${BASE}/${id}`, slip ? `Back to ${slip.run.number}` : 'Back to the run');
 
-  useEffect(() => {
+  const load = useCallback(() => {
     api.get<PayslipDetail>(`/payroll/runs/${id}/payslips/${payslipId}`).then(setSlip).catch(setError);
   }, [id, payslipId]);
+  useEffect(load, [load]);
+  const base = `/payroll/runs/${id}/payslips/${payslipId}`;
 
   if (error && !slip) return <ErrorBox error={error} />;
   if (!slip) return <Loading />;
@@ -646,8 +904,23 @@ export function PayslipPage() {
           </dl>
         </div>
       </div>
-      <LineTable title="Earnings" lines={of('EARNING')} total={slip.grossPay} totalLabel="Gross pay" />
-      <LineTable title="Deductions" lines={of('CONTRIBUTION', 'TAX', 'DEDUCTION')} total={slip.deductions} totalLabel="Total deductions" />
+      {slip.canEdit && (
+        <div className="alert info">
+          Change a line where the records cannot say it, with the reason. Generating again keeps what you changed and added; the withholding tax is worked out
+          again on what is paid unless you change the tax line itself.
+        </div>
+      )}
+      <LineTable title="Earnings" lines={of('EARNING')} total={slip.grossPay} totalLabel="Gross pay" canEdit={slip.canEdit} add="EARNING" base={base} onChanged={load} />
+      <LineTable
+        title="Deductions"
+        lines={of('CONTRIBUTION', 'TAX', 'DEDUCTION')}
+        total={slip.deductions}
+        totalLabel="Total deductions"
+        canEdit={slip.canEdit}
+        add="DEDUCTION"
+        base={base}
+        onChanged={load}
+      />
       <div className="card">
         <dl className="kv">
           <dt>Taxable income</dt>

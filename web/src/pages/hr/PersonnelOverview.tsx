@@ -38,7 +38,7 @@ interface PickRow {
   depth: number | null;
   onTeam: boolean;
 }
-type DtrStatus = 'NOT_EMPLOYED' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'OPEN' | 'ON_LEAVE' | 'REST_DAY' | 'HOLIDAY' | 'ABSENT' | 'UPCOMING';
+type DtrStatus = 'NOT_EMPLOYED' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'OPEN' | 'ON_LEAVE' | 'REST_DAY' | 'DAY_OFF' | 'HOLIDAY' | 'ABSENT' | 'UPCOMING';
 interface DtrDay {
   date: string;
   weekday: string;
@@ -124,6 +124,7 @@ const DTR_LABEL: Record<DtrStatus, string> = {
   OPEN: 'In progress',
   ON_LEAVE: 'On leave',
   REST_DAY: 'Rest day',
+  DAY_OFF: 'Day off',
   HOLIDAY: 'Holiday',
   ABSENT: 'Absent',
   UPCOMING: 'Upcoming',

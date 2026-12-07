@@ -107,10 +107,14 @@ import {
   nightMinutesOf,
   pagibigShare,
   payDayKind,
+  payDayKindOn,
+  registerRow,
+  settleLines,
   payrollSettingsProblem,
   philhealthShare,
   sssShare,
   withholdingTax,
+  type PaidLine,
   type PayDay,
 } from '../src/shared/payroll';
 import { PAYROLL_ROLES } from '../src/shared/payrollAccess';
@@ -6109,6 +6113,50 @@ async function main() {
     check('night hours are counted across midnight', nightMinutesOf(new Date('2026-11-02T20:00:00+08:00'), new Date('2026-11-03T02:00:00+08:00'), '22:00', '06:00') === 240);
     check('a day shift has no night hours', nightMinutesOf(new Date('2026-11-02T08:00:00+08:00'), new Date('2026-11-02T17:00:00+08:00'), '22:00', '06:00') === 0);
 
+    // ── Push 3 (2026-12-07): the work week, HR's overrides, the register ──
+    check(
+      'a Monday-to-Friday week makes Saturday a day off; a holiday on it is still a holiday; Sunday is the rest day either way',
+      payDayKindOn('2026-11-21', null, 'MON_FRI') === 'DAY_OFF' &&
+        payDayKindOn('2026-11-21', null, 'MON_SAT') === 'WORKDAY' &&
+        payDayKindOn('2026-11-21', 'SPECIAL', 'MON_FRI') === 'SPECIAL' &&
+        payDayKindOn('2026-11-22', null, 'MON_FRI') === 'REST',
+    );
+    const off = computePayslip({
+      basis: 'DAILY',
+      dailyRate: 755,
+      monthlyRate: null,
+      allowances: [],
+      hoursPerDay: 8,
+      settings: d,
+      part: 'FIRST',
+      firstHalfBasic: null,
+      days: [
+        day('2026-11-20', 'WORKDAY', { workedMinutes: 480 }),
+        day('2026-11-21', 'DAY_OFF', { workedMinutes: 480, overtimeHours: 8 }),
+        day('2026-11-28', 'DAY_OFF'),
+      ],
+    })!;
+    check('a Saturday off worked pays its filed hours as overtime: 8 × 94.375 × 125% = 943.75', off.lines.find((l) => l.code === 'OT_DAY_OFF')?.amount === 943.75);
+    check('a Saturday off is no day of basic pay and, unworked, no absence', off.daysWorked === 1 && off.absentDays === 0 && off.lines.find((l) => l.code === 'BASIC')?.amount === 755);
+    const monthlyOff = computePayslip({ basis: 'MONTHLY', dailyRate: null, monthlyRate: 22000, allowances: [], hoursPerDay: 8, settings: d, part: 'FIRST', firstHalfBasic: null, days: [day('2026-11-28', 'DAY_OFF')] })!;
+    check('a monthly-paid person’s Saturday off is not an absence', monthlyOff.absentDays === 0 && !monthlyOff.lines.some((l) => l.code === 'ABSENCES'));
+    const paid = (lines: typeof a.lines): PaidLine[] => lines.map((l) => ({ ...l, computedAmount: l.amount, overridden: false, overrideReason: null }));
+    const raised = settleLines(
+      paid(a.lines).map((l) => (l.code === 'BASIC' ? { ...l, amount: 12000, overridden: true, overrideReason: 'Back pay' } : l)),
+      d.tax.semiMonthly,
+      {},
+    );
+    check('an earning HR changes moves the gross, and the tax is worked out again on what is paid: 15% over 10,417 of 13,196.26 = 416.89', raised.grossPay === 14196.26 && raised.withholdingTax === 416.89 && raised.netPay === 13779.37, JSON.stringify([raised.grossPay, raised.withholdingTax, raised.netPay]));
+    const taxKept = settleLines(
+      paid(a.lines).map((l) => (l.code === 'BASIC' ? { ...l, amount: 12000, overridden: true, overrideReason: 'Back pay' } : l.code === 'TAX' ? { ...l, amount: 300, overridden: true, overrideReason: 'BIR ruling' } : l)),
+      d.tax.semiMonthly,
+      {},
+    );
+    const kt = taxKept.lines.find((l) => l.code === 'TAX')!;
+    check('a tax line HR overrode is kept, its rule figure refreshed beside it', kt.amount === 300 && kt.computedAmount === 416.89 && taxKept.withholdingTax === 300);
+    const r = registerRow(b.lines);
+    check('a register row adds a payslip up to its own gross, net and employer share', r.gross === b.grossPay && r.net === b.netPay && r.employer === b.employerShare && r.basic === 7700 && r.sss === 725);
+
     if (await apiReachable()) {
       const runRole = await makeRole('zzhr_payroll_runs', `${TAG} Payroll runs`, [
         'ghr.payroll_runs.view_all',
@@ -6127,7 +6175,7 @@ async function main() {
       const stale = await prisma.payrollRun.findFirst({ where: { cutoffKey: CUT, status: { not: 'CANCELLED' } } });
       if (stale) await prisma.payrollRun.delete({ where: { id: stale.id } });
       const daily = await prisma.employee.create({
-        data: { employeeNo: `${TAG}-PAY2`, firstName: `${TAG} Daily`, lastName: 'Paid', dateHired: new Date('2020-01-06T00:00:00Z'), payBasis: 'DAILY', dailyRate: 800 },
+        data: { employeeNo: `${TAG}-PAY2`, firstName: `${TAG} Daily`, lastName: 'Paid', dateHired: new Date('2020-01-06T00:00:00Z'), payBasis: 'DAILY', dailyRate: 800, workWeek: 'MON_FRI' },
       });
       const norate = await prisma.employee.create({ data: { employeeNo: `${TAG}-PAY3`, firstName: `${TAG} No`, lastName: 'Rate', dateHired: new Date('2020-01-06T00:00:00Z') } });
       const at = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00+08:00`);
@@ -6139,6 +6187,8 @@ async function main() {
           { employeeId: daily.id, date: new Date('2020-03-18T00:00:00Z'), timeIn: at('2020-03-18', '06:00'), timeOut: at('2020-03-18', '21:00'), workedMinutes: 840 },
           { employeeId: daily.id, date: new Date('2020-03-19T00:00:00Z'), timeIn: at('2020-03-19', '08:00'), workedMinutes: 0 },
           { employeeId: daily.id, date: new Date('2020-03-22T00:00:00Z'), timeIn: at('2020-03-22', '08:00'), timeOut: at('2020-03-22', '17:00'), workedMinutes: 480 },
+          // Sat 21 March, a day off on a Monday-to-Friday week, worked with nothing filed.
+          { employeeId: daily.id, date: new Date('2020-03-21T00:00:00Z'), timeIn: at('2020-03-21', '08:00'), timeOut: at('2020-03-21', '13:00'), workedMinutes: 300 },
         ],
       });
       check('Payroll Runs are closed to someone without their right', (await api(oT, 'GET', '/payroll/runs')).status === 403);
@@ -6162,6 +6212,7 @@ async function main() {
       check('the checking finds the missing clock-out', codes(me).has('OPEN_DAY') && me!.problems.find((x) => x.code === 'OPEN_DAY')!.dates.includes('2020-03-19'));
       check('the checking finds clock hours past the day with no overtime filed', codes(me).has('UNFILED_OT'));
       check('the checking finds the day over 14 hours', codes(me).has('LONG_DAY'));
+      check('the checking finds the Saturday off worked with no overtime filed', me!.problems.find((x) => x.code === 'UNFILED_OT')?.dates.includes('2020-03-21') === true);
       check('the checking notes the Sunday worked', codes(me).has('PREMIUM_DAY'));
       check('the checking finds no pay rate', codes(nr).has('NO_RATE'));
       check('only the run’s own people get a payslip page', (await api(pT, 'GET', `/payroll/runs/${runId}/payslips/nope`)).status === 404);
@@ -6180,6 +6231,43 @@ async function main() {
       check('the Sunday is paid at 130%, unfiled hours are not', slip.restDaysWorked === 1 && slip.lines.find((l) => l.code === 'PREMIUM_REST')?.amount === 1040 && !slip.lines.some((l) => l.code === 'OT'));
       check('a daily-paid person’s absence pays nothing and costs nothing', !slip.lines.some((l) => l.code === 'ABSENCES') && slip.absentDays > 0);
       check('the second cutoff takes contributions on a month estimated from it', slip.lines.some((l) => l.code === 'SSS') && slip.lines.some((l) => l.code === 'SSS_ER'));
+      check('the Saturday off worked, unfiled, pays nothing — not a day of basic pay', !slip.lines.some((l) => l.code === 'OT_DAY_OFF'));
+
+      // Push 3: HR's overrides, a line added by hand, the register.
+      type SlipBody = { grossPay: number; netPay: number; deductions: number; canEdit: boolean; lines: { id: string; code: string; amount: number; computedAmount: number; overridden: boolean; overrideReason: string | null; manual: boolean }[] };
+      const slipPath = `/payroll/runs/${runId}/payslips/${me!.payslipId}`;
+      const read = async () => (await api(pT, 'GET', slipPath)).body as SlipBody;
+      const s0 = await read();
+      const basic = s0.lines.find((l) => l.code === 'BASIC')!;
+      check('a generated payslip of a draft run may be changed by its preparer', s0.canEdit === true);
+      check('an override with no reason is refused', (await api(pT, 'PUT', `${slipPath}/lines/${basic.id}`, { amount: 2600 })).status === 400);
+      check('HR overrides a line with the reason', (await api(pT, 'PUT', `${slipPath}/lines/${basic.id}`, { amount: 2600, reason: 'Thursday was worked — the clock-out came by paper' })).status === 200);
+      const s1 = await read();
+      const b1 = s1.lines.find((l) => l.code === 'BASIC')!;
+      check('the line is paid as changed, the rules’ figure kept beside it, the gross moved by the difference', b1.amount === 2600 && b1.computedAmount === 2400 && b1.overridden && s1.grossPay === Math.round((s0.grossPay + 200) * 100) / 100, JSON.stringify([b1, s0.grossPay, s1.grossPay]));
+      check('a deduction below zero is refused', (await api(pT, 'POST', `${slipPath}/lines`, { kind: 'DEDUCTION', label: 'Cash advance', amount: -10, reason: 'Repayment' })).status === 400);
+      check('HR adds a deduction by hand, with the reason', (await api(pT, 'POST', `${slipPath}/lines`, { kind: 'DEDUCTION', label: 'Cash advance', amount: 500, reason: 'GT-CA repayment, second of four' })).status === 201);
+      const s2 = await read();
+      check('a deduction added by hand comes off the net', Math.round((s1.netPay - 500) * 100) / 100 === s2.netPay && s2.lines.some((l) => l.manual && l.amount === 500));
+      check('generating again keeps the override and the line added by hand', (await api(pT, 'POST', `/payroll/runs/${runId}/generate`, { employeeIds: [daily.id] })).status === 200);
+      const s3 = await read();
+      check('…both still there, the net the same', s3.lines.find((l) => l.code === 'BASIC')?.amount === 2600 && s3.lines.some((l) => l.manual) && s3.netPay === s2.netPay, JSON.stringify([s3.netPay, s2.netPay]));
+      const reg = (await api(pT, 'GET', `/payroll/runs/${runId}/register`)).body as { groups: { rows: { payslipId: string; gross: number; net: number; overridden: boolean }[] }[]; total: { net: number }; people: number };
+      const row = reg.groups?.flatMap((g) => g.rows).find((x) => x.payslipId === me!.payslipId);
+      check('the register’s row is the payslip’s own gross and net, marked as changed by HR', !!row && row.gross === s3.grossPay && row.net === s3.netPay && row.overridden, JSON.stringify(row));
+      check('the register prints', (await fetch(`${BASE}/payroll/runs/${runId}/register.pdf`, { headers: { Authorization: `Bearer ${pT}` } })).status === 200);
+      check('the register is closed to someone without the right', (await api(oT, 'GET', `/payroll/runs/${runId}/register`)).status === 403);
+      const manual = s3.lines.find((l) => l.manual)!;
+      const rulesDel = await api(pT, 'DELETE', `${slipPath}/lines/${s3.lines.find((l) => l.code === 'BASIC')!.id}`);
+      const manualDel = await api(pT, 'DELETE', `${slipPath}/lines/${manual.id}`);
+      check('a line added by hand is removed; a rules line is not', rulesDel.status === 400 && manualDel.status === 204, JSON.stringify([rulesDel.status, manualDel.status, manualDel.body]));
+      // Every change settles the payslip again, its lines written afresh: read the line's id anew.
+      const basicNow = (await read()).lines.find((l) => l.code === 'BASIC')!;
+      check('the rules’ figure is put back', (await api(pT, 'PUT', `${slipPath}/lines/${basicNow.id}`, { amount: null })).status === 200);
+      const s4 = await read();
+      check('…and the payslip is as generated again', s4.grossPay === s0.grossPay && s4.netPay === s0.netPay && !s4.lines.some((l) => l.overridden), JSON.stringify([s4.netPay, s0.netPay]));
+      const trail3 = await prisma.auditLog.findMany({ where: { entityType: 'payroll_run', entityId: runId } });
+      check('the trail names the line and the reason, never the figure', trail3.some((t) => /Overrode "Basic pay.*clock-out came by paper/.test(t.summary ?? '')) && !trail3.some((t) => /2,?600/.test(t.summary ?? '')));
       const trail = await prisma.auditLog.findMany({ where: { entityType: 'payroll_run', entityId: runId } });
       check('the trail says payslips were generated, never what anybody is paid', trail.some((r) => /Generated 1 payslip/.test(r.summary ?? '')) && !trail.some((r) => /2,?400|1,?040/.test(`${r.summary} ${JSON.stringify(r.after ?? null)}`)));
       const left = await api(pT, 'PUT', `/payroll/runs/${runId}/include`, { employeeIds: [norate.id], included: false, reason: 'No rate yet' });
