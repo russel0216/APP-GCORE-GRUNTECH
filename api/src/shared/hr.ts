@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
-import { dayKey, manilaDayKey, manilaMinutesOfDay } from './day';
+import { dayKey, isWorkingDay, manilaDayKey, manilaMinutesOfDay } from './day';
 import { badRequest } from '../http/kit';
 import { FACE_ENGINE } from './faceEngine';
 import type { CutoffMode } from './records';
@@ -601,8 +601,10 @@ export async function overtimeRate(
 /**
  * Working days between two dates, counting half days from the times.
  *
- * Weekends are excluded. Public holidays are not modelled — Gruntech works
- * through some of them, and a wrong holiday calendar is worse than none.
+ * Mon–Sat with the stored holidays out (2026-12-07, the owner's call:
+ * "Saturday is a working day; skip holidays too") — `isWorkingDay()` in
+ * `shared/day.ts`, the rule every other working-day count reads. `holidays`
+ * is for a test; the routes take the loaded Company Settings list.
  */
 export function leaveDays(
   startDate: Date,
@@ -610,6 +612,7 @@ export function leaveDays(
   startTime: string | null,
   endTime: string | null,
   settings: HrSettings,
+  holidays?: ReadonlySet<string>,
 ): number {
   if (endDate < startDate) throw badRequest('The end date is before the start date');
 
@@ -618,8 +621,7 @@ export function leaveDays(
   let days = 0;
   const cursor = new Date(startDate);
   while (cursor <= endDate) {
-    const weekday = cursor.getUTCDay();
-    if (weekday !== 0 && weekday !== 6) days += 1;
+    if (isWorkingDay(cursor, holidays)) days += 1;
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   if (days === 0) return 0;

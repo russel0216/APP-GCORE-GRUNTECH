@@ -114,6 +114,7 @@ import {
   type PayDay,
 } from '../src/shared/payroll';
 import { PAYROLL_ROLES } from '../src/shared/payrollAccess';
+import { holidaysAside, holidaysBack } from './lib/holidays';
 import { cutoffFor, cutoffByKey, shiftCutoff, daysOf, dtrDay, serviceLength, taxStatusLabel, TAX_STATUSES, type CutoffRule, type DtrPunch } from '../src/shared/records';
 import {
   checkListPaper,
@@ -207,6 +208,8 @@ async function cleanup() {
   // The install's own approval routes back (scripts/lib/routes.ts).
   await ownRoutesBack();
   await restoreRules();
+  // The holidays this run set aside (scripts/lib/holidays.ts) go back.
+  await holidaysBack();
   // Approvals route to whoever really holds the role, so real people were told
   // about this script's documents too. Every such title carries TAG.
   await prisma.notification.deleteMany({ where: { title: { contains: TAG } } });
@@ -534,6 +537,9 @@ async function main() {
   await cleanup();
   // The SEEDED approval routes for the run, whatever the install's are.
   await seededRoutes();
+  // Leave counts Mon–Sat with the stored holidays out (2026-12-07); the
+  // dates below were chosen for a week with none in it.
+  await holidaysAside();
   // The liveness check is off until its own section (see RULES_STASH).
   await stashRules();
   await saveHrSettings({ faceLiveness: false });
@@ -612,14 +618,25 @@ async function main() {
   console.log('\nLeave days');
 
   const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+  const noHolidays = new Set<string>();
   check(
     'Monday to Friday is five days',
-    leaveDays(day('2026-09-21'), day('2026-09-25'), null, null, settings) === 5,
+    leaveDays(day('2026-09-21'), day('2026-09-25'), null, null, settings, noHolidays) === 5,
   );
   check(
-    'a span across a weekend does not charge the weekend',
-    leaveDays(day('2026-09-25'), day('2026-09-28'), null, null, settings) === 2,
-    `got ${leaveDays(day('2026-09-25'), day('2026-09-28'), null, null, settings)}`,
+    'a span across a weekend charges the Saturday, never the Sunday',
+    leaveDays(day('2026-09-25'), day('2026-09-28'), null, null, settings, noHolidays) === 3,
+    `got ${leaveDays(day('2026-09-25'), day('2026-09-28'), null, null, settings, noHolidays)}`,
+  );
+  check(
+    'a Saturday alone is one day',
+    leaveDays(day('2026-12-05'), day('2026-12-05'), null, null, settings, noHolidays) === 1,
+    `got ${leaveDays(day('2026-12-05'), day('2026-12-05'), null, null, settings, noHolidays)}`,
+  );
+  check(
+    'a holiday inside the span is not charged',
+    leaveDays(day('2026-09-21'), day('2026-09-26'), null, null, settings, new Set(['2026-09-23'])) === 5,
+    `got ${leaveDays(day('2026-09-21'), day('2026-09-26'), null, null, settings, new Set(['2026-09-23']))}`,
   );
   check(
     'starting at 13:00 on a single day is half a day',
@@ -3811,9 +3828,9 @@ async function main() {
       `${notTheirs.status} ${JSON.stringify(notTheirs.body).slice(0, 120)}`,
     );
 
-    const weekend = await api(workerToken, 'PUT', `/leave/${draftId}`, leaveBody({ startDate: '2026-11-07', endDate: '2026-11-08' }));
+    const weekend = await api(workerToken, 'PUT', `/leave/${draftId}`, leaveBody({ startDate: '2026-11-08', endDate: '2026-11-08' }));
     check(
-      'a change to a weekend is refused — no working days',
+      'a change to a Sunday alone is refused — no working days',
       weekend.status === 400 && String(weekend.body.error).includes('no working days'),
       `${weekend.status} ${JSON.stringify(weekend.body).slice(0, 120)}`,
     );
@@ -5333,8 +5350,8 @@ async function main() {
 
     const team = await prisma.industry.create({ data: { code: `${TAG}H1`, name: `${TAG} Hiring Team` } });
     const otherTeam = await prisma.industry.create({ data: { code: `${TAG}H2`, name: `${TAG} Other Team` } });
-    const [tmRole, tlRole, hrRoleReal, ceoRole] = await Promise.all(['technical_manager', 'team_leader', 'hr', 'ceo'].map((k) => prisma.role.findUnique({ where: { key: k } })));
-    if (!tmRole || !tlRole || !hrRoleReal || !ceoRole) throw new Error('The engine roles technical_manager, team_leader, hr and ceo must exist');
+    const [tmRole, tlRole, hrRoleReal, ceoRole, hrMgrRole, fmRole] = await Promise.all(['technical_manager', 'team_leader', 'hr', 'ceo', 'hr_manager', 'finance_manager'].map((k) => prisma.role.findUnique({ where: { key: k } })));
+    if (!tmRole || !tlRole || !hrRoleReal || !ceoRole || !hrMgrRole || !fmRole) throw new Error('The engine roles technical_manager, team_leader, hr, hr_manager, finance_manager and ceo must exist');
     const mprRight = await makeRole('zzhr_mpr_own', `${TAG} MPR own`, ['ghr.manpower_requests.view_own', 'ghr.manpower_requests.create', 'ghr.manpower_requests.edit_own']);
     const hiringHr = await makeRole('zzhr_hiring_hr', `${TAG} Hiring HR`, [
       'ghr.manpower_requests.view_all',
@@ -5348,6 +5365,8 @@ async function main() {
     const hr1 = await makeUser(`${TAG} Hanna HR`, 'hirehr1@verifyhr.local', [hrRoleReal.id, hiringHr.id]);
     const hr2 = await makeUser(`${TAG} Hugo HR`, 'hirehr2@verifyhr.local', [hrRoleReal.id]);
     const ceo = await makeUser(`${TAG} Cara CEO`, 'hireceo@verifyhr.local', [ceoRole.id]);
+    const hrMgr = await makeUser(`${TAG} Hilda HR Manager`, 'hirehrmgr@verifyhr.local', [hrMgrRole.id]);
+    const fm = await makeUser(`${TAG} Fe Finance Manager`, 'hirefm@verifyhr.local', [fmRole.id]);
     const nobody = await makeUser(`${TAG} Nobody`, 'hirenobody@verifyhr.local', []);
     await prisma.employee.createMany({
       data: [
@@ -5377,8 +5396,8 @@ async function main() {
     check('a salary range is low to high', (await api(T(tm), 'POST', '/hiring/mprs', { title: `${TAG} Bad`, salaryMin: 60000, salaryMax: 45000 })).status === 400);
     const route = mpr.body.approvalRoute as { steps: { name: string; approvers: { name: string }[] }[] } | null;
     check(
-      'it goes to the team’s Team Leader, then HR, then the CEO / President',
-      !!route && route.steps.map((st) => st.name).join(' › ') === 'Team Leader › HR Officer › CEO / President' && route.steps[0].approvers.map((a) => a.name).join() === tl.name,
+      'it goes to the team’s Team Leader, then the HR Officer, the HR Manager, the Finance Manager and the CEO / President',
+      !!route && route.steps.map((st) => st.name).join(' › ') === 'Team Leader / BOSS Manager › HR Officer › HR Manager › Finance Manager › CEO / President' && route.steps[0].approvers.map((a) => a.name).join() === tl.name,
       JSON.stringify(route?.steps.map((st) => [st.name, st.approvers.map((a) => a.name)])),
     );
     check('submitted, it waits on approval', (await api(T(tm), 'POST', `/hiring/mprs/${mprId}/submit`)).body.status === 'PENDING_APPROVAL');
@@ -5387,10 +5406,13 @@ async function main() {
     check('a Technical Manager of another team does not', (await api(T(otherTm), 'GET', `/hiring/mprs/${mprId}`)).status === 404);
     await decide(tl, 'manpower_request', mprId);
     await decide(hr2, 'manpower_request', mprId);
+    check('the HR Officer alone does not approve it', (await prisma.manpowerRequest.findUnique({ where: { id: mprId } }))?.status === 'PENDING_APPROVAL');
+    await decide(hrMgr, 'manpower_request', mprId);
+    await decide(fm, 'manpower_request', mprId);
     const ceoMpr = await decide(ceo, 'manpower_request', mprId);
-    check('three signatures approve it', ceoMpr.status === 200 && (await prisma.manpowerRequest.findUnique({ where: { id: mprId } }))?.status === 'APPROVED');
+    check('five signatures approve it', ceoMpr.status === 200 && (await prisma.manpowerRequest.findUnique({ where: { id: mprId } }))?.status === 'APPROVED');
     const mprPaper = await printed(T(tm), `/hiring/mprs/${mprId}/pdf`);
-    check('the Man Power Requisition prints its boxes and its three signatures', mprPaper.status === 200 && /MAN POWER REQUISITION/i.test(flat(mprPaper.text)) && flat(mprPaper.text).includes('PRC Registered Mechanical Engineer') && flat(mprPaper.text).includes('Cara CEO'));
+    check('the Man Power Requisition prints its boxes and its five signatures', mprPaper.status === 200 && /MAN POWER REQUISITION/i.test(flat(mprPaper.text)) && flat(mprPaper.text).includes('PRC Registered Mechanical Engineer') && flat(mprPaper.text).includes('Cara CEO'));
 
     // Candidates
     const aris = await api(T(hr1), 'POST', '/hiring/candidates', { mprId, firstName: `${TAG} Aris`, lastName: 'Delos Reyes', education: 'BSME, Mapua', license: 'PRC Licensed ME', skills: 'Pump systems', yearsExperience: 5 });
@@ -5734,6 +5756,7 @@ async function main() {
     const adminList = await api(signToken(corrAdmin.id, corrAdmin.email), 'GET', '/attendance-corrections');
     check('HR lists every correction', ((adminList.body.rows ?? []) as { id: string }[]).some((r) => r.id === corrId));
     check('the list prints', (await fetch(`${BASE}/attendance-corrections/pdf`, { headers: { Authorization: `Bearer ${signToken(corrAdmin.id, corrAdmin.email)}` } })).status === 200);
+
     // Time Appeals by who files them (2026-12-03): crew, engineers, team heads, BOSS staff.
     check(
       'the groups: heads before engineers before crew, BOSS for any other chart role, none with no role',

@@ -484,8 +484,8 @@ function FileLeaveModal({
 
       {preview && (
         <div className={`alert ${ownBalance && preview.wouldExceed ? 'warn' : 'info'}`}>
-          <strong>{preview.days}</strong> working day{preview.days === 1 ? '' : 's'} — weekends are
-          not counted.
+          <strong>{preview.days}</strong> working day{preview.days === 1 ? '' : 's'} — Sundays and
+          holidays are not counted.
           {ownBalance && preview.balance && (
             <>
               {' '}

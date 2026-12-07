@@ -2606,8 +2606,9 @@ are grouped by area; the model doc carries the business version (§4.1, §4.5,
   stored list aside for their run (`scripts/lib/holidays.ts`, through the
   API so its cache drops at once; `calendar.holidays.__verify__`) and
   verify-costing pins the PH dates, the two rules agreeing with holidays
-  and a saved holiday moving a costing's finish. Leave days (`leaveDays()` in `shared/hr.ts`) are HR's
-  own rule and still skip both weekend days. The project Gantt shades
+  and a saved holiday moving a costing's finish. Leave days (`leaveDays()` in `shared/hr.ts`) read
+  the same rule since 2026-12-07 (the owner's call: a Saturday is a working
+  day, holidays are not charged) — filed leave keeps the days it was saved with. The project Gantt shades
   Sunday alone (`.gantt-day.is-off`).
 - **A project's dates tally with its scope** (2026-10-13): `createJobRecord()`
   places each scope item on the costing's own plan (`scopeDates()` in
@@ -10383,7 +10384,21 @@ The owner's "Commission Request System" spec: G-FIN › Money out ›
   requests already reserve (`openAdvances()`).
 - **The route is the engine's `commission`**: seeded "Commission — finance
   manager, CEO / President" (ROLE `finance_manager`, ROLE `ceo`,
-  `standIns`). Submit / withdraw / cancel / DELETE (draft or cancelled) as
+  `standIns`). **Nobody approves a commission that pays them** (2026-12-01,
+  found walking the flow: on GT-SO-2026-0010 the CEO was the beneficiary and
+  the CEO step's only holder): submit stores the beneficiaries on
+  `ApprovalRequest.payeeIds` (`SubmitInput.payeeIds`,
+  `ApprovalContext.payeeIds`); `approversForStep` takes them off every step
+  (`withoutPayees` — a step only they hold goes to their "Reports to"),
+  `withPayeeRule` (called by `withCeoRule`, so every reader of a route has
+  it) passes over a ROLE step whose every active holder is a payee with
+  nobody above them (`payeeDrop` in `stepApplies`) — the CEO's own
+  commission is the Finance Manager's alone — and `deciderFor` refuses a
+  payee outright, super admin or stand-in alike. Any document type may pass
+  `payeeIds`. The New form shows the real route (`GET /commissions/route
+  ?amount=&userIds=`, the gross and the beneficiaries, above `/:id`), never
+  fixed words; a draft's preview reads the gross, as submit does.
+  Submit / withdraw / cancel / DELETE (draft or cancelled) as
   every routed document; `settleCommission()` claims PENDING_APPROVAL →
   APPROVED and tells whoever may pay; a return or rejection is DRAFT again;
   `onApprovalReopened` takes an approved one back to draft and is refused
