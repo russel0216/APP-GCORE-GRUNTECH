@@ -91,6 +91,8 @@ async function cleanup() {
   await prisma.budgetRequest.deleteMany({ where: { id: { in: requests.map((r) => r.id) } } });
   await prisma.serviceContract.deleteMany({ where: { job: { name: { startsWith: TAG } } } });
   await prisma.installedAsset.deleteMany({ where: { customer: { name: { startsWith: TAG } } } });
+  // The cost drilldown's waiting request (a run that died leaves it).
+  await prisma.purchaseRequest.deleteMany({ where: { number: { startsWith: `${TAG}-DRILLPR` } } });
   // A project's Requests for Approval cascade with it; their files on disk do not.
   const plans = await prisma.approvedPlan.findMany({ where: { job: { name: { startsWith: TAG } } }, select: { id: true } });
   await deleteAttachmentsOf('approved_plan', plans.map((p) => p.id));
@@ -2159,6 +2161,59 @@ async function main() {
           flat(ledgerPdf.text).includes('BY BUDGET LINE'),
         `${byLine.status} rows ${byLine.body.rows?.length} · runs ${runs}/${new Set(groupedIds).size} · ${lineOf(byLine.body.byCategory ?? {})} vs ${lineOf(monitoring.body)} · pdf ${ledgerPdf.status}`,
       );
+      // The cost drilldown (2026-12-07): a purchase request waiting for
+      // approval counts under Requested, and every budget line's items add
+      // up to Budget Monitoring's own figures for that line, by stage.
+      const waitingPr = await prisma.purchaseRequest.create({
+        data: {
+          number: `${TAG}-DRILLPR-${Date.now()}`,
+          status: 'PENDING_APPROVAL',
+          kind: 'DIRECT_TO_JOB',
+          jobId: job.id,
+          requestedById: lead.id,
+          purpose: `${TAG} drilldown`,
+          items: { create: [{ description: `${TAG} drill bolt`, quantity: d(4), unit: 'pc', estimatedCost: d(25.5), estimatedAmount: d(102), costCategoryId: br.costCategoryId }] },
+        },
+      });
+      const watched = (await budgetPosition(job.id)).find((p) => p.costCategoryId === br.costCategoryId)!;
+      const drill = await http(leadToken, 'GET', `/jobs/${job.id}/drilldown`);
+      type DItem = { stage: string; allocated: number; doc: { type: string; id: string | null } };
+      type DLine = { id: string; committed: number; incurred: number; consumed: number; requested: number; items: DItem[] };
+      const position = await budgetPosition(job.id);
+      const sums = (items: DItem[], stage: string) => Math.round(items.filter((i) => i.stage === stage).reduce((s, i) => s + i.allocated * 100, 0)) / 100;
+      const off = ((drill.body.lines ?? []) as DLine[]).filter((l) => {
+        const p = position.find((x) => x.costCategoryId === l.id);
+        return (
+          !p ||
+          sums(l.items, 'COMMITTED') !== Math.round(p.committed * 100) / 100 ||
+          sums(l.items, 'INCURRED') !== Math.round(p.incurred * 100) / 100 ||
+          sums(l.items, 'CONSUMED') !== Math.round(p.consumed * 100) / 100 ||
+          sums(l.items, 'REQUESTED') !== Math.round(p.requested * 100) / 100
+        );
+      });
+      const drillLine = ((drill.body.lines ?? []) as DLine[]).find((l) => l.id === br.costCategoryId);
+      const prItem = drillLine?.items.find((i) => i.doc.type === 'purchase_request' && i.doc.id === waitingPr.id);
+      const oneLine = await http(leadToken, 'GET', `/jobs/${job.id}/drilldown?costCategoryId=${br.costCategoryId}`);
+      const drillPdf = await printed(leadToken, `/jobs/${job.id}/drilldown/pdf`);
+      const drillCsv = await http(leadToken, 'GET', `/jobs/${job.id}/drilldown/csv`);
+      const engDrill = await http(narrowToken, 'GET', `/jobs/${job.id}/drilldown`);
+      check(
+        'the cost drilldown: a pending purchase request is Requested, each line’s items add up to Budget Monitoring by stage, one line narrows, it prints and exports, behind View All',
+        drill.status === 200 &&
+          off.length === 0 &&
+          (drill.body.lines ?? []).length > 0 &&
+          watched.requested >= 102 &&
+          prItem?.stage === 'REQUESTED' &&
+          prItem.allocated === 102 &&
+          (oneLine.body.lines ?? []).length === 1 &&
+          drillPdf.status === 200 &&
+          flat(drillPdf.text).includes('PROJECT COST DRILLDOWN') &&
+          drillCsv.status === 200 &&
+          String((drillCsv.body as { raw?: string }).raw ?? '').includes('drill bolt') &&
+          engDrill.status === 403,
+        `${drill.status} off ${off.map((l) => l.id).join(',')} · requested ${watched.requested} · pr ${JSON.stringify(prItem)} · one ${oneLine.body.lines?.length} · pdf ${drillPdf.status} · csv ${drillCsv.status} · eng ${engDrill.status}`,
+      );
+      await prisma.purchaseRequest.delete({ where: { id: waitingPr.id } });
       await prisma.jobCostEntry.delete({ where: { id: commit.id } });
     }
     if (linedId) await prisma.budgetRequest.delete({ where: { id: linedId } });

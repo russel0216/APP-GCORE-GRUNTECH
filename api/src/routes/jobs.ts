@@ -8,7 +8,7 @@ import { deleteAttachmentsOf } from '../shared/attachments';
 import { authenticate, require_, requireAny, currentUser } from '../auth/middleware';
 import { canEditRecord, type ResolvedUser } from '../permissions/resolve';
 import { audit } from '../shared/audit';
-import { renderDocument, formatAmount, formatMoney, formatShortDate, statusLabel, companyCurrency, type PdfSection, type PdfRow, type PdfCell } from '../shared/pdf';
+import { renderDocument, formatAmount, formatMoney, formatShortDate, formatQuantity, statusLabel, companyCurrency, type PdfSection, type PdfRow, type PdfCell } from '../shared/pdf';
 import { contentDisposition, paperFileName } from '../shared/paperName';
 import { phasePctFromTasks } from '../shared/progressReport';
 import { nextNumber } from '../shared/numbering';
@@ -20,6 +20,9 @@ import { SUPPLY_CATEGORY_CODES, cleanCostingIds, costingIdsOf, revisionCostingSc
 import { LIST_CAP, listReference, totalLabel, bracketed, bracketNote, listNotes, listDay, namedInFilter, choice, sendListPdf } from '../shared/listPaper';
 import { editableOwners, visibleOwners } from '../shared/team';
 import { projectBudgetByLine, requestedByLine } from '../shared/projectBudget';
+import { projectCostDrilldown } from '../shared/costDrilldown';
+import { toCsv } from '../shared/csv';
+import { manilaDayStart, manilaDayEnd } from '../shared/day';
 import { adoptBudgetRequests } from '../shared/budgetRequestSources';
 
 const d = (v: number | string | null | undefined) =>
@@ -1769,6 +1772,154 @@ jobRoutes.get(
     await audit({ entityType: 'job', entityId: job.id, action: 'EXPORTED', summary: `Printed the cost ledger of ${job.number} (${rows.length} row(s))` }, req);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', contentDisposition(paperFileName({ kind: 'Cost Ledger', number: job.number, author: me.name, date: new Date() })));
+    res.send(pdf);
+  }),
+);
+
+// ── Cost drilldown (2026-12-07) ─────────────────────────────────────────────
+
+/**
+ * The project cost drilldown — Builk's report, on G-CORE's records
+ * (`projectCostDrilldown()` in shared/costDrilldown.ts): budget line →
+ * product group → item, each with its document, what the line is in full and
+ * what it holds on the budget line now. `?costCategoryId=` narrows to one
+ * line, `?from=&to=` (Manila days) to what moved in that range. The card,
+ * its CSV and its paper are one reading.
+ */
+function drilldownOptions(q: Record<string, unknown>) {
+  const day = (v: unknown, name: string) => {
+    if (v == null || v === '') return undefined;
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw badRequest(`${name} is not a date (YYYY-MM-DD)`);
+    return v;
+  };
+  const from = day(q.from, 'From');
+  const to = day(q.to, 'To');
+  if (from && to && to < from) throw badRequest('The range ends before it starts');
+  const costCategoryId = typeof q.costCategoryId === 'string' && q.costCategoryId ? q.costCategoryId : undefined;
+  return { costCategoryId, from: from ? manilaDayStart(from) : undefined, to: to ? manilaDayEnd(to) : undefined, fromKey: from, toKey: to };
+}
+
+async function drilldownFor(jobId: string, q: Record<string, unknown>) {
+  const job = await prisma.job.findUnique({ where: { id: jobId }, select: { id: true, number: true, name: true, customer: { select: { name: true } } } });
+  if (!job) throw notFound('Project not found');
+  const o = drilldownOptions(q);
+  const result = await projectCostDrilldown(job.id, o);
+  return { job, o, ...result };
+}
+
+const STAGE_WORDS: Record<string, string> = { REQUESTED: 'Requested', COMMITTED: 'Committed', INCURRED: 'Incurred', CONSUMED: 'Consumed' };
+
+jobRoutes.get(
+  '/:id/drilldown',
+  require_('gops.budget_monitoring.view_all'),
+  handler(async (req, res) => {
+    const d = await drilldownFor(req.params.id, req.query as Record<string, unknown>);
+    res.json({ lines: d.lines, total: d.total, ranged: d.ranged });
+  }),
+);
+
+jobRoutes.get(
+  '/:id/drilldown/csv',
+  require_('gops.budget_monitoring.view_all'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const d = await drilldownFor(req.params.id, req.query as Record<string, unknown>);
+    const rows: (string | number | null)[][] = [
+      ['Budget line', 'Product group', 'Stage', 'Document type', 'Document no.', 'Item', 'Part no.', 'Description', 'Qty', 'Unit', 'Unit cost (declared)', 'Amount', 'Allocated', 'Date', 'By', 'Supplier', 'Note'],
+    ];
+    for (const l of d.lines)
+      for (const i of l.items)
+        rows.push([
+          `${l.code} ${l.name}`, i.productGroup ?? '', STAGE_WORDS[i.stage], i.doc.label, i.doc.number ?? '', i.name, i.partNumber ?? '', i.description ?? '',
+          i.quantity, i.unit ?? '', i.unitCost, i.amount, i.allocated, i.date.slice(0, 10), i.by ?? '', i.supplier ?? '', i.note ?? '',
+        ]);
+    await audit({ entityType: 'job', entityId: d.job.id, action: 'EXPORTED', summary: `Exported the cost drilldown of ${d.job.number} (CSV)` }, req);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', contentDisposition(paperFileName({ kind: 'Project Cost Drilldown', number: d.job.number, author: me.name, date: new Date() }).replace(/\.pdf$/, '.csv')));
+    res.send('\uFEFF' + toCsv(rows));
+  }),
+);
+
+jobRoutes.get(
+  '/:id/drilldown/pdf',
+  require_('gops.budget_monitoring.view_all'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const d = await drilldownFor(req.params.id, req.query as Record<string, unknown>);
+    const currency = await companyCurrency();
+    const range = d.o.fromKey || d.o.toKey ? `${d.o.fromKey ? formatShortDate(new Date(d.o.fromKey)) : 'the start'} to ${d.o.toKey ? formatShortDate(new Date(d.o.toKey)) : 'today'}` : null;
+    const sections: PdfSection[] = [
+      {
+        kind: 'fields',
+        fields: [
+          { label: 'Project', value: `${d.job.number} — ${d.job.name}` },
+          { label: 'Customer', value: d.job.customer.name },
+          ...(d.o.costCategoryId ? [{ label: 'Budget line', value: d.lines.map((l) => `${l.code} ${l.name}`).join(', ') }] : []),
+          ...(range ? [{ label: 'Moved', value: range }] : []),
+        ],
+      },
+      {
+        kind: 'table',
+        title: 'By budget line',
+        head: ['Budget line', `Budget (${currency})`, `Committed (${currency})`, `Incurred (${currency})`, `Requested (${currency})`, `Remaining (${currency})`],
+        align: ['left', 'right', 'right', 'right', 'right', 'right'],
+        rows: d.lines.map((l) => [`${l.code} ${l.name}`, formatAmount(l.budgeted), formatAmount(l.committed), formatAmount(l.incurred), formatAmount(l.requested), formatAmount(l.available)]),
+      },
+    ];
+    for (const l of d.lines) {
+      if (!l.items.length) continue;
+      const body: PdfRow[] = [];
+      let group: string | null | undefined;
+      for (const i of l.items) {
+        if (i.productGroup !== group) {
+          group = i.productGroup;
+          body.push({ heading: group ?? 'No product group' });
+        }
+        const item: PdfCell = { title: i.name, body: [i.partNumber, i.description, i.supplier && `Supplier: ${i.supplier}`, i.note].filter(Boolean).join(' · ') };
+        body.push([
+          STAGE_WORDS[i.stage],
+          { title: i.doc.number ?? i.doc.label, body: i.doc.label },
+          item,
+          i.quantity == null ? '' : `${formatQuantity(i.quantity)} ${i.unit ?? ''}`.trim(),
+          i.unitCost == null ? '' : formatAmount(i.unitCost),
+          formatAmount(i.amount),
+          formatAmount(i.allocated),
+          formatShortDate(new Date(i.date)),
+          i.by ?? '',
+        ]);
+      }
+      const used = l.shown.committed + l.shown.incurred;
+      sections.push(
+        {
+          kind: 'table',
+          title: `${l.code} ${l.name}`,
+          head: ['Stage', 'Document', 'Item', 'Qty', `Unit cost (${currency})`, `Amount (${currency})`, `Allocated (${currency})`, 'Date', 'By'],
+          align: ['left', 'left', 'left', 'right', 'right', 'right', 'right', 'left', 'left'],
+          headingSpan: 9,
+          rows: body,
+        },
+        {
+          kind: 'totals',
+          rows: [
+            { label: `Items: ${l.items.length} · documents: ${l.documents}`, value: '' },
+            { label: 'Budget', value: formatMoney(l.budgeted, currency) },
+            { label: d.ranged ? 'Allocated in the range' : 'Allocated (committed and incurred)', value: formatMoney(used, currency) },
+            ...(l.shown.requested ? [{ label: 'Requested — waiting for approval', value: formatMoney(l.shown.requested, currency) }] : []),
+            { label: 'Remaining', value: formatMoney(l.available, currency), bold: true },
+          ],
+        },
+      );
+    }
+    sections.push(
+      ...listNotes([
+        'Amount is the document line in full; Allocated is what it holds on the budget line now. Remaining = budget − committed − incurred; Requested and Consumed are shown and never subtracted.',
+        'Costs are at the declared value the budget subtracts; the supplier\'s own price is named where it differs.',
+      ]),
+    );
+    const pdf = await renderDocument({ title: 'Project Cost Drilldown', date: new Date(), reference: `${d.job.number} — ${d.job.name}`, landscape: true, sections });
+    await audit({ entityType: 'job', entityId: d.job.id, action: 'EXPORTED', summary: `Printed the cost drilldown of ${d.job.number}` }, req);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', contentDisposition(paperFileName({ kind: 'Project Cost Drilldown', number: d.job.number, author: me.name, date: new Date() })));
     res.send(pdf);
   }),
 );

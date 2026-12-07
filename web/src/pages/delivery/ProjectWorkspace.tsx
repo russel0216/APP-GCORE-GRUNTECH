@@ -32,6 +32,7 @@ import { PersonSelect, usePeople } from '../../components/People';
 import { ProjectBudgetRequestsCard } from './BudgetRequests';
 import { ProjectPlanApprovalsCard } from './PlanApprovals';
 import { ProjectCostingCard } from './ProjectCosting';
+import { CostDrilldownCard } from './CostDrilldown';
 import { ProjectJobOrders } from '../service/JobOrders';
 import { REQUEST_TONES } from '../finance/InvoiceRequests';
 
@@ -1412,8 +1413,8 @@ function BudgetTab({ job, reloadToken }: { job: Job; reloadToken: number }) {
           Available = budgeted − committed − incurred. Consumed is shown but not subtracted — stock
           issued to this job was already counted when it was received, and subtracting both would
           charge the same peso twice. Requested is what is waiting for approval on the line
-          (reimbursements and liquidations pending, cash advances out, budget requests not yet
-          released) — shown and not subtracted either, since it may still be refused or returned.
+          (purchase requests, reimbursements and liquidations pending, cash advances out, budget
+          requests not yet released) — shown and not subtracted either, since it may still be refused or returned.
         </p>
 
         <div className="table-wrap">
@@ -1438,10 +1439,10 @@ function BudgetTab({ job, reloadToken }: { job: Job; reloadToken: number }) {
                       <button
                         type="button"
                         className="pr-link"
-                        title="Show this budget line's ledger"
+                        title="Show what is charged to this budget line"
                         onClick={() => {
                           setLine(p.costCategoryId);
-                          document.getElementById('cost-ledger')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          document.getElementById('cost-drilldown')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                         }}
                       >
                         {p.name}
@@ -1495,6 +1496,9 @@ function BudgetTab({ job, reloadToken }: { job: Job; reloadToken: number }) {
         </div>
       </section>
 
+      {seesLedger && (
+        <CostDrilldownCard jobId={job.id} jobNumber={job.number} lines={job.position} line={line} setLine={setLine} reloadToken={reloadToken} />
+      )}
       {seesLedger && <LedgerCard job={job} reloadToken={reloadToken} line={line} setLine={setLine} />}
     </div>
   );
@@ -1602,7 +1606,7 @@ function LedgerCard({ job, reloadToken, line, setLine }: { job: Job; reloadToken
       </div>
       <p className="muted del-lede">
         Nothing here is edited or deleted. A released commitment is a negative row, so the ledger
-        stays a history of what happened. Pick a budget line above, or click one in Budget monitoring.
+        stays a history of what happened. Pick a budget line above; the Cost drilldown lists the items.
       </p>
       <ErrorBox error={error} />
       {rows.length === 0 && loading ? (

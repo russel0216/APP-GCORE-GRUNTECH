@@ -16,7 +16,9 @@ import { prisma } from '../prisma';
  * claims (reimbursements and liquidations) pending approval, cash advances
  * charged to the line and not yet liquidated (a loan is never liquidated to
  * a project and is left out), and budget requests approved or pending but
- * not yet released (released cash is already COMMITTED). It is SHOWN beside
+ * not yet released (released cash is already COMMITTED) and, since
+ * 2026-12-07, purchase requests charged to the project still waiting for
+ * approval (at their declared estimate). It is SHOWN beside
  * Available and never subtracted from it — Available stays budgeted −
  * committed − incurred, Phase 4's rule — so a figure that may yet be
  * returned or rejected never reads as spent.
@@ -52,6 +54,7 @@ export interface OwnDocument {
   expenseClaimId?: string;
   cashAdvanceId?: string;
   budgetRequestId?: string;
+  purchaseRequestId?: string;
 }
 
 /** A cash advance still to be liquidated to its line — asked, approved or out. */
@@ -64,10 +67,31 @@ const REQUEST_IN_FLIGHT = ['PENDING_APPROVAL', 'APPROVED'] as const;
  * (three queries, whatever the project holds). `own` leaves one document out.
  */
 export async function requestedByLine(jobId: string, own: OwnDocument = {}): Promise<Map<string, number>> {
-  const [claims, advances, requests, splitClaimLines, splitItems] = await Promise.all([
+  const out = new Map<string, number>();
+  for (const w of await waitingDocuments(jobId, own)) out.set(w.categoryId, cents((out.get(w.categoryId) ?? 0) + w.cents / 100));
+  return out;
+}
+
+/** One document's figure waiting on one budget line (`requestedByLine()`, document by document). */
+export interface WaitingDocument {
+  type: 'expense_claim' | 'cash_advance' | 'budget_request' | 'purchase_request';
+  id: string;
+  categoryId: string;
+  /** Centavos. */
+  cents: number;
+  /** When the document was raised. */
+  date: Date;
+}
+
+/**
+ * What is waiting on a project's budget lines, one row per document and
+ * line — the cost drilldown lists them, `requestedByLine()` sums them.
+ */
+export async function waitingDocuments(jobId: string, own: OwnDocument = {}): Promise<WaitingDocument[]> {
+  const [claims, advances, requests, splitClaimLines, splitItems, pendingPrLines] = await Promise.all([
     prisma.expenseClaim.findMany({
       where: { jobId, costCategoryId: { not: null }, status: 'PENDING_APPROVAL', ...(own.expenseClaimId ? { id: { not: own.expenseClaimId } } : {}) },
-      select: { costCategoryId: true, total: true, advanceId: true },
+      select: { id: true, costCategoryId: true, total: true, advanceId: true, createdAt: true },
     }),
     prisma.cashAdvance.findMany({
       where: {
@@ -77,37 +101,53 @@ export async function requestedByLine(jobId: string, own: OwnDocument = {}): Pro
         status: { in: [...ADVANCE_IN_FLIGHT] },
         ...(own.cashAdvanceId ? { id: { not: own.cashAdvanceId } } : {}),
       },
-      select: { id: true, costCategoryId: true, status: true, amount: true, amountReleased: true },
+      select: { id: true, costCategoryId: true, status: true, amount: true, amountReleased: true, createdAt: true },
     }),
     prisma.budgetRequest.findMany({
       where: { jobId, status: { in: [...REQUEST_IN_FLIGHT] }, ...(own.budgetRequestId ? { id: { not: own.budgetRequestId } } : {}) },
-      select: { costCategoryId: true, ...REQUEST_MONEY },
+      select: { id: true, costCategoryId: true, createdAt: true, ...REQUEST_MONEY },
     }),
     // Charged line by line (2026-11-11): the receipts and items on this project.
     prisma.expenseClaimLine.findMany({
       where: { jobId, costCategoryId: { not: null }, claim: { split: true, status: 'PENDING_APPROVAL', ...(own.expenseClaimId ? { id: { not: own.expenseClaimId } } : {}) } },
-      select: { costCategoryId: true, amount: true },
+      select: { claimId: true, costCategoryId: true, amount: true, claim: { select: { createdAt: true } } },
     }),
     prisma.budgetRequestItem.findMany({
       where: { jobId, costCategoryId: { not: null }, request: { split: true, status: { in: [...REQUEST_IN_FLIGHT] }, ...(own.budgetRequestId ? { id: { not: own.budgetRequestId } } : {}) } },
-      select: { costCategoryId: true, amount: true },
+      select: { requestId: true, costCategoryId: true, amount: true, request: { select: { createdAt: true } } },
+    }),
+    // A purchase request waiting for approval (2026-12-07, the owner's call
+    // with the cost drilldown): it commits its declared estimate once
+    // approved, so until then it is waiting on its lines like any request.
+    prisma.purchaseRequestItem.findMany({
+      where: {
+        costCategoryId: { not: null },
+        request: { jobId, kind: 'DIRECT_TO_JOB', status: 'PENDING_APPROVAL', ...(own.purchaseRequestId ? { id: { not: own.purchaseRequestId } } : {}) },
+      },
+      select: { requestId: true, costCategoryId: true, estimatedAmount: true, request: { select: { createdAt: true } } },
     }),
   ]);
-  const out = new Map<string, number>();
-  const add = (categoryId: string, amount: number) => out.set(categoryId, cents((out.get(categoryId) ?? 0) + amount));
+  const out = new Map<string, WaitingDocument>();
+  const add = (type: WaitingDocument['type'], id: string, categoryId: string, amount: number, date: Date) => {
+    const k = `${type}|${id}|${categoryId}`;
+    const w = out.get(k) ?? { type, id, categoryId, cents: 0, date };
+    w.cents += Math.round(amount * 100);
+    out.set(k, w);
+  };
   // A released advance whose liquidation is already pending is counted once,
   // as the liquidation: the receipts say what will post, not the cash out.
   const liquidating = new Set(claims.map((c) => c.advanceId).filter((id): id is string => !!id));
-  for (const c of claims) add(c.costCategoryId!, num(c.total));
+  for (const c of claims) add('expense_claim', c.id, c.costCategoryId!, num(c.total), c.createdAt);
   for (const a of advances) {
     if (liquidating.has(a.id)) continue;
-    add(a.costCategoryId!, a.status === 'RELEASED' ? num(a.amountReleased) : num(a.amount));
+    add('cash_advance', a.id, a.costCategoryId!, a.status === 'RELEASED' ? num(a.amountReleased) : num(a.amount), a.createdAt);
   }
   // What is still waiting: a travel request's bookings are already on the ledger (INCURRED).
-  for (const r of requests) add(r.costCategoryId, requestMoney(r).waiting);
-  for (const l of splitClaimLines) add(l.costCategoryId!, num(l.amount));
-  for (const i of splitItems) add(i.costCategoryId!, num(i.amount));
-  return out;
+  for (const r of requests) add('budget_request', r.id, r.costCategoryId, requestMoney(r).waiting, r.createdAt);
+  for (const l of splitClaimLines) add('expense_claim', l.claimId, l.costCategoryId!, num(l.amount), l.claim.createdAt);
+  for (const i of splitItems) add('budget_request', i.requestId, i.costCategoryId!, num(i.amount), i.request.createdAt);
+  for (const l of pendingPrLines) add('purchase_request', l.requestId, l.costCategoryId!, num(l.estimatedAmount), l.request.createdAt);
+  return [...out.values()].filter((w) => w.cents !== 0);
 }
 
 /**

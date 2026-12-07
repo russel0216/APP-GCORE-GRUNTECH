@@ -10768,3 +10768,44 @@ AND `mayManageItems()`, the card's `canAdjust`:
 - Stock Movements' Document filter names "Stock count" and "Stock
   adjustment"; the stock card's From / To says so.
 - verify-chain pins it (510 passed).
+
+## The project cost drilldown (2026-12-07)
+
+The owner's call, after Builk's "Project Cost Drilldown Report": "so it can
+easily check what is the total budget available and what cost allocated or
+request link to it", in Budget Monitoring; his answers: pending purchase
+requests count under Requested, the product group heads the items, the Budget
+Monitoring View All right, and the declared value with the supplier's price.
+
+- **Requested now counts a purchase request waiting for approval** (a
+  DIRECT_TO_JOB request on the project, PENDING_APPROVAL, its lines'
+  `estimatedAmount` by budget line). `waitingDocuments(jobId, own)` in
+  `shared/projectBudget.ts` is the ONE reading of what waits, document by
+  document and line (`own.purchaseRequestId` beside the others);
+  `requestedByLine()` sums it. Shown, never subtracted, as before.
+- **`projectCostDrilldown(jobId, { costCategoryId, from, to })`**
+  (`shared/costDrilldown.ts`): budget line → product group → item, every item
+  naming its document. The ledger rows (COMMITTED, INCURRED, CONSUMED)
+  grouped by line and source document net out (a release is a negative row on
+  the same document), and each document's net is spread over its own lines
+  (`spreadCents()`, exact; a purchase request's by what is still to receive,
+  a standalone order's by what is still to come) as **Allocated**, beside the
+  line in full as **Amount**; `waitingDocuments()` gives the REQUESTED rows.
+  A line's items therefore add up to Budget Monitoring's Committed, Incurred,
+  Consumed and Requested for that line. Costs are the declared value; a
+  receipt or order line notes the supplier's own price where it differs.
+  Overtime prints its amount, never the rate. A date range narrows the
+  ledger rows by when they happened and a waiting document by when it was
+  raised; budget and available stay whole. Nothing is stored.
+- **Routes** (`gops.budget_monitoring.view_all`): `GET /jobs/:id/drilldown`,
+  `/drilldown/csv`, `/drilldown/pdf` ("Project Cost Drilldown", landscape, a
+  table per line with its product-group subheadings and a totals box), both
+  exports audited on the job.
+- **The card** "Cost drilldown" (`pages/delivery/CostDrilldown.tsx`) sits on
+  the project's Budget tab between Budget monitoring and the Cost ledger:
+  budget line (the same `?line=` as the ledger), stage and date filters, each
+  line folding open under a head of Budget · Committed · Incurred · Requested
+  · Remaining, items under their product group, a foot of items, documents,
+  allocated, budget and remaining; CSV and Print. A line name in Budget
+  monitoring opens the drilldown on it.
+- verify-delivery pins it (240).
