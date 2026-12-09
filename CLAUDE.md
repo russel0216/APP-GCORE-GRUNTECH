@@ -9564,6 +9564,20 @@ module 3, on the supplier bill G-FIN already had.
   pesos; a different rate on payment day is not posted anywhere (no general
   ledger). verify-finance pins it.
 
+- **A bill names its purchase order on the form, and may carry no VAT**
+  (2026-12-09, help tickets GT-HT-2026-0048 / 0050 / 0053 / 0057: HORIBA's
+  USD 5,663 order billed as ₱5,663 because the form could link an order only
+  through goods received). "+ New supplier bill" and a draft's Modify have a
+  **Purchase order** picker once the supplier is chosen — `GET
+  /supplier-bills/orders?supplierId=` (above `/:id`, `gfin.ap.create`: the
+  supplier's ISSUED, PARTIALLY_RECEIVED and RECEIVED orders, newest first,
+  with the live bills already naming each); picking one fills the bill
+  from `/order-lines` (its lines, currency, rate, VAT and "prices include
+  VAT"). Nothing new on the API: `orderId` was always taken, and a bill
+  naming an order never posts. **"Apply VAT"** on the form (on by default; a
+  bill on an order follows the order's VAT, so an import order gives 0%)
+  sends `vatRate` 0 when unticked; the form now always sends `vatRate`.
+
 ## Budget requests and liquidations in G-FIN (2026-10-15)
 
 The owner's modules 4 and 5, on the budget request (project cash) G-FIN

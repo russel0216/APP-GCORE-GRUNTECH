@@ -2399,6 +2399,47 @@ billRoutes.get(
   }),
 );
 
+/**
+ * A supplier's purchase orders a bill may name (2026-12-09, help tickets
+ * GT-HT-2026-0048 / 0050 / 0053: HORIBA's USD order billed in pesos because
+ * the form could link an order only through goods received). Issued, partly
+ * or fully received — never a draft, a pending or a cancelled one — newest
+ * first, each with what live bills already name it. Above `/:id`.
+ */
+billRoutes.get(
+  '/orders',
+  require_('gfin.ap.create'),
+  handler(async (req, res) => {
+    const supplierId = String(req.query.supplierId ?? '');
+    if (!supplierId) throw badRequest('Which supplier?');
+    const orders = await prisma.purchaseOrder.findMany({
+      where: { supplierId, status: { in: ['ISSUED', 'PARTIALLY_RECEIVED', 'RECEIVED'] } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: {
+        id: true,
+        number: true,
+        status: true,
+        currency: true,
+        total: true,
+        job: { select: { number: true, name: true } },
+        bills: { where: { status: { not: 'CANCELLED' } }, select: { number: true } },
+      },
+    });
+    res.json(
+      orders.map((o) => ({
+        id: o.id,
+        number: o.number,
+        status: o.status,
+        currency: o.currency,
+        total: num(o.total),
+        job: o.job,
+        bills: o.bills.map((b) => b.number),
+      })),
+    );
+  }),
+);
+
 billRoutes.get(
   '/',
   requireView('gfin', 'ap'),

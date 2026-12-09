@@ -2147,6 +2147,28 @@ async function main() {
         noOrder.status === 400,
       `${orderLines.status} ${JSON.stringify(orderLines.body).slice(0, 240)} / ${noOrder.status}`,
     );
+    // A bill may name an order picked on the form, and carry no VAT
+    // (2026-12-09, help tickets GT-HT-2026-0048 / 0050 / 0053 / 0057).
+    const billable = await fin('GET', `/supplier-bills/orders?supplierId=${order.supplierId}`);
+    const noSupplier = await fin('GET', '/supplier-bills/orders');
+    const importBill = await fin('POST', '/supplier-bills', {
+      supplierId: order.supplierId,
+      orderId: order.id,
+      vatRate: 0,
+      notes: `${TAG} import bill`,
+      lines: [{ description: `${TAG} import`, quantity: 1, unitPrice: 1_000 }],
+    });
+    check(
+      'the bill form lists the supplier’s orders, and a bill naming one is saved with no VAT when told',
+      billable.status === 200 &&
+        (billable.body as { id: string }[]).some((o) => o.id === order.id) &&
+        noSupplier.status === 400 &&
+        importBill.status === 201 &&
+        importBill.body.vatAmount === 0 &&
+        importBill.body.total === 1_000,
+      `${billable.status} ${noSupplier.status} ${importBill.status} ${JSON.stringify(importBill.body).slice(0, 160)}`,
+    );
+    if (importBill.body.id) await prisma.supplierBill.delete({ where: { id: String(importBill.body.id) } }).catch(() => {});
     // Money on paper: a total names the company's currency, a table's figures do not.
     const currency = (await prisma.company.findUnique({ where: { id: 'company' }, select: { currency: true } }))?.currency?.trim() || 'PHP';
     const peso = (n: number) => `${currency} ${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

@@ -162,6 +162,18 @@ interface OrderLines {
   }[];
 }
 
+/** GET /supplier-bills/orders — a supplier's issued orders a bill may name. */
+interface SupplierOrder {
+  id: string;
+  number: string;
+  status: string;
+  currency: string;
+  total: number;
+  job: { number: string; name: string } | null;
+  /** Live bills already naming it. */
+  bills: string[];
+}
+
 /** GET /supplier-bills/currencies — what the bill form's Currency offers. */
 interface BillCurrencies {
   company: string;
@@ -607,35 +619,74 @@ function NewBillModal({
   const [orderLines, setOrderLines] = useState<OrderLines | null>(null);
   // Files picked on the form, filed on the bill when it is saved (2026-11-11).
   const [files, setFiles] = useState<File[]>([]);
+  // The purchase order the bill names (2026-12-09, help tickets
+  // GT-HT-2026-0048 / 0050 / 0053): the queue's receiving's order, the draft's
+  // own, or one of the supplier's issued orders picked here — a bill that
+  // arrives before the goods (a downpayment, a proforma) names its order too.
+  const [orderId, setOrderId] = useState<string>(existing?.order?.id ?? from?.order.id ?? '');
+  const [supplierOrders, setSupplierOrders] = useState<SupplierOrder[] | null>(null);
+  // VAT (2026-12-09, GT-HT-2026-0057): an imported bill carries none. A bill on
+  // an order takes the order's; the tick switches it off by hand.
+  const [applyVat, setApplyVat] = useState<boolean>(existing ? existing.vatRate > 0 : true);
+  /** Fill the bill from an order: its lines, currency, rate, VAT and "prices include VAT". */
+  function fillFromOrder(o: OrderLines) {
+    setOrderLines(o);
+    setApplyVat(o.vatRate > 0);
+    if (o.lines.length === 0) return;
+    // An order in another currency is billed in it, at the order's own rate.
+    const foreignOrder = o.exchangeRate != null || o.rateMissing;
+    if (foreignOrder) {
+      setCurrency(o.currency);
+      if (o.exchangeRate) setRate(o.exchangeRate);
+    }
+    setLines(
+      o.lines.map((l) => ({
+        description: l.description,
+        quantity: l.quantity,
+        unitPrice: foreignOrder ? l.orderUnitPrice : l.unitPrice,
+        fromOrder: { unit: l.unit, ordered: l.quantity, receivedHere: l.receivedHere, receivedAll: l.receivedAll },
+      })),
+    );
+    setForm((f) => ({ ...f, vatInclusive: o.vatInclusive }));
+  }
   useEffect(() => {
     if (existing || !from) return;
     api
       .get<OrderLines>(`/supplier-bills/order-lines?orderId=${from.order.id}&receivingId=${from.id}`)
-      .then((o) => {
-        setOrderLines(o);
-        if (o.lines.length === 0) return;
-        // An order in another currency is billed in it, at the order's own rate.
-        const foreignOrder = o.exchangeRate != null || o.rateMissing;
-        if (foreignOrder) {
-          setCurrency(o.currency);
-          if (o.exchangeRate) setRate(o.exchangeRate);
-        }
-        setLines(
-          o.lines.map((l) => ({
-            description: l.description,
-            quantity: l.quantity,
-            unitPrice: foreignOrder ? l.orderUnitPrice : l.unitPrice,
-            fromOrder: { unit: l.unit, ordered: l.quantity, receivedHere: l.receivedHere, receivedAll: l.receivedAll },
-          })),
-        );
-        setForm((f) => ({ ...f, vatInclusive: o.vatInclusive }));
-      })
+      .then(fillFromOrder)
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // What the bill is matched to: the queue's receiving, or the draft's own.
-  const matchedTo = from?.number ?? existing?.receiving?.number ?? null;
-  const onOrder = !!from || !!existing?.order;
+  // The supplier's orders a bill may name — not on a bill from the receivings queue.
+  const supplierId = supplier?.id ?? null;
+  useEffect(() => {
+    if (from || !supplierId) {
+      setSupplierOrders(null);
+      return;
+    }
+    api
+      .get<SupplierOrder[]>(`/supplier-bills/orders?supplierId=${supplierId}`)
+      .then(setSupplierOrders)
+      .catch(() => setSupplierOrders([]));
+  }, [from, supplierId]);
+  /** Picking an order fills the bill from it; "none" leaves the lines as they are. */
+  function pickOrder(id: string) {
+    setOrderId(id);
+    if (!id) {
+      setOrderLines(null);
+      return;
+    }
+    api
+      .get<OrderLines>(`/supplier-bills/order-lines?orderId=${id}`)
+      .then(fillFromOrder)
+      .catch((err) => setError(err));
+  }
+  // What the bill is matched to: the queue's receiving, or the draft's own
+  // (while it still names the order that receiving was against).
+  const keepsReceiving = !!existing?.receiving && orderId === (existing.order?.id ?? '');
+  const matchedTo = from?.number ?? (keepsReceiving ? existing?.receiving?.number : null) ?? null;
+  const onOrder = !!orderId;
+  const pickedOrder = supplierOrders?.find((o) => o.id === orderId) ?? null;
 
   useEffect(() => {
     api.get<typeof jobs>('/jobs/lookup?includeClosed=true').then(setJobs).catch(() => {});
@@ -660,8 +711,14 @@ function NewBillModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A draft keeps the VAT rate it was entered with; a new bill takes today's.
-  const vatRate = existing?.vatRate ?? orderLines?.vatRate ?? settings?.vatRate ?? 0.12;
+  // A draft keeps the VAT rate it was entered with; a new bill takes the
+  // order's, else today's. "Apply VAT" unticked makes it 0% (an import).
+  const fullRate =
+    (existing && existing.vatRate > 0 ? existing.vatRate : null) ??
+    (orderLines && orderLines.vatRate > 0 ? orderLines.vatRate : null) ??
+    settings?.vatRate ??
+    0.12;
+  const vatRate = applyVat ? fullRate : 0;
   const goodsRate = settings?.supplierEwtGoods ?? 0.01;
   const servicesRate = settings?.supplierEwtServices ?? 0.02;
   // A rate the settings no longer offer stays choosable on the draft that has it.
@@ -715,8 +772,8 @@ function NewBillModal({
     try {
       const body = {
         supplierId: supplier.id,
-        orderId: existing ? existing.order?.id ?? null : from?.order.id ?? null,
-        receivingId: existing ? existing.receiving?.id ?? null : from?.id ?? null,
+        orderId: orderId || null,
+        receivingId: from ? from.id : keepsReceiving ? existing?.receiving?.id ?? null : null,
         jobId: form.jobId || null,
         costCategoryId: form.costCategoryId || null,
         officeBudgetLineId: onOrder || form.jobId ? null : form.officeBudgetLineId || null,
@@ -727,8 +784,8 @@ function NewBillModal({
         // Left empty on a bill against an order, the order's author is the purchaser.
         purchaserId: form.typingPurchaser ? null : form.purchaserId || null,
         purchaserName: form.typingPurchaser ? form.purchaserName.trim() || null : null,
-        ...(existing ? { vatRate: existing.vatRate } : orderLines ? { vatRate: orderLines.vatRate } : {}),
-        vatInclusive: form.vatInclusive,
+        vatRate,
+        vatInclusive: applyVat && form.vatInclusive,
         ewtRate: form.ewtRate,
         currency,
         exchangeRate: foreign && rate ? Number(rate) : null,
@@ -794,6 +851,11 @@ function NewBillModal({
           already charged to the project when they arrived, so approving this bill makes it
           payable and charges nothing further.
         </div>
+      ) : onOrder ? (
+        <div className="alert info">
+          This bill names a purchase order. Approving it makes it payable and charges nothing —
+          the goods are charged to the project when the Incoming report receives them.
+        </div>
       ) : (
         <div className="alert warn">
           A bill with no receiving behind it — a subcontractor's certificate, a service call —
@@ -820,6 +882,34 @@ function NewBillModal({
           />
         </Field>
       </div>
+
+      {!from && supplier && (
+        <Field
+          label="Purchase order"
+          hint={
+            supplierOrders === null
+              ? 'Listing the supplier’s orders…'
+              : supplierOrders.length === 0 && !orderId
+                ? 'This supplier has no issued purchase order'
+                : pickedOrder?.bills.length
+                  ? `Already named by ${pickedOrder.bills.join(', ')}`
+                  : 'Picking one fills the bill from it: its lines, currency, rate and VAT'
+          }
+        >
+          <SearchSelect value={orderId} onChange={(e) => pickOrder(e.target.value)}>
+            <option value="">— none —</option>
+            {existing?.order && !supplierOrders?.some((o) => o.id === existing.order?.id) && (
+              <option value={existing.order.id}>{existing.order.number}</option>
+            )}
+            {(supplierOrders ?? []).map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.number} — {formatMoney(o.total, o.currency)}
+                {o.job ? ` · ${o.job.number}` : ''} · {o.status === 'ISSUED' ? 'not yet received' : o.status === 'RECEIVED' ? 'received' : 'partly received'}
+              </option>
+            ))}
+          </SearchSelect>
+        </Field>
+      )}
 
       <div className="grid grid-2">
         <Field label="Bill date">
@@ -1082,10 +1172,17 @@ function NewBillModal({
       <div className="grid grid-2 fin-gap-top">
         <div>
           <Checkbox
-            checked={form.vatInclusive}
-            onChange={(v) => setForm({ ...form, vatInclusive: v })}
-            label="Their prices already include VAT"
+            checked={applyVat}
+            onChange={setApplyVat}
+            label={`Apply VAT (${(fullRate * 100).toFixed(0)}%) — untick for an import or a supplier that bills no VAT`}
           />
+          {applyVat && (
+            <Checkbox
+              checked={form.vatInclusive}
+              onChange={(v) => setForm({ ...form, vatInclusive: v })}
+              label="Their prices already include VAT"
+            />
+          )}
           <Field
             label="Withhold from this supplier"
             hint="Withheld on the subtotal, never on the VAT. Zero unless you are sure."
