@@ -9578,6 +9578,37 @@ module 3, on the supplier bill G-FIN already had.
   bill on an order follows the order's VAT, so an import order gives 0%)
   sends `vatRate` 0 when unticked; the form now always sends `vatRate`.
 
+## Files filed one at a time, and receipts added while pending (2026-12-09)
+
+Help tickets GT-HT-2026-0055 and 0058: a reimbursement's 22 MB PDF was told
+"the attachments could not be filed" while the server had kept it (a slow
+upload ran past the tunnel's time limit), and another's receipts never landed
+with no reason given. The owner's calls: one file at a time, honest; and the
+claimant may ADD receipts while the claim waits for approval.
+
+- **`uploadFiles(entityType, entityId, files, onState)`** (`web/src/lib/uploads.ts`)
+  is the one way a form files files: each file its own request (XHR, with
+  progress), a file over the limit refused before it is sent, a refusal
+  carrying the server's own words, and a dropped connection (no answer, a
+  gateway 5xx) followed by a re-read of the record's files — a file the server
+  kept anyway counts as filed. `failedSummary()` names each file not filed.
+  `components/PendingFiles.tsx` is the picker and list on the reimbursement,
+  cash advance, budget request and purchase order pages and the supplier bill
+  form (size, "over the 25 MB limit", sending %, filed / not filed and why);
+  a page whose files did not all go is saved but NOT submitted, and says so.
+  The `Attachments` card sends the same way and says the limit.
+- **`GET /attachments/limits?entityType=`** answers the ceiling in MB (the CAD
+  one for a CAD type). The upload's 413 names it; a refused file TYPE is a 400
+  naming the file ("… is not accepted. Save it as a PDF, JPEG or PNG"), not a
+  500. Every upload writes an UPDATED audit row "Added file …" on its record.
+- **Adding is a mode of its own**: `registerAttachmentGuard(type, guard,
+  { write, add })` and `mayAccessAttachments(…, 'add')`; the upload asks `add`
+  (else `write`, else the guard), the DELETE `write`. A reimbursement's files
+  (`expense_claim`) are ADDED on a draft or while PENDING_APPROVAL and REMOVED
+  on a draft only, by the claimant (Edit Own) or Edit All — the claim page's
+  card takes `canAdd`. (The guard's draft-only rule had never been read: the
+  generic routes call a guard with no mode.)
+
 ## Budget requests and liquidations in G-FIN (2026-10-15)
 
 The owner's modules 4 and 5, on the budget request (project cash) G-FIN

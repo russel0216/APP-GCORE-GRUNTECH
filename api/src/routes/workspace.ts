@@ -9,7 +9,8 @@ import { ratePct } from '../shared/listPaper';
 import fs from 'node:fs';
 import { z } from 'zod';
 import { prisma } from '../prisma';
-import { handler, parseBody, listQuery, listResult, notFound, badRequest, forbidden } from '../http/kit';
+import { handler, parseBody, listQuery, listResult, notFound, badRequest, forbidden, HttpError } from '../http/kit';
+import { env } from '../env';
 import { authenticate, currentUser } from '../auth/middleware';
 import { globalSearch, searchProviders, canSearch } from '../shared/search';
 import { act, contactOf, deciderFor, followUp, historyFor, mayReopen, pendingFor, reopenApproved } from '../shared/approvals';
@@ -924,11 +925,20 @@ const guardWrite = handler(async (req, _res, next) => {
   const me = currentUser(req);
   const { entityType, entityId } = req.params;
   if (!(await mayAccessAttachments(me, entityType, entityId))) throw notFound('Record not found');
-  if (!(await mayAccessAttachments(me, entityType, entityId, 'write'))) {
+  if (!(await mayAccessAttachments(me, entityType, entityId, 'add'))) {
     throw forbidden('Files on this record are added and removed through its own screen');
   }
   next();
 });
+
+/** The upload ceilings, so a form refuses a file too large before sending it. */
+attachmentRoutes.get(
+  '/limits',
+  handler(async (req, res) => {
+    const type = String(req.query.entityType ?? '');
+    res.json({ maxMb: type && isCadEntity(type) ? env.maxCadUploadMb : env.maxUploadMb });
+  }),
+);
 
 attachmentRoutes.get(
   '/:entityType/:entityId',
@@ -947,7 +957,17 @@ attachmentRoutes.post(
   '/:entityType/:entityId',
   guardWrite,
   // A CAD record's files take the CAD ceiling (MAX_CAD_UPLOAD_MB); everything else the ordinary one.
-  (req, res, next) => (isCadEntity(req.params.entityType) ? cadUpload : upload).array('files', 20)(req, res, next),
+  (req, res, next) => {
+    const cad = isCadEntity(req.params.entityType);
+    (cad ? cadUpload : upload).array('files', 20)(req, res, (err?: unknown) => {
+      // Say the ceiling in the refusal: "too large" alone left people guessing.
+      if ((err as { code?: string } | undefined)?.code === 'LIMIT_FILE_SIZE') {
+        const mb = cad ? env.maxCadUploadMb : env.maxUploadMb;
+        return next(new HttpError(413, `That file is larger than ${mb} MB, the most one file may be. Make it smaller (save the PDF again at a lower quality, or split it) and try again`));
+      }
+      next(err);
+    });
+  },
   handler(async (req, res) => {
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
     if (!files.length) throw badRequest('No files were uploaded');
@@ -966,6 +986,17 @@ attachmentRoutes.post(
         }),
       );
     }
+    // The record's history says what was added, as it says what was removed.
+    await audit(
+      {
+        entityType: req.params.entityType,
+        entityId: req.params.entityId,
+        action: 'UPDATED',
+        summary: `Added file${saved.length === 1 ? '' : 's'} ${saved.map((a) => a.fileName).join(', ')}`,
+        after: { attachmentIds: saved.map((a) => a.id) },
+      },
+      req,
+    );
     res.status(201).json(saved);
   }),
 );
@@ -980,7 +1011,7 @@ attachmentRoutes.delete(
       throw badRequest('Only the person who uploaded a file can remove it');
     }
     if (!(await mayAccessAttachments(me, row.entityType, row.entityId, 'write'))) {
-      throw forbidden('Files on this record are added and removed through its own screen');
+      throw forbidden('This file cannot be removed now — a record waiting for approval, or one decided, keeps the files it was sent with');
     }
     await deleteAttachment(req.params.id);
     // Filed under the record it came off, so its history says so; the

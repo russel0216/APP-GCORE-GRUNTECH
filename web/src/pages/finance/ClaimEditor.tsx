@@ -13,6 +13,8 @@ import { OfficeLineAdvice, OfficeLineSelect, useOfficeLines, type CurrentOfficeL
 import { ChargeCell, chargeBody, chargeKey, chargeOf, type LineCharge } from '../../components/LineCharge';
 import { SearchSelect } from '../../components/SearchSelect';
 import { MemoryInput } from '../../components/MemoryInput';
+import { PendingFiles } from '../../components/PendingFiles';
+import { uploadFiles, failedSummary, type FileState } from '../../lib/uploads';
 
 /**
  * The reimbursement as a PAGE (2026-10-19, the owner's call: "do the same for
@@ -127,6 +129,7 @@ export function ClaimEditor() {
   const officeBudgets = useOfficeLines();
   const [lines, setLines] = useState<Line[]>(() => [blankLine(today)]);
   const [files, setFiles] = useState<File[]>([]);
+  const [fileStates, setFileStates] = useState<Record<number, FileState>>({});
   const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
@@ -356,17 +359,19 @@ export function ClaimEditor() {
         ? (await api.put<{ id: string }>(`/expense-claims/${existing.id}`, body)).id
         : (await api.post<{ id: string }>('/expense-claims', body)).id;
       setSaved(snapshot(header, lines));
+      // One file at a time, each with its progress; a file not filed is named
+      // with the reason, and the document is then NOT submitted, so nobody
+      // approves it without its papers (2026-12-09, GT-HT-2026-0055/0058).
+      let notFiled: string | null = null;
       if (files.length) {
-        const form = new FormData();
-        for (const f of files) form.append('files', f);
-        try {
-          await api.post(`/attachments/expense_claim/${savedId}`, form);
-          setFiles([]);
-        } catch {
-          toast('error', `Saved, but the attachments could not be filed — add them on the ${kindWord}`);
-        }
+        setFileStates({});
+        const outcome = await uploadFiles('expense_claim', savedId, files, (i, st) => setFileStates((cur) => ({ ...cur, [i]: st })));
+        notFiled = failedSummary(outcome);
+        if (notFiled) toast('error', `Saved${submit ? ' as a draft — not submitted' : ''}. ${notFiled}. Add it on the ${kindWord}'s page${submit ? ', then submit' : ''}`);
       }
-      if (submit) {
+      if (notFiled) {
+        /* said above */
+      } else if (submit) {
         try {
           await api.post(`/expense-claims/${savedId}/submit`);
           toast('ok', 'Saved and submitted for approval');
@@ -799,29 +804,7 @@ export function ClaimEditor() {
               sees them from the first step.
               {existing ? ' Files already on it stay; add more here or on its page.' : ''}
             </p>
-            <input
-              type="file"
-              multiple
-              accept="image/*,application/pdf"
-              aria-label="Attach receipts"
-              onChange={(e) => {
-                const picked = Array.from(e.target.files ?? []);
-                setFiles((cur) => [...cur, ...picked]);
-                e.target.value = '';
-              }}
-            />
-            {files.length > 0 && (
-              <ul className="fin-files">
-                {files.map((f, i) => (
-                  <li key={`${f.name}-${i}`}>
-                    <span>{f.name}</span>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <PendingFiles entityType="expense_claim" files={files} onChange={setFiles} states={fileStates} accept="image/*,application/pdf" label="Attach receipts" />
           </section>
 
           <section className="card" aria-labelledby="cl-approval">

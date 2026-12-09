@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth';
 import { Empty, ErrorBox, Loading, formatDateTime, useToast } from './ui';
 import { Icon } from './Icon';
 import { isSpreadsheet } from '../lib/spreadsheet';
+import { failedSummary, uploadFiles, uploadLimitMb } from '../lib/uploads';
 import { pdfFirstPage } from '../lib/pdfThumb';
 
 /**
@@ -164,6 +165,7 @@ export function Attachments({
   title = 'Attachments',
   hint,
   canEdit = true,
+  canAdd,
   onCount,
 }: {
   entityType: string;
@@ -171,6 +173,11 @@ export function Attachments({
   title?: string;
   hint?: string;
   canEdit?: boolean;
+  /**
+   * May add a file where removing is not allowed (a reimbursement waiting for
+   * approval takes another receipt, 2026-12-09). Defaults to `canEdit`.
+   */
+  canAdd?: boolean;
   /** Told how many files are on it, after each load (a page that reads "is anything filed?"). */
   onCount?: (count: number) => void;
 }) {
@@ -181,6 +188,12 @@ export function Attachments({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+  const [limit, setLimit] = useState<number | null>(null);
+  const adding = canAdd ?? canEdit;
+  useEffect(() => {
+    if (adding) void uploadLimitMb(entityType).then(setLimit);
+  }, [adding, entityType]);
 
   const load = useCallback(() => {
     api
@@ -201,14 +214,17 @@ export function Attachments({
     setBusy(true);
     setError(null);
     try {
-      const form = new FormData();
-      for (const f of list) form.append('files', f);
-      await api.post(`/attachments/${entityType}/${entityId}`, form);
-      toast('ok', `${list.length} file${list.length === 1 ? '' : 's'} attached`);
+      // One at a time, with progress; a refusal names the file and the reason
+      // (2026-12-09, help tickets GT-HT-2026-0055 and 0058).
+      const outcome = await uploadFiles(entityType, entityId, list, (i, st) =>
+        setSending(st.state === 'sending' ? `Sending ${list[i].name}${list.length > 1 ? ` (${i + 1} of ${list.length})` : ''} — ${st.pct}%` : null),
+      );
+      const missed = failedSummary(outcome);
+      if (missed) setError(new Error(missed));
+      if (outcome.filed.length) toast('ok', `${outcome.filed.length} file${outcome.filed.length === 1 ? '' : 's'} attached`);
       load();
-    } catch (err) {
-      setError(err);
     } finally {
+      setSending(null);
       setBusy(false);
       if (fileRef.current) fileRef.current.value = '';
     }
@@ -250,7 +266,7 @@ export function Attachments({
       ) : rows.length === 0 ? (
         <Empty
           title="Nothing attached yet"
-          hint={canEdit ? 'Drop a file here, or use the button below.' : undefined}
+          hint={adding ? 'Drop a file here, or use the button below.' : undefined}
         />
       ) : (
         <ul className="attach-stack">
@@ -283,7 +299,7 @@ export function Attachments({
         </ul>
       )}
 
-      {canEdit && (
+      {adding && (
         <div
           className={`attach-drop${dragging ? ' over' : ''}`}
           onDragOver={(e) => {
@@ -307,7 +323,9 @@ export function Attachments({
           <button className="btn btn-sm" onClick={() => fileRef.current?.click()} disabled={busy}>
             {busy ? 'Uploading…' : 'Attach a file'}
           </button>
-          <span className="faint">or drop one here</span>
+          <span className="faint">
+            {sending ?? `or drop one here${limit !== null ? ` — each file up to ${limit} MB` : ''}`}
+          </span>
         </div>
       )}
     </section>

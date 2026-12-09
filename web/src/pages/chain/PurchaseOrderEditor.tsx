@@ -14,6 +14,8 @@ import { ItemCell, type BudgetLine, type Category, type Route, type Suggestion }
 import { SearchSelect } from '../../components/SearchSelect';
 import { BatchRequestsPanel } from './Orders';
 import { OfficeLineAdvice, OfficeLineSelect, useOfficeLines, type CurrentOfficeLine } from '../../components/OfficeLine';
+import { PendingFiles } from '../../components/PendingFiles';
+import { uploadFiles, failedSummary, type FileState } from '../../lib/uploads';
 
 /**
  * The purchase order as a PAGE (2026-10-13, the owner's call after the
@@ -288,6 +290,7 @@ export function PurchaseOrderEditor() {
   const [saved, setSaved] = useState<string | null>(null);
   /** Files picked before the first save or a submit (2026-11-23) — filed with the save, before it goes for approval. */
   const [files, setFiles] = useState<File[]>([]);
+  const [fileStates, setFileStates] = useState<Record<number, FileState>>({});
   /** "+ Add another purchase request" on a new order from requests (2026-11-23). */
   const [addingRequest, setAddingRequest] = useState(false);
 
@@ -609,17 +612,19 @@ export function PurchaseOrderEditor() {
       setSaved(snapshot(header, lines));
       setSavedOfficeLineId(officeLineId);
       // Filed before a submit, so the approvers see them from the first step.
+      // One file at a time, each with its progress; a file not filed is named
+      // with the reason, and the document is then NOT submitted, so nobody
+      // approves it without its papers (2026-12-09, GT-HT-2026-0055/0058).
+      let notFiled: string | null = null;
       if (files.length) {
-        const form = new FormData();
-        for (const f of files) form.append('files', f);
-        try {
-          await api.post(`/attachments/purchase_order/${savedId}`, form);
-          setFiles([]);
-        } catch {
-          toast('error', 'Saved, but the attachments could not be filed — add them on the purchase order');
-        }
+        setFileStates({});
+        const outcome = await uploadFiles('purchase_order', savedId, files, (i, st) => setFileStates((cur) => ({ ...cur, [i]: st })));
+        notFiled = failedSummary(outcome);
+        if (notFiled) toast('error', `Saved${submit ? ' as a draft — not submitted' : ''}. ${notFiled}. Add it on the purchase order's page${submit ? ', then submit' : ''}`);
       }
-      if (submit) {
+      if (notFiled) {
+        /* said above */
+      } else if (submit) {
         try {
           await api.post(`/purchase-orders/${savedId}/submit`);
           toast('ok', 'Saved and submitted for approval');
@@ -1239,29 +1244,7 @@ export function PurchaseOrderEditor() {
               The supplier's quotation, a drawing or anything the approvers should see — filed when you save, before it goes for
               approval. {existing ? 'Files already on the order stay; add more here or on its page.' : "The purchase request's files come with it on its own."}
             </p>
-            <input
-              type="file"
-              multiple
-              accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc"
-              aria-label="Attach files to the purchase order"
-              onChange={(e) => {
-                const picked = Array.from(e.target.files ?? []);
-                setFiles((cur) => [...cur, ...picked]);
-                e.target.value = '';
-              }}
-            />
-            {files.length > 0 && (
-              <ul className="fin-files">
-                {files.map((f, i) => (
-                  <li key={`${f.name}-${i}`}>
-                    <span>{f.name}</span>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <PendingFiles entityType="purchase_order" files={files} onChange={setFiles} states={fileStates} accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc" label="Attach files to the purchase order" />
           </section>
 
           {/* ── Approval ────────────────────────────────────────────────────── */}

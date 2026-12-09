@@ -22,6 +22,8 @@ import type { BudgetLine, Route } from '../chain/PurchaseRequisitionEditor';
 import type { BudgetRequest, RequestSource } from './BudgetRequests';
 import { NO_CHARGE, chargeKey, type LineCharge } from '../../components/LineCharge';
 import { SearchSelect } from '../../components/SearchSelect';
+import { PendingFiles } from '../../components/PendingFiles';
+import { uploadFiles, failedSummary, type FileState } from '../../lib/uploads';
 
 /**
  * The budget request as a PAGE (2026-10-19, the owner's call: "budget request
@@ -137,6 +139,7 @@ export function BudgetRequestEditor() {
   const [busy, setBusy] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [fileStates, setFileStates] = useState<Record<number, FileState>>({});
   // Raised from Sales › Travel Requests (2026-11-14, the owner's call): a
   // travel request is charged to a quotation, a sales order or an office
   // budget — a project's is raised on the project's own Travel Requests tab.
@@ -346,17 +349,19 @@ export function BudgetRequestEditor() {
         : (await api.post<{ id: string }>('/budget-requests', body)).id;
       setSaved(snapshot(header, lines));
       // Filed before a submit, so the approvers see them from the first step.
+      // One file at a time, each with its progress; a file not filed is named
+      // with the reason, and the document is then NOT submitted, so nobody
+      // approves it without its papers (2026-12-09, GT-HT-2026-0055/0058).
+      let notFiled: string | null = null;
       if (files.length) {
-        const form = new FormData();
-        for (const f of files) form.append('files', f);
-        try {
-          await api.post(`/attachments/budget_request/${savedId}`, form);
-          setFiles([]);
-        } catch {
-          toast('error', 'Saved, but the attachments could not be filed — add them on the budget request');
-        }
+        setFileStates({});
+        const outcome = await uploadFiles('budget_request', savedId, files, (i, st) => setFileStates((cur) => ({ ...cur, [i]: st })));
+        notFiled = failedSummary(outcome);
+        if (notFiled) toast('error', `Saved${submit ? ' as a draft — not submitted' : ''}. ${notFiled}. Add it on the request's page${submit ? ', then submit' : ''}`);
       }
-      if (submit) {
+      if (notFiled) {
+        /* said above */
+      } else if (submit) {
         try {
           await api.post(`/budget-requests/${savedId}/submit`);
           toast('ok', 'Saved and submitted for approval');
@@ -679,29 +684,7 @@ export function BudgetRequestEditor() {
               Quotations, a breakdown or anything that supports the request — they go with it, so the approvers see them.
               {existing ? ' Files already on it stay; add more here or on its page.' : ''}
             </p>
-            <input
-              type="file"
-              multiple
-              accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc"
-              aria-label="Attach supporting papers"
-              onChange={(e) => {
-                const picked = Array.from(e.target.files ?? []);
-                setFiles((cur) => [...cur, ...picked]);
-                e.target.value = '';
-              }}
-            />
-            {files.length > 0 && (
-              <ul className="fin-files">
-                {files.map((f, i) => (
-                  <li key={`${f.name}-${i}`}>
-                    <span>{f.name}</span>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <PendingFiles entityType="budget_request" files={files} onChange={setFiles} states={fileStates} accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc" label="Attach supporting papers" />
           </section>
 
           <section className="card" aria-labelledby="br-approval">

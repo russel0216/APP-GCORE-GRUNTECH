@@ -516,8 +516,10 @@ export function ExpenseClaimDetail() {
         entityId={row.id}
         title="Receipts and attachments"
         hint="Scans or photos of the ORs listed under Receipts — the approver's reference. Click a page to open the whole file."
-        // Receipts change with the claim: on a draft, by whoever may modify it.
+        // Receipts are removed on a draft, and ADDED on a draft or while it waits
+        // for approval (2026-12-09), by whoever may modify it.
         canEdit={canModify}
+        canAdd={(row.status === 'DRAFT' || row.status === 'PENDING_APPROVAL') && mayEdit}
       />
 
       <ErrorBox error={error} />

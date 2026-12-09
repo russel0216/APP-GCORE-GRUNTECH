@@ -21,6 +21,8 @@ import { todayLocal } from '../../lib/day';
 import type { Route } from '../chain/PurchaseRequisitionEditor';
 import type { Advance } from './CashAdvances';
 import { SearchSelect } from '../../components/SearchSelect';
+import { PendingFiles } from '../../components/PendingFiles';
+import { uploadFiles, failedSummary, type FileState } from '../../lib/uploads';
 
 /**
  * The cash advance as a PAGE (2026-10-19, the owner's call: "do the same for
@@ -63,6 +65,7 @@ export function CashAdvanceEditor() {
   const [attempted, setAttempted] = useState(false);
   // Supporting papers for finance's check, filed with the save (2026-10-21).
   const [files, setFiles] = useState<File[]>([]);
+  const [fileStates, setFileStates] = useState<Record<number, FileState>>({});
   const [header, setHeader] = useState<Header>({ requestDate: todayLocal(), neededBy: '', purpose: '', jobId: '', costCategoryId: '', officeBudgetLineId: '', notes: '' });
   const officeBudgets = useOfficeLines();
   const [lines, setLines] = useState<RequestLine[]>(() => [blankRequestLine()]);
@@ -155,17 +158,19 @@ export function CashAdvanceEditor() {
         ? (await api.put<{ id: string }>(`/cash-advances/${existing.id}`, body)).id
         : (await api.post<{ id: string }>('/cash-advances', body)).id;
       setSaved(snapshot(header, lines));
+      // One file at a time, each with its progress; a file not filed is named
+      // with the reason, and the document is then NOT submitted, so nobody
+      // approves it without its papers (2026-12-09, GT-HT-2026-0055/0058).
+      let notFiled: string | null = null;
       if (files.length) {
-        const form = new FormData();
-        for (const f of files) form.append('files', f);
-        try {
-          await api.post(`/attachments/cash_advance/${savedId}`, form);
-          setFiles([]);
-        } catch {
-          toast('error', 'Saved, but the attachments could not be filed — add them on the cash advance');
-        }
+        setFileStates({});
+        const outcome = await uploadFiles('cash_advance', savedId, files, (i, st) => setFileStates((cur) => ({ ...cur, [i]: st })));
+        notFiled = failedSummary(outcome);
+        if (notFiled) toast('error', `Saved${submit ? ' as a draft — not submitted' : ''}. ${notFiled}. Add it on the cash advance's page${submit ? ', then submit' : ''}`);
       }
-      if (submit) {
+      if (notFiled) {
+        /* said above */
+      } else if (submit) {
         try {
           await api.post(`/cash-advances/${savedId}/submit`);
           toast('ok', 'Saved and submitted for approval');
@@ -341,29 +346,7 @@ export function CashAdvanceEditor() {
               Quotations, a breakdown or anything that supports the request — they go with the advance, so finance sees them when checking it.
               {existing ? ' Files already on it stay; add more here or on its page.' : ''}
             </p>
-            <input
-              type="file"
-              multiple
-              accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc"
-              aria-label="Attach supporting papers"
-              onChange={(e) => {
-                const picked = Array.from(e.target.files ?? []);
-                setFiles((cur) => [...cur, ...picked]);
-                e.target.value = '';
-              }}
-            />
-            {files.length > 0 && (
-              <ul className="fin-files">
-                {files.map((f, i) => (
-                  <li key={`${f.name}-${i}`}>
-                    <span>{f.name}</span>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <PendingFiles entityType="cash_advance" files={files} onChange={setFiles} states={fileStates} accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc" label="Attach supporting papers" />
           </section>
 
           <section className="card" aria-labelledby="ca-approval">

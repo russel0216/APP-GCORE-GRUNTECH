@@ -68,7 +68,9 @@ export function isCadFile(fileName: string): boolean {
 
 function accept(_req: unknown, file: Express.Multer.File, cb: multer.FileFilterCallback) {
   if (ALLOWED.has(file.mimetype) || isCadFile(file.originalname)) return cb(null, true);
-  cb(new Error(`File type ${file.mimetype} is not allowed`));
+  // A refusal in words (a 400), never "something went wrong": the person
+  // must learn which file and why (2026-12-09, help ticket GT-HT-2026-0055).
+  cb(badRequest(`${file.originalname} cannot be attached — ${file.mimetype || 'that kind of file'} is not accepted. Save it as a PDF, JPEG or PNG and try again`) as unknown as Error);
 }
 
 export const upload = multer({
@@ -207,6 +209,7 @@ export type AttachmentGuard = (user: ResolvedUser, entityId: string) => Promise<
 
 const guards = new Map<string, AttachmentGuard>();
 const writeGuards = new Map<string, AttachmentGuard>();
+const addGuards = new Map<string, AttachmentGuard>();
 
 /**
  * `guard` answers reading (listing, serving) and — unless `write` is given —
@@ -215,15 +218,22 @@ const writeGuards = new Map<string, AttachmentGuard>();
  * admin does not pass over it, because it is a rule about the route rather
  * than about rights (a face sample's photo is removed with its sample, never
  * on its own).
+ *
+ * `add` (2026-12-09) answers ADDING a file where it differs from removing
+ * one: a reimbursement waiting for approval takes another receipt, but none
+ * is taken away from what the approver was shown. Without it, adding asks
+ * `write` (else the guard) as removing does.
  */
 export function registerAttachmentGuard(
   entityType: string,
   guard: AttachmentGuard,
-  options: { write?: AttachmentGuard } = {},
+  options: { write?: AttachmentGuard; add?: AttachmentGuard } = {},
 ): void {
   guards.set(entityType, guard);
   if (options.write) writeGuards.set(entityType, options.write);
   else writeGuards.delete(entityType);
+  if (options.add) addGuards.set(entityType, options.add);
+  else addGuards.delete(entityType);
 }
 
 /**
@@ -241,9 +251,11 @@ export async function mayAccessAttachments(
   user: ResolvedUser,
   entityType: string,
   entityId: string,
-  mode: 'read' | 'write' = 'read',
+  mode: 'read' | 'write' | 'add' = 'read',
 ): Promise<boolean> {
-  const write = mode === 'write' ? writeGuards.get(entityType) : undefined;
+  const add = mode === 'add' ? addGuards.get(entityType) : undefined;
+  if (add) return add(user, entityId);
+  const write = mode !== 'read' ? writeGuards.get(entityType) : undefined;
   if (write) return write(user, entityId);
   const guard = guards.get(entityType);
   if (!guard || user.isSuperAdmin) return true;

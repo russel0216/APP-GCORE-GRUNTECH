@@ -3667,10 +3667,22 @@ expenseRoutes.use(authenticate);
  * 'write' from `guardRecord` on POST and from that DELETE — every call reads
  * as 'read', and only the page holds uploads to a draft.
  */
-registerAttachmentGuard('expense_claim', async (user, id, mode: 'read' | 'write' = 'read') => {
+/*
+  Receipts: removed only while the claim is a draft — the approver is never
+  shown fewer than were sent — and ADDED while it is a draft or waiting for
+  approval (2026-12-09, the owner's call on help tickets GT-HT-2026-0055 and
+  0058: an upload that failed at submit is put right without pulling the
+  claim back). The upload's own audit row notes each file added.
+*/
+async function claimFileRule(user: ResolvedUser, id: string, statuses: string[]): Promise<boolean> {
+  const claim = await prisma.expenseClaim.findUnique({ where: { id }, select: { claimedById: true, status: true } });
+  if (!claim || !statuses.includes(claim.status)) return false;
+  return user.isSuperAdmin || canEditRecord(user, 'gfin', 'expenses', claim.claimedById);
+}
+
+registerAttachmentGuard('expense_claim', async (user, id) => {
   const claim = await prisma.expenseClaim.findUnique({ where: { id }, select: { claimedById: true, status: true } });
   if (!claim) return false;
-  if (mode === 'write') return claim.status === 'DRAFT' && canEditRecord(user, 'gfin', 'expenses', claim.claimedById);
   // The approver checks the receipts: whoever may decide its open request
   // reads them while it waits on them (2026-10-23, the owner's call).
   return (
@@ -3678,6 +3690,9 @@ registerAttachmentGuard('expense_claim', async (user, id, mode: 'read' | 'write'
     can(user, 'gfin.expenses.view_all') ||
     (claim.status === 'PENDING_APPROVAL' && (await mayDecide(user.id, 'expense', [id])))
   );
+}, {
+  write: (user, id) => claimFileRule(user, id, ['DRAFT']),
+  add: (user, id) => claimFileRule(user, id, ['DRAFT', 'PENDING_APPROVAL']),
 });
 
 export const claimInclude = {

@@ -31,6 +31,8 @@ import { NumberInput } from '../../components/NumberInput';
 import { SupplierPicker, type SupplierRef } from '../../components/SupplierPicker';
 import { Attachments } from '../../components/Attachments';
 import { SearchSelect } from '../../components/SearchSelect';
+import { PendingFiles } from '../../components/PendingFiles';
+import { uploadFiles, failedSummary, type FileState } from '../../lib/uploads';
 
 /**
  * Accounts Payable — supplier bills and expense claims.
@@ -619,6 +621,7 @@ function NewBillModal({
   const [orderLines, setOrderLines] = useState<OrderLines | null>(null);
   // Files picked on the form, filed on the bill when it is saved (2026-11-11).
   const [files, setFiles] = useState<File[]>([]);
+  const [fileStates, setFileStates] = useState<Record<number, FileState>>({});
   // The purchase order the bill names (2026-12-09, help tickets
   // GT-HT-2026-0048 / 0050 / 0053): the queue's receiving's order, the draft's
   // own, or one of the supplier's issued orders picked here — a bill that
@@ -801,15 +804,15 @@ function NewBillModal({
         ? await api.put<{ id: string }>(`/supplier-bills/${existing.id}`, body)
         : await api.post<{ id: string }>('/supplier-bills', body);
       if (files.length) {
-        const upload = new FormData();
-        for (const f of files) upload.append('files', f);
-        try {
-          await api.post(`/attachments/supplier_bill/${saved.id}`, upload);
-        } catch (err) {
-          // The bill stands; say the files did not go, and open it so they can be added there.
-          toast('error', `Bill saved, but the files were not attached — add them on the bill's page`);
+        // One file at a time; a file not filed is named with the reason
+        // (2026-12-09, GT-HT-2026-0055/0058). The bill stands either way.
+        setFileStates({});
+        const outcome = await uploadFiles('supplier_bill', saved.id, files, (i, st) => setFileStates((cur) => ({ ...cur, [i]: st })));
+        const notFiled = failedSummary(outcome);
+        if (notFiled) {
+          toast('error', `Bill saved. ${notFiled}. Add it on the bill's page`);
           onCreated(saved.id);
-          return void err;
+          return;
         }
       }
       toast('ok', existing ? 'Saved' : 'Bill entered — submit it for approval next');
@@ -1236,29 +1239,7 @@ function NewBillModal({
         save, so the approvers see them from the first step.
         {existing ? ' Files already on it stay; add more here or on its page.' : ''}
       </p>
-      <input
-        type="file"
-        multiple
-        accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc"
-        aria-label="Attach supporting papers"
-        onChange={(e) => {
-          const picked = Array.from(e.target.files ?? []);
-          setFiles((cur) => [...cur, ...picked]);
-          e.target.value = '';
-        }}
-      />
-      {files.length > 0 && (
-        <ul className="fin-files">
-          {files.map((f, i) => (
-            <li key={`${f.name}-${i}`}>
-              <span>{f.name}</span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <PendingFiles entityType="supplier_bill" files={files} onChange={setFiles} states={fileStates} accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc" label="Attach supporting papers" />
     </Modal>
   );
 }
