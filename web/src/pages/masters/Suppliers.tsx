@@ -74,7 +74,8 @@ interface ReceivingLine {
   number: string;
   receivedDate: string;
   deliveryRefNo: string | null;
-  order: { id: string; number: string };
+  /** Null for goods received without a purchase order (2026-10-14). */
+  order: { id: string; number: string } | null;
   receivedBy: { id: string; name: string } | null;
   lineCount: number;
 }
@@ -709,7 +710,15 @@ export function SupplierDetail() {
                 </Link>
               </td>
               <td>{formatDate(r.receivedDate)}</td>
-              <td className="mono">{r.order.number}</td>
+              <td>
+                {r.order ? (
+                  <Link className="mono" to={`/g-chain/purchase-orders/${r.order.id}`}>
+                    {r.order.number}
+                  </Link>
+                ) : (
+                  <span className="faint">No purchase order</span>
+                )}
+              </td>
               <td>{r.deliveryRefNo ?? '—'}</td>
               <td className="num">{r.lineCount}</td>
               <td>{r.receivedBy?.name ?? '—'}</td>
