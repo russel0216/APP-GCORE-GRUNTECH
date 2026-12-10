@@ -2038,12 +2038,12 @@ export function SalesOrderEditor() {
                     )}
                     {showCost && (
                       <td className="right mono">
-                        {m?.margin == null ? (
+                        {m?.netMargin == null ? (
                           <span className="faint">—</span>
                         ) : (
                           <>
-                            <div className={m.margin < 0 ? 'quote-negative' : undefined}>{formatMoney(m.margin, currency)}</div>
-                            <div className="faint">{pct(m.marginPct)}</div>
+                            <div className={m.netMargin < 0 ? 'quote-negative' : undefined}>{formatMoney(m.netMargin, currency)}</div>
+                            <div className="faint">{pct(m.netMarginPct)}</div>
                           </>
                         )}
                       </td>

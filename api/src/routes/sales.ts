@@ -931,6 +931,9 @@ function presentRevision(rev: Record<string, unknown>, showCost: boolean) {
         costAmount: m.costAmount,
         margin: m.margin,
         marginPct: m.marginPct,
+        // After the discount, VAT taken out — the totals' rule, line by line.
+        netMargin: m.netMargin,
+        netMarginPct: m.netMarginPct,
       };
     });
   }

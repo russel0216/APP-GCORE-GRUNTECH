@@ -654,6 +654,9 @@ export interface Item {
   costAmount?: number | null;
   margin?: number | null;
   marginPct?: number | null;
+  /** After the discount, VAT taken out — what the line Margin column shows. */
+  netMargin?: number | null;
+  netMarginPct?: number | null;
   providerSupplierId?: string | null;
   providerSupplier?: SupplierRef | null;
   providerUserId?: string | null;
@@ -1601,12 +1604,12 @@ export function QuotationDetail() {
                         )}
                         {showCost && (
                           <td className="right mono">
-                            {row.item.margin == null ? (
+                            {row.item.netMargin == null ? (
                               <span className="faint">—</span>
                             ) : (
                               <>
-                                <div className={row.item.margin < 0 ? 'quote-negative' : undefined}>{formatMoney(row.item.margin, quotation.currency)}</div>
-                                <div className="faint">{pct(row.item.marginPct)}</div>
+                                <div className={row.item.netMargin < 0 ? 'quote-negative' : undefined}>{formatMoney(row.item.netMargin, quotation.currency)}</div>
+                                <div className="faint">{pct(row.item.netMarginPct)}</div>
                               </>
                             )}
                           </td>
