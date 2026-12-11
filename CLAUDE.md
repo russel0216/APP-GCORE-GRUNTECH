@@ -10885,3 +10885,16 @@ Monitoring View All right, and the declared value with the supplier's price.
   allocated, budget and remaining; CSV and Print. A line name in Budget
   monitoring opens the drilldown on it.
 - verify-delivery pins it (240).
+
+## The Office Budget's "Charged to" card prints, and lists split documents (2026-12-11)
+
+The owner's call ("add print button for charge"). **Print** on the card opens
+`GET /office-budgets/:id/documents/pdf` (`?lineId=` for one line; the page's
+view right, audited EXPORTED): the documents charged, then the line's (or the
+budget's) own Budget, Waiting, Cash out, Actual and Remaining. The document
+amounts are NOT added up — a budget request and its liquidation are both
+listed; the figures under the table count each peso once.
+**A claim or budget request charged LINE BY LINE is on the list now**
+(`splitDocuments()` in `shared/officeBudget.ts`): its header names no office
+line, so `officeDocuments()` left it out though `officeFigures()` counted it;
+it is listed once per office line at that line's share ("— this line's share").

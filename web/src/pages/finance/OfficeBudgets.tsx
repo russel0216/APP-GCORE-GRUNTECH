@@ -522,11 +522,22 @@ export function OfficeBudgets() {
               <div className="card">
                 <div className="card-head">
                   <h3 className="card-title">Charged to {pickedLine ? `${pickedLine.code} ${pickedLine.name}` : 'this budget'}</h3>
-                  {pickedLine && (
-                    <button type="button" className="btn btn-sm" onClick={() => setParam({ line: '' })}>
-                      Show every line
-                    </button>
-                  )}
+                  <div className="row">
+                    {pickedLine && (
+                      <button type="button" className="btn btn-sm" onClick={() => setParam({ line: '' })}>
+                        Show every line
+                      </button>
+                    )}
+                    {view.documents.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => openPdf(`/api/office-budgets/${view.budget.id}/documents/pdf${pickedLine ? `?lineId=${pickedLine.id}` : ''}`, setError)}
+                      >
+                        Print
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {view.documents.length === 0 ? (
                   <Empty title="Nothing charged yet" hint="A reimbursement, budget request, cash advance or supplier bill that names a line of this budget is listed here once submitted." />
@@ -546,7 +557,7 @@ export function OfficeBudgets() {
                       </thead>
                       <tbody>
                         {view.documents.map((d) => (
-                          <tr key={`${d.kind}-${d.id}`}>
+                          <tr key={`${d.kind}-${d.id}-${d.line}`}>
                             <td>{formatDate(d.date)}</td>
                             <td>
                               <Link className="mono" to={d.link}>

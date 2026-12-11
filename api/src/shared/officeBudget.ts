@@ -422,6 +422,51 @@ export function officePosition(b: OfficeCharge, money: (n: number) => string): s
   return `${line}: ${money(b.availableBefore)} left, over by ${money(b.overBy)}${room}`;
 }
 
+/**
+ * Claims and budget requests charged LINE BY LINE (2026-12-11): the header
+ * names no office line, so each is listed once per office line its receipts
+ * or items name, at that line's share — what `officeFigures` already counts.
+ */
+async function splitDocuments(lineIds: string[]) {
+  const on = { officeBudgetLineId: { in: lineIds } };
+  const [claims, requests] = await Promise.all([
+    prisma.expenseClaim.findMany({
+      where: { split: true, status: { notIn: ['DRAFT', 'REJECTED', 'CANCELLED'] }, lines: { some: on } },
+      select: {
+        id: true, number: true, status: true, claimDate: true, purpose: true, advanceId: true, budgetRequestId: true, claimedBy: { select: { name: true } },
+        lines: { where: on, select: { officeBudgetLineId: true, amount: true } },
+      },
+    }),
+    prisma.budgetRequest.findMany({
+      where: { split: true, status: { notIn: ['DRAFT', 'REJECTED', 'CANCELLED'] }, items: { some: on } },
+      select: {
+        id: true, number: true, status: true, createdAt: true, reason: true, requestedBy: { select: { name: true } },
+        items: { where: on, select: { officeBudgetLineId: true, amount: true } },
+      },
+    }),
+  ]);
+  const share = (parts: { officeBudgetLineId: string | null; amount: Prisma.Decimal }[]) => {
+    const by = new Map<string, number>();
+    for (const p of parts) by.set(p.officeBudgetLineId!, (by.get(p.officeBudgetLineId!) ?? 0) + Math.round(num(p.amount) * 100));
+    return [...by].map(([lineId, c]) => ({ lineId, amount: c / 100 }));
+  };
+  return [
+    ...claims.flatMap((c) =>
+      share(c.lines).map((s) => ({
+        kind: c.advanceId || c.budgetRequestId ? ('liquidation' as const) : ('reimbursement' as const),
+        id: c.id, number: c.number, status: c.status as string, amount: s.amount, date: c.claimDate, what: `${c.purpose} — this line's share`, who: c.claimedBy.name,
+        lineId: s.lineId, link: `/g-fin/expenses/${c.id}`,
+      })),
+    ),
+    ...requests.flatMap((r) =>
+      share(r.items).map((s) => ({
+        kind: 'budget_request' as const, id: r.id, number: r.number, status: r.status as string, amount: s.amount, date: r.createdAt, what: `${r.reason} — this line's share`, who: r.requestedBy.name,
+        lineId: s.lineId, link: `/g-ops/budget-requests/${r.id}`,
+      })),
+    ),
+  ];
+}
+
 /** The documents charged to a budget's lines (or one line) — the page's drill-down. */
 export async function officeDocuments(lineIds: string[]) {
   if (!lineIds.length) return [];
@@ -463,6 +508,7 @@ export async function officeDocuments(lineIds: string[]) {
       lineId: a.officeBudgetLineId!, link: `/g-fin/cash-advances/${a.id}`,
     })),
     ...(await officePurchaseDocuments(lineIds)),
+    ...(await splitDocuments(lineIds)),
   ];
   return rows.sort((a, b) => b.date.getTime() - a.date.getTime());
 }

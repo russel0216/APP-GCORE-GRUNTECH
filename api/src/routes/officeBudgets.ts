@@ -301,3 +301,79 @@ officeBudgetRoutes.get(
     sendListPdf(res, pdf, 'office-budget.pdf');
   }),
 );
+
+const DOC_KIND: Record<string, string> = {
+  reimbursement: 'Reimbursement',
+  liquidation: 'Liquidation',
+  bill: 'Supplier bill',
+  budget_request: 'Budget request',
+  cash_advance: 'Cash advance',
+  purchase_request: 'Purchase request',
+  purchase_order: 'Purchase order',
+};
+
+/**
+ * The page's "Charged to" card on paper (2026-12-11, the owner's call): the
+ * documents charged to one line (`?lineId=`) or to the whole budget, with
+ * that line's (or the budget's) own figures under them. The amounts are not
+ * added up: a budget request and its liquidation are both listed, and the
+ * figures under the table are the ones that count each peso once.
+ */
+officeBudgetRoutes.get(
+  '/:id/documents/pdf',
+  requireView('gfin', 'operations_budget'),
+  handler(async (req, res) => {
+    const p = await officeBudgetPosition(req.params.id);
+    if (!p) throw notFound('Office budget not found');
+    const currency = await companyCurrency();
+    const ids = p.lines.map((l) => l.id);
+    const line = typeof req.query.lineId === 'string' ? p.lines.find((l) => l.id === req.query.lineId) ?? null : null;
+    const documents = await officeDocuments(line ? [line.id] : ids);
+    const names = new Map(p.lines.map((l) => [l.id, `${l.code} ${l.name}`]));
+    const CAP = 1000;
+    const of = line ?? p.total;
+    const sections: PdfSection[] = [
+      {
+        kind: 'table',
+        head: ['Date', 'Number', 'Kind', 'From / by', ...(line ? [] : ['Budget line']), 'Status', `Amount (${currency})`],
+        align: ['left', 'left', 'left', 'left', ...(line ? [] : (['left'] as const)), 'left', 'right'],
+        rows: documents.slice(0, CAP).map((d) => [
+          formatShortDate(d.date),
+          { title: d.number, body: d.what ?? '' },
+          DOC_KIND[d.kind] ?? d.kind,
+          d.who,
+          ...(line ? [] : [names.get(d.lineId) ?? '']),
+          statusLabel(d.status),
+          formatAmount(d.amount),
+        ]),
+      },
+      {
+        kind: 'totals',
+        rows: [
+          { label: 'Budget', value: formatMoney(of.budget, currency) },
+          { label: 'Waiting for approval or release', value: formatMoney(of.requested, currency) },
+          { label: 'Cash out, to be accounted for', value: formatMoney(of.released, currency) },
+          { label: 'Actual', value: formatMoney(of.actual, currency) },
+          { label: 'Remaining', value: formatMoney(of.remaining, currency), bold: true },
+        ],
+      },
+      {
+        kind: 'text',
+        body:
+          `${documents.length} document${documents.length === 1 ? '' : 's'} charged${documents.length > CAP ? ` — the newest ${CAP} printed` : ''}. ` +
+          'The amounts above are each document’s own and are not added up: a budget request and the liquidation that accounts for it are both listed. ' +
+          'The figures count each peso once — Actual is the opening actual plus approved reimbursements, liquidations and supplier bills (before VAT) and office purchases once received; Cash out is released or approved money not yet accounted for; Remaining is the budget less both.',
+      },
+    ];
+    const what = line ? `${line.code} ${line.name}` : p.budget.name;
+    const pdf = await renderDocument({
+      title: `Charged to ${what}`,
+      date: new Date(),
+      reference: `${p.budget.name} ${p.budget.year} — as of ${formatShortDate(new Date())}`,
+      landscape: true,
+      sections,
+    });
+    await audit({ entityType: 'office_budget', entityId: p.budget.id, action: 'EXPORTED', summary: `Printed the documents charged to ${what}` }, req);
+    sendListPdf(res, pdf, 'office-budget-charges.pdf');
+  }),
+);
