@@ -393,6 +393,9 @@ async function main() {
     // Princess Martinez, the Team Leader, the Finance Manager, the CEO.
     'Commission — finance manager, CEO / President',
     'Invoice request — back support',
+    // The Man Power Request takes five signatures (2026-12-03): Team Leader /
+    // BOSS manager, HR Officer, HR Manager, Finance Manager, CEO / President.
+    'Man Power Request — team leader, HR officer, CEO / President',
   ];
   for (const name of RETIRED) {
     const stale = await prisma.approvalWorkflow.findFirst({ where: { name, isActive: true } });

@@ -347,15 +347,23 @@ export const WORKFLOWS: WorkflowSeed[] = [
   // supervisor, department head, HR director and company president. The HR
   // step is decided by the HR Officer OR the HR Manager: HR prepares the
   // contract, and nobody approves what they prepared.
+  // The Man Power Request's route of 2026-12-03 (the owner's call: "T.L. /
+  // BOSS MANAGER - HR OFFICER > HR MANAGER > FM > CTG"): the requester's Team
+  // Leader — for BOSS staff with no selling team, the manager they report to
+  // (the SUPERVISOR step's own reading) — then the HR Officer, the HR
+  // Manager, the Finance Manager and the CEO / President. The three-step
+  // route before is RETIRED; a request pending on it finishes on it.
   {
     documentType: 'manpower_request',
-    name: 'Man Power Request — team leader, HR officer, CEO / President',
+    name: 'Man Power Request — team leader / BOSS manager, HR officer, HR manager, finance manager, CEO / President',
     preparerSigns: true,
     standIns: true,
     steps: [
-      { sequence: 1, name: 'Team Leader', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
-      { sequence: 2, name: 'HR Officer', approverType: 'ROLE', roleKey: 'hr', alsoRoleKeys: ['hr_manager'] },
-      { sequence: 3, name: 'CEO / President', approverType: 'ROLE', roleKey: 'ceo' },
+      { sequence: 1, name: 'Team Leader / BOSS Manager', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
+      { sequence: 2, name: 'HR Officer', approverType: 'ROLE', roleKey: 'hr' },
+      { sequence: 3, name: 'HR Manager', approverType: 'ROLE', roleKey: 'hr_manager' },
+      { sequence: 4, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+      { sequence: 5, name: 'CEO / President', approverType: 'ROLE', roleKey: 'ceo' },
     ],
   },
   {
