@@ -546,6 +546,9 @@ model ApprovalRequest {
   /// Every project the document's lines charge — what a PROJECT_MANAGERS
   /// step resolves against (2026-11-11). Empty: that step is passed over.
   jobIds           String[] @default([])
+  /// Who the document PAYS (2026-12-01, a commission's beneficiaries): none
+  /// of them decides a step of it — see `ApprovalContext.payeeIds`.
+  payeeIds         String[] @default([])
 
   workflowId String?
   workflow   ApprovalWorkflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)

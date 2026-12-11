@@ -10449,6 +10449,17 @@ The owner's "Commission Request System" spec: G-FIN › Money out ›
   Sales (and so Industry Specialists) and Team Leaders hold own-scope;
   Finance reads all; the Finance Manager holds `edit_all` and `delete`;
   the executive and the CEO read all.
+- **The commission is the ORDER's salesperson's** (2026-12-11, 4742.2:
+  booked by Julian, the quotation Camille's, and Camille filed it as hers):
+  a new request starts with whoever BOOKED the sales order at 100%, the
+  stored `salespersonId` and "Sales personnel" are the order's owner, and
+  an INACTIVE login is still offered and accepted as a beneficiary (the
+  owner's call: they earned it; `checkSheet` refuses only an outside
+  login). The "file its commission" bell goes to the order's salesperson
+  alone — or, when they have left, to the quotation's owner to file it for
+  them (My Work the same, "· for <name>"). A request paying nobody who
+  booked the order says so on the form, the record (`salespersonNotPaid`)
+  and the approvers' subject. verify-finance pins it.
 - **"+ Add person" offers the deal's people first** (`dealPeople()`): the
   sales order's author, the quotation's owner, their Team Leader, the
   project's Technical Manager, and the job orders' Technical Manager,

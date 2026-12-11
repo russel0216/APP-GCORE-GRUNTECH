@@ -73,7 +73,17 @@ const userSelect = { select: { id: true, name: true, email: true, position: true
 const D = (n: number) => new Prisma.Decimal(n);
 
 const requestInclude = {
-  salesOrder: { select: { id: true, number: true, orderDate: true, quotationId: true, ownerId: true, quotation: { select: { id: true, number: true, subject: true } } } },
+  salesOrder: {
+    select: {
+      id: true,
+      number: true,
+      orderDate: true,
+      quotationId: true,
+      ownerId: true,
+      owner: { select: { id: true, name: true, isActive: true } },
+      quotation: { select: { id: true, number: true, subject: true } },
+    },
+  },
   customer: { select: { id: true, name: true } },
   job: { select: { id: true, number: true, name: true } },
   requestedBy: userSelect,
@@ -108,7 +118,7 @@ export async function orderSource(salesOrderId: string) {
     include: {
       lines: { orderBy: { sortOrder: 'asc' } },
       customer: { select: { id: true, name: true } },
-      owner: { select: { id: true, name: true, position: true, supervisorId: true } },
+      owner: { select: { id: true, name: true, position: true, supervisorId: true, isActive: true } },
       team: { select: { id: true, code: true, name: true } },
       quotation: {
         select: {
@@ -229,7 +239,10 @@ async function dealPeople(src: Awaited<ReturnType<typeof orderSource>>) {
     if (!list.includes(role)) list.push(role);
     roles.set(id, list);
   };
-  add(src.order.ownerId, 'Sales order');
+  // The order's salesperson comes first: the commission is theirs, whoever
+  // owns the quotation (2026-12-11 — a follow-on order booked by another
+  // salesperson defaulted to the quotation's owner).
+  add(src.order.ownerId, 'Sales order salesperson');
   add(src.order.quotation.ownerId, 'Quotation owner');
   add(src.order.quotation.owner.supervisorId, 'Team Leader');
   add(src.job?.projectManagerId, 'Technical Manager');
@@ -244,7 +257,9 @@ async function dealPeople(src: Awaited<ReturnType<typeof orderSource>>) {
     add(o.assignedToId, 'Assigned personnel');
     for (const s of o.support) add(s.userId, 'Project Support');
   }
-  const users = await prisma.user.findMany({ where: { id: { in: [...roles.keys()] }, isActive: true }, select: { id: true, name: true, position: true } });
+  // A person who has since left still earned their commission (2026-12-11,
+  // the owner's call): inactive logins are offered, and said to be inactive.
+  const users = await prisma.user.findMany({ where: { id: { in: [...roles.keys()] }, isExternal: false }, select: { id: true, name: true, position: true, isActive: true } });
   const order = [...roles.keys()];
   return users.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((u) => ({ ...u, roles: roles.get(u.id) ?? [] }));
 }
@@ -342,7 +357,10 @@ async function present(me: ResolvedUser, row: RequestRow) {
     customer: row.customer,
     job: row.job,
     requestedBy: row.requestedBy,
-    salesperson: row.salesperson,
+    // The order's salesperson as the order stands (a request filed before
+    // 2026-12-11 stored the quotation's owner), and whether they are paid.
+    salesperson: row.salesOrder.owner,
+    salespersonNotPaid: !row.shares.some((s) => s.userId === row.salesOrder.ownerId),
     team: row.team,
     commissionType: row.commissionType,
     ratePct: num(row.ratePct),
@@ -389,7 +407,7 @@ async function present(me: ResolvedUser, row: RequestRow) {
     canCancel: (draft || row.status === 'PENDING_APPROVAL') && editor,
     canDelete: (draft || row.status === 'CANCELLED') && mayDeleteDocument(me, row.requestedById) && can(me, 'gfin.commissions.delete'),
     canPay: row.status === 'APPROVED' && mayPay(me),
-    approvalRoute: draft ? await routeBrief(DOC, num(row.totalNet), row.requestedById, null, { jobId: row.jobId ?? undefined }) : null,
+    approvalRoute: draft ? await routeBrief(DOC, num(row.grossCommission), row.requestedById, null, { jobId: row.jobId ?? undefined, payeeIds: row.shares.map((s) => s.userId) }) : null,
   };
 }
 
@@ -689,20 +707,44 @@ export async function ordersReadyToFile(opts: { who?: string; orderIds?: string[
     { commissionRequests: { none: { status: { in: STANDING } } } },
     { OR: [{ invoices: { some: { status: 'PAID' } } }, { invoiceParts: { some: { invoice: { status: 'PAID' } } } }] },
   ];
-  if (opts.who) and.push({ OR: [{ ownerId: opts.who }, { quotation: { ownerId: opts.who } }] });
+  // The order's salesperson files it; the quotation's owner only when that
+  // salesperson has left, to file it for them (2026-12-11).
+  if (opts.who) and.push({ OR: [{ ownerId: opts.who }, { owner: { isActive: false }, quotation: { ownerId: opts.who } }] });
   if (opts.orderIds) and.push({ id: { in: opts.orderIds } });
   if (opts.q) and.push({ OR: [{ number: { contains: opts.q, mode: 'insensitive' } }, { customer: { name: { contains: opts.q, mode: 'insensitive' } } }] });
   const candidates = await prisma.salesOrder.findMany({
     where: { AND: and },
     orderBy: { orderDate: 'desc' },
     take: 100,
-    select: { id: true, number: true, orderDate: true, total: true, ownerId: true, customer: { select: { name: true } }, quotation: { select: { ownerId: true } } },
+    select: { id: true, number: true, orderDate: true, total: true, ownerId: true, owner: { select: { name: true, isActive: true } }, customer: { select: { name: true } }, quotation: { select: { ownerId: true } } },
   });
-  const out: { id: string; number: string; orderDate: Date; customer: string; total: number; ownerId: string; quotationOwnerId: string; collectedOn: Date | null }[] = [];
+  const out: {
+    id: string;
+    number: string;
+    orderDate: Date;
+    customer: string;
+    total: number;
+    ownerId: string;
+    ownerName: string;
+    ownerActive: boolean;
+    quotationOwnerId: string;
+    collectedOn: Date | null;
+  }[] = [];
   for (const o of candidates) {
     const src = await orderSource(o.id);
     if (src.problem) continue;
-    out.push({ id: o.id, number: o.number, orderDate: o.orderDate, customer: o.customer.name, total: num(o.total), ownerId: o.ownerId, quotationOwnerId: o.quotation.ownerId, collectedOn: src.collectedOn });
+    out.push({
+      id: o.id,
+      number: o.number,
+      orderDate: o.orderDate,
+      customer: o.customer.name,
+      total: num(o.total),
+      ownerId: o.ownerId,
+      ownerName: o.owner.name,
+      ownerActive: o.owner.isActive,
+      quotationOwnerId: o.quotation.ownerId,
+      collectedOn: src.collectedOn,
+    });
     if (out.length >= (opts.take ?? 50)) break;
   }
   return out;
@@ -727,17 +769,24 @@ onInvoicesCollected(async (invoiceIds) => {
     const link = FILE_LINK(o.id);
     const told = await prisma.notification.findFirst({ where: { link }, select: { id: true } });
     if (told) continue;
-    const people = [...new Set([o.ownerId, o.quotationOwnerId])];
-    await notify(
-      people.map((userId) => ({
+    // The order's salesperson; when they have left, the quotation's owner
+    // files it for them (2026-12-11 — both used to be told, and the
+    // quotation's owner filed a follow-on order's commission as their own).
+    const forThem = !o.ownerActive && o.quotationOwnerId !== o.ownerId;
+    const userId = forThem ? o.quotationOwnerId : o.ownerId;
+    if (!o.ownerActive && !forThem) continue;
+    await notify([
+      {
         userId,
         type: 'system' as const,
         title: `${o.number} is fully collected — file its commission`,
-        body: `${o.customer} has paid every invoice on ${o.number}. You may now file the commission request.`,
+        body: forThem
+          ? `${o.customer} has paid every invoice on ${o.number}. ${o.ownerName} booked it and has left — file the commission request for them.`
+          : `${o.customer} has paid every invoice on ${o.number}. You may now file the commission request.`,
         link,
-      })),
-    );
-    await audit({ entityType: 'sales_order', entityId: o.id, action: 'UPDATED', summary: `${o.number} fully collected — told ${people.length === 1 ? 'its salesperson' : 'its salesperson and the quotation’s owner'} the commission may be filed` });
+      },
+    ]);
+    await audit({ entityType: 'sales_order', entityId: o.id, action: 'UPDATED', summary: `${o.number} fully collected — told ${forThem ? `the quotation’s owner to file it for ${o.ownerName}` : 'its salesperson'} the commission may be filed` });
   }
 });
 
@@ -749,7 +798,7 @@ export async function commissionsToFile(me: ResolvedUser) {
     id: o.id,
     kind: DOC,
     title: `File the commission for ${o.number}`,
-    subtitle: `${o.customer} · fully collected${o.collectedOn ? ` on ${formatShortDate(o.collectedOn)}` : ''}`,
+    subtitle: `${o.customer} · fully collected${o.collectedOn ? ` on ${formatShortDate(o.collectedOn)}` : ''}${o.ownerId === me.id ? '' : ` · for ${o.ownerName}`}`,
     when: o.collectedOn ?? undefined,
     link: FILE_LINK(o.id),
   }));
@@ -794,7 +843,7 @@ commissionRoutes.get(
       quotation: { id: src.order.quotation.id, number: src.order.quotation.number, subject: src.order.quotation.subject },
       customer: src.order.customer,
       job: src.job && { id: src.job.id, number: src.job.number, name: src.job.name },
-      salesperson: src.order.quotation.owner && { id: src.order.quotation.owner.id, name: src.order.quotation.owner.name },
+      salesperson: { id: src.order.owner.id, name: src.order.owner.name, isActive: src.order.owner.isActive },
       team: src.team,
       ...src.figures,
       margin: cents(src.figures.collectedAmount - src.figures.vatAmount - src.figures.totalCost),
@@ -807,6 +856,22 @@ commissionRoutes.get(
       people: people.map((p) => ({ ...p, openAdvances: advances.get(p.id) ?? [] })),
       advances: Object.fromEntries(extra.map((id) => [id, advances.get(id) ?? []])),
     });
+  }),
+);
+
+/**
+ * The route an unsaved request would take (2026-12-01): the New form names
+ * its approvers from the route itself, the beneficiaries never among them.
+ * `?amount=` the gross commission, `?userIds=` the beneficiaries. Above `/:id`.
+ */
+commissionRoutes.get(
+  '/route',
+  requireAny('gfin.commissions.create', 'gfin.commissions.edit_own', 'gfin.commissions.edit_all'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const amount = Number(req.query.amount ?? 0);
+    const payeeIds = String(req.query.userIds ?? '').split(',').filter(Boolean).slice(0, 30);
+    res.json({ route: await routeBrief(DOC, Number.isFinite(amount) ? amount : 0, me.id, null, { payeeIds }) });
   }),
 );
 
@@ -845,7 +910,8 @@ const sheetSchema = z.object({
 /**
  * The sheet a draft may carry, checked before anything is written: the order
  * issued, fully collected and with no other standing request; the people
- * real, active and named once; an INDIVIDUAL request one person at 100%; the
+ * real logins (an inactive one too — they earned it before leaving) and
+ * named once; an INDIVIDUAL request one person at 100%; the
  * shares adding up to 100%; each cash advance deduction against one of the
  * person's open repayable advances and within what is free on it; no net
  * below zero. Returns the figures to store.
@@ -856,8 +922,8 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptRequestId?: s
   const ids = body.shares.map((s) => s.userId);
   if (new Set(ids).size !== ids.length) throw badRequest('A person is named twice — give them one line');
   if (body.commissionType === 'INDIVIDUAL' && body.shares.length !== 1) throw badRequest('An individual commission is for one person — choose Group allocation to split it');
-  const users = await prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true, name: true, position: true } });
-  for (const s of body.shares) if (!users.find((u) => u.id === s.userId)) throw badRequest('One of the people is not an active login');
+  const users = await prisma.user.findMany({ where: { id: { in: ids }, isExternal: false }, select: { id: true, name: true, position: true } });
+  for (const s of body.shares) if (!users.find((u) => u.id === s.userId)) throw badRequest('One of the people is not a G-CORE login');
   const advances = await openAdvances(ids, exceptRequestId);
   const shares = body.shares.map((s) => {
     const user = users.find((u) => u.id === s.userId)!;
@@ -885,7 +951,6 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptRequestId?: s
   figures.shares.forEach((f, i) => {
     if (f.net < -0.004) throw badRequest(`${shares[i].user.name}'s deductions are more than their share`);
   });
-  const quotationOwner = src.order.quotation.owner;
   return {
     src,
     shares,
@@ -894,7 +959,9 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptRequestId?: s
       salesOrderId: src.order.id,
       customerId: src.order.customerId,
       jobId: src.job?.id ?? null,
-      salespersonId: quotationOwner?.id ?? null,
+      // The order's salesperson — the one the order, its invoice and its
+      // collection credit — never the quotation's owner (2026-12-11).
+      salespersonId: src.order.ownerId,
       teamId: src.team?.id ?? null,
       commissionType: body.commissionType,
       ratePct: D(body.ratePct),
@@ -1004,11 +1071,15 @@ commissionRoutes.post(
         documentType: DOC,
         documentId: row.id,
         documentNumber: row.number,
-        subject: `${row.customer.name} — commission on ${row.salesOrder.number}`,
+        subject: `${row.customer.name} — commission on ${row.salesOrder.number}${
+          row.shares.some((s) => s.userId === row.salesOrder.ownerId) ? '' : ` — NOT for its salesperson ${row.salesOrder.owner.name}`
+        }`,
         amount: num(row.grossCommission),
         link: COMMISSION_LINK(row.id),
         requesterId: row.requestedById,
         jobId: row.jobId ?? undefined,
+        // Nobody approves a commission that pays them (2026-12-01).
+        payeeIds: row.shares.map((s) => s.userId),
       });
     } catch (err) {
       await prisma.commissionRequest.updateMany({ where: { id: row.id, status: 'PENDING_APPROVAL' }, data: { status: 'DRAFT', submittedAt: null } });
@@ -1240,7 +1311,7 @@ commissionRoutes.get(
         fields: [
           { label: 'Company name', value: row.customer.name },
           { label: 'Sales order', value: row.salesOrder.number },
-          { label: 'Sales personnel', value: row.salesperson?.name ?? '' },
+          { label: 'Sales personnel', value: row.salesOrder.owner.name },
           { label: 'Sales order date', value: formatDate(row.salesOrder.orderDate) },
           { label: 'Date of collection', value: row.collectedOn ? formatDate(row.collectedOn) : '' },
           { label: 'OR No.', value: row.orNumbers ?? '' },

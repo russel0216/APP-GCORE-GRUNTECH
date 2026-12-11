@@ -5999,7 +5999,7 @@ async function main() {
       'collected in full: the source reads margin 350,000, the OR number, and offers the order’s author',
       collect.status === 201 && src.body.fullyCollected === true && money(src.body.margin, 350_000) &&
         (src.body.orNumbers as string[]).includes(String(collect.body.orNumber)) &&
-        (src.body.people as { id: string; roles: string[] }[]).some((p) => p.id === cmSeller.id && p.roles.includes('Sales order')),
+        (src.body.people as { id: string; roles: string[] }[]).some((p) => p.id === cmSeller.id && p.roles.includes('Sales order salesperson')),
       `${collect.status} ${src.body.fullyCollected} ${src.body.margin} ${JSON.stringify(src.body.orNumbers)}`,
     );
     // Collected with EWT withheld (2026-12-02, finance's clarification): fully
@@ -6033,7 +6033,66 @@ async function main() {
       await prisma.salesOrder.delete({ where: { id: ewtOrder.id } });
       await prisma.quotation.delete({ where: { id: ewtQuote.id } });
     }
-    const engLoan = await prisma.cashAdvance.findFirst({ where: { requestedById: engineer.id, repayable: true, status: 'RELEASED' } });
+    // A follow-on order booked by ANOTHER salesperson who has since left
+    // (2026-12-11, 4742.2: booked by Julian, quotation Camille's): the
+    // commission is the booker's, inactive or not; the quotation's owner is
+    // told to file it for them; a request paying only the quotation's owner
+    // says so.
+    {
+      const booker = await makeUser('ZZ CM Booker', 'cmbooker@verifyf.local', ['sales']);
+      const fQuote = await prisma.quotation.create({ data: { number: `${TAG}-Q-CM3`, customerId: customer.id, ownerId: cmSeller.id, subject: `${TAG} CM FOLLOW-ON` } });
+      const fOrder = await prisma.salesOrder.create({
+        data: {
+          number: `${TAG}-SO-CM3.2`, status: 'ISSUED', quotationId: fQuote.id, customerId: customer.id, ownerId: booker.id, orderDate: dayKey(new Date()),
+          vatRate: D(0), subtotal: D(10_000), vatAmount: D(0), total: D(10_000),
+          lines: { create: [{ title: 'PM VISIT', quantity: D(1), unitPrice: D(10_000), amount: D(10_000), unitCost: D(7_000), costAmount: D(7_000) }] },
+        },
+      });
+      await prisma.user.update({ where: { id: booker.id }, data: { isActive: false } });
+      const fInv = await prisma.invoice.create({
+        data: {
+          number: await nextNumber('invoice'), customerId: customer.id, salesOrderId: fOrder.id, invoiceDate: dayKey(new Date()), counteredDate: dayKey(new Date()),
+          dueDate: addDays(dayKey(new Date()), 30), grossAmount: D(10_000), vatRate: D(0), vatAmount: D(0), ewtRate: D(0), ewtAmount: D(0),
+          invoiceTotal: D(10_000), netCollectible: D(10_000), status: 'ISSUED', issuedAt: new Date(), createdById: finance.id,
+        },
+      });
+      const fPay = await fin('POST', '/payments', { kind: 'RECEIPT', method: 'CHECK', reference: `${TAG}-CHK3`, allocations: [{ kind: 'invoice', id: fInv.id, amount: 10_000 }] });
+      const link = `/g-fin/commissions/new?salesOrder=${fOrder.id}`;
+      let bells: { userId: string }[] = [];
+      for (let i = 0; i < 20 && !bells.length; i++) {
+        bells = await prisma.notification.findMany({ where: { link }, select: { userId: true } });
+        if (!bells.length) await new Promise((r) => setTimeout(r, 250));
+      }
+      const fSrc = await cmAs('GET', `/commissions/source?salesOrderId=${fOrder.id}`);
+      const offered = (fSrc.body.people as { id: string; isActive: boolean; roles: string[] }[] | undefined) ?? [];
+      check(
+        'a follow-on order: its salesperson is whoever booked it, offered first though inactive, and only the quotation’s owner is told to file it for them',
+        fPay.status === 201 && fSrc.body.salesperson?.id === booker.id && fSrc.body.salesperson?.isActive === false &&
+          offered[0]?.id === booker.id && offered[0]?.isActive === false && offered[0]?.roles.includes('Sales order salesperson') &&
+          bells.length === 1 && bells[0].userId === cmSeller.id,
+        `${fPay.status} ${JSON.stringify(fSrc.body.salesperson)} ${JSON.stringify(offered.map((p) => [p.id === booker.id, p.isActive]))} bells ${JSON.stringify(bells.map((b) => b.userId === cmSeller.id))}`,
+      );
+      const body = (userId: string) => ({ salesOrderId: fOrder.id, commissionType: 'INDIVIDUAL', ratePct: 0.1, shares: [{ userId, sharePct: 1, taxPct: 0.1, caDeduction: 0 }] });
+      const wrong = await cmAs('POST', '/commissions', body(cmSeller.id));
+      const wrongId = wrong.status === 201 ? String(wrong.body.id) : null;
+      if (wrongId) await prisma.commissionRequest.update({ where: { id: wrongId }, data: { status: 'CANCELLED' } });
+      const right = await cmAs('POST', '/commissions', body(booker.id));
+      const stored = right.status === 201 ? await prisma.commissionRequest.findUnique({ where: { id: String(right.body.id) }, select: { salespersonId: true } }) : null;
+      check(
+        'the inactive booker is the beneficiary and the stored salesperson; a request paying only the quotation’s owner is flagged',
+        wrong.status === 201 && wrong.body.salespersonNotPaid === true &&
+          right.status === 201 && right.body.salespersonNotPaid === false && right.body.salesperson?.id === booker.id && stored?.salespersonId === booker.id &&
+          money(right.body.grossCommission, 300),
+        `${wrong.status} ${wrong.body.salespersonNotPaid} · ${right.status} ${right.body.error ?? ''} ${right.body.salespersonNotPaid} ${stored?.salespersonId === booker.id} ${right.body.grossCommission}`,
+      );
+      await prisma.commissionRequest.deleteMany({ where: { salesOrderId: fOrder.id } });
+      if (fPay.status === 201) await fin('DELETE', `/payments/${fPay.body.id}`);
+      await prisma.notification.deleteMany({ where: { link } });
+      await prisma.invoice.delete({ where: { id: fInv.id } });
+      await prisma.salesOrder.delete({ where: { id: fOrder.id } });
+      await prisma.quotation.delete({ where: { id: fQuote.id } });
+    }
+    const engLoan =await prisma.cashAdvance.findFirst({ where: { requestedById: engineer.id, repayable: true, status: 'RELEASED' } });
     const engOwed = engLoan ? cents(num(engLoan.amountReleased) - num(engLoan.amountRefunded)) : 0;
     const tooBig = await cmAs('POST', '/commissions', cmBody(cents(engOwed + 100)));
     check('a CA deduction past the person’s open advance balance is refused', !!engLoan && tooBig.status === 400 && /left to repay/.test(String(tooBig.body.error)), `${engOwed} ${tooBig.status} ${tooBig.body.error}`);
@@ -6082,6 +6141,25 @@ async function main() {
         'filed by the CEO / President: the collection check, then the Finance Manager',
         JSON.stringify(ownNames) === JSON.stringify(['COLLECTION CHECK (PRINCESS MARTINEZ)', 'FINANCE MANAGER']),
         JSON.stringify(ownNames),
+      );
+    }
+    // Nobody approves a commission that pays them (2026-12-01): the request
+    // keeps its beneficiaries, and a CEO / President being paid is taken off
+    // the CEO step — it goes to whoever they report to, else it is passed over.
+    {
+      const ceoPaid = (await prisma.userRole.findMany({ where: { role: { key: 'ceo' }, user: { isActive: true } }, select: { userId: true } })).map((r) => r.userId);
+      const ceoStep = await prisma.approvalStep.findFirst({ where: { workflowId: cmReq?.workflowId ?? '', sequence: 4 } });
+      const ceoApprovers = ceoStep ? await approversForStep(ceoStep, cmSeller.id, prisma, { documentType: 'commission', payeeIds: ceoPaid }) : ['no step'];
+      const preview = await routePreview('commission', 35_000, cmSeller.id, null, { payeeIds: ceoPaid });
+      const named = (preview?.steps ?? []).flatMap((st) => st.approvers.map((p) => p.id));
+      const formRoute = await cmAs('GET', `/commissions/route?amount=35000&userIds=${ceoPaid.join(',')}`);
+      const formNamed = ((formRoute.body.route?.steps ?? []) as { approvers: { id: string }[] }[]).flatMap((st) => st.approvers.map((p) => p.id));
+      check(
+        'a commission keeps its beneficiaries; a CEO being paid never approves it — the route, its preview and the New form name none of them',
+        JSON.stringify([...(cmReq?.payeeIds ?? [])].sort()) === JSON.stringify([cmSeller.id, engineer.id].sort()) &&
+          ceoPaid.length > 0 && !ceoApprovers.some((id) => ceoPaid.includes(id)) && !named.some((id) => ceoPaid.includes(id)) &&
+          (preview?.steps.length ?? 0) >= 1 && formRoute.status === 200 && formNamed.length > 0 && !formNamed.some((id) => ceoPaid.includes(id)),
+        `${JSON.stringify(cmReq?.payeeIds)} ${JSON.stringify(ceoApprovers)} ${preview?.steps.length} ${formRoute.status}`,
       );
     }
     const earlyPay = await fin('POST', `/commissions/${rfc.body.id}/pay`, {});

@@ -203,15 +203,20 @@ interface SourcePerson {
   name: string;
   position: string | null;
   roles: string[];
+  /** Someone who has left still earns their commission (2026-12-11). */
+  isActive: boolean;
   openAdvances: Advance[];
 }
+
+/** The order's salesperson: whoever booked it, active or not. */
+type Salesperson = Named & { isActive: boolean };
 
 interface Source {
   salesOrder: { id: string; number: string; orderDate: string; status: string };
   quotation: { id: string; number: string; subject: string | null };
   customer: Named;
   job: { id: string; number: string; name: string } | null;
-  salesperson: Named | null;
+  salesperson: Salesperson;
   team: { id: string; code: string; name: string } | null;
   totalAmount: number;
   vatAmount: number;
@@ -249,7 +254,9 @@ export interface CommissionDetail {
   customer: Named;
   job: { id: string; number: string; name: string } | null;
   requestedBy: Named;
-  salesperson: Named | null;
+  salesperson: Salesperson;
+  /** No beneficiary is the order's salesperson — said to the approvers. */
+  salespersonNotPaid: boolean;
   team: { id: string; code: string; name: string } | null;
   commissionType: 'INDIVIDUAL' | 'GROUP';
   ratePct: number;
@@ -381,10 +388,11 @@ export function CommissionEditor() {
       .get<Source>(`/commissions/source?salesOrderId=${orderId}${id ? `&requestId=${id}` : ''}${extraIds ? `&userIds=${extraIds}` : ''}`)
       .then((s) => {
         setSource(s);
-        // A new request starts with the quotation's owner, at 100%.
+        // A new request starts with the ORDER's salesperson at 100% — whoever
+        // booked it, active or not — never the quotation's owner (2026-12-11).
         setLines((cur) => {
           if (cur.length || id) return cur;
-          const first = s.people.find((p) => p.roles.includes('Quotation owner')) ?? s.people[0];
+          const first = s.people.find((p) => p.id === s.salesperson.id) ?? s.people[0];
           return first ? [{ userId: first.id, name: first.name, position: first.position ?? first.roles.join(', '), sharePct: 100, taxPct: 10, caDeduction: 0, cashAdvanceId: null }] : cur;
         });
       })
@@ -411,6 +419,27 @@ export function CommissionEditor() {
         : null,
     [source, rate, lines, fitted],
   );
+
+  // The route the request would take, from the approval route itself — the
+  // beneficiaries never among its approvers (2026-12-01). Asked again, after
+  // a pause, when the gross or the people change.
+  const [route, setRoute] = useState<Parameters<typeof previewSteps>[0] | null>(null);
+  const gross = figures?.grossCommission ?? 0;
+  const payeeKey = lines.map((l) => l.userId).join(',');
+  useEffect(() => {
+    if (!source) return;
+    let live = true;
+    const t = setTimeout(() => {
+      api
+        .get<{ route: Parameters<typeof previewSteps>[0] | null }>(`/commissions/route?amount=${gross}&userIds=${encodeURIComponent(payeeKey)}`)
+        .then((r) => live && setRoute(r.route))
+        .catch(() => live && setRoute(null));
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [source, gross, payeeKey]);
 
   function change(fn: () => void) {
     fn();
@@ -515,6 +544,11 @@ export function CommissionEditor() {
         <ErrorBox error={error} />
         {source?.problem && <div className="alert warn">{source.problem}</div>}
         {source && !source.mayRaise && !existing && <div className="alert warn">Only the salesperson who holds the sales order, or their Team Leader, can raise its commission.</div>}
+        {source && lines.length > 0 && !lines.some((l) => l.userId === source.salesperson.id) && (
+          <div className="alert warn">
+            {source.salesOrder.number} was booked by {source.salesperson.name}, who is not among the beneficiaries. The approvers are told so.
+          </div>
+        )}
         <div className="qe-rows">
           <Field label="Sales order (SO No.)" required hint={existing ? 'The order a commission is on does not change.' : 'Fully collected issued orders with no commission yet.'}>
             {existing ? (
@@ -546,7 +580,11 @@ export function CommissionEditor() {
             <dt>Company name</dt>
             <dd>{source.customer.name}</dd>
             <dt>Sales personnel</dt>
-            <dd>{source.salesperson?.name ?? '—'}{source.team ? ` · ${source.team.code}` : ''}</dd>
+            <dd>
+              {source.salesperson.name}
+              {source.salesperson.isActive ? '' : ' (no longer active)'}
+              {source.team ? ` · ${source.team.code}` : ''}
+            </dd>
             <dt>Sales order date</dt>
             <dd>{formatDate(source.salesOrder.orderDate)}</dd>
             <dt>Date of collection</dt>
@@ -714,7 +752,8 @@ export function CommissionEditor() {
                   <div className="row">
                     {suggested.map((p) => (
                       <button key={p.id} type="button" className="btn btn-sm" onClick={() => addPerson(p.id, p.name, p.position ?? p.roles.join(', '))}>
-                        {p.name} — {p.roles.join(', ')}
+                        {p.name}
+                        {p.isActive ? '' : ' (no longer active)'} — {p.roles.join(', ')}
                       </button>
                     ))}
                   </div>
@@ -755,7 +794,15 @@ export function CommissionEditor() {
           <Field label="Notes for the approvers and finance">
             <textarea rows={2} value={notes} onChange={(e) => change(() => setNotes(e.target.value))} />
           </Field>
-          <p className="muted">Workflow target: Finance Manager, then the CEO / President — from the approval route, never picked on the form.</p>
+          {route && route.steps.length > 0 ? (
+            <div className="qd-route">
+              <span className="qd-route-label">Submit for approval sends it to</span>
+              <ApprovalStepper steps={previewSteps(route)} />
+            </div>
+          ) : (
+            <p className="muted">No approval route is set up for commissions — Admin › Approval Workflows.</p>
+          )}
+          <p className="muted">The approvers come from the approval route; nobody approves a commission that pays them.</p>
         </section>
       )}
 
@@ -1060,6 +1107,12 @@ export function CommissionPage() {
           <ApprovalStepper steps={previewSteps(row.approvalRoute)} />
         </div>
       )}
+      {row.salespersonNotPaid && row.status !== 'CANCELLED' && (
+        <div className="alert warn">
+          {row.salesOrder.number} was booked by {row.salesperson.name}
+          {row.salesperson.isActive ? '' : ' (no longer active)'}, who is not among the beneficiaries.
+        </div>
+      )}
       <DecisionNote documentType="commission" documentId={row.id} reloadToken={reload} />
       {!draft && row.status !== 'CANCELLED' && <DocumentApproval documentType="commission" documentId={row.id} reloadToken={reload} />}
       <ErrorBox error={error} />
@@ -1137,7 +1190,10 @@ export function CommissionPage() {
                 </>
               )}
               <dt>Sales personnel</dt>
-              <dd>{row.salesperson?.name ?? '—'}</dd>
+              <dd>
+                {row.salesperson.name}
+                {row.salesperson.isActive ? '' : ' (no longer active)'}
+              </dd>
               <dt>Team</dt>
               <dd>{row.team ? `${row.team.code} — ${row.team.name}` : '—'}</dd>
               <dt>Invoices</dt>

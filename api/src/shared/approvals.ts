@@ -183,6 +183,16 @@ export interface ApprovalContext {
    * Team Leader, project and HR step — so it goes to finance alone.
    */
   ceoOwn?: { dropRoleIds: string[] } | null;
+  /**
+   * Who the document PAYS (2026-12-01, a commission's beneficiaries): none of
+   * them decides a step of it. A step they alone hold goes to the person they
+   * report to; with nobody above them, the step is passed over
+   * (`payeeDrop`, worked out by `withPayeeRule`) — the CEO's own commission
+   * is the Finance Manager's alone.
+   */
+  payeeIds?: string[];
+  /** The roles every active holder of which is a payee with nobody above them — those steps are passed over. */
+  payeeDrop?: string[] | null;
 }
 
 /**
@@ -207,13 +217,14 @@ export const SELF_SIGN_NEVER: ReadonlySet<string> = new Set(['attendance_correct
 const heldGoesUp = (ctx: ApprovalContext) => isMoney(ctx) || (!!ctx.documentType && SELF_SIGN_NEVER.has(ctx.documentType));
 
 /** The context a stored request carries. */
-export const ctxOf = (r: { id?: string; jobId: string | null; projectManagerId?: string | null; importation?: boolean; teamId?: string | null; jobIds?: string[]; documentType?: string }): ApprovalContext => ({
+export const ctxOf = (r: { id?: string; jobId: string | null; projectManagerId?: string | null; importation?: boolean; teamId?: string | null; jobIds?: string[]; payeeIds?: string[]; documentType?: string }): ApprovalContext => ({
   documentType: r.documentType ?? null,
   jobId: r.jobId,
   projectManagerId: r.projectManagerId ?? null,
   importation: r.importation ?? false,
   teamId: r.teamId ?? null,
   jobIds: r.jobIds ?? [],
+  payeeIds: r.payeeIds ?? [],
   requestId: r.id ?? null,
 });
 
@@ -224,6 +235,7 @@ export const ctxOf = (r: { id?: string; jobId: string | null; projectManagerId?:
  */
 export const stepApplies = (step: Pick<ApprovalStep, 'approverType'> & { roleId?: string | null }, ctx: ApprovalContext): boolean => {
   if (step.approverType === 'PROJECT_MANAGERS' && !(ctx.jobIds?.length ?? 0)) return false;
+  if (step.approverType === 'ROLE' && step.roleId && ctx.payeeDrop?.includes(step.roleId)) return false;
   if (ctx.ceoOwn) {
     if (['SUPERVISOR', 'PROJECT_MANAGER', 'PROJECT_MANAGERS', 'HR'].includes(step.approverType)) return false;
     if (step.roleId && ctx.ceoOwn.dropRoleIds.includes(step.roleId)) return false;
@@ -251,11 +263,44 @@ export const CEO_PASSES_ROLES = [
 
 /** `ctx` with `ceoOwn` set when the requester of a money document holds CEO / President. */
 export async function withCeoRule(ctx: ApprovalContext, requesterId: string, tx: Prisma.TransactionClient = prisma): Promise<ApprovalContext> {
+  ctx = await withPayeeRule(ctx, tx);
   if (!isMoney(ctx) || ctx.ceoOwn) return ctx;
   const ceo = await tx.userRole.findFirst({ where: { userId: requesterId, role: { key: 'ceo' } }, select: { userId: true } });
   if (!ceo) return ctx;
   const roles = await tx.role.findMany({ where: { key: { in: CEO_PASSES_ROLES } }, select: { id: true } });
   return { ...ctx, ceoOwn: { dropRoleIds: roles.map((r) => r.id) } };
+}
+
+/**
+ * `ctx` with `payeeDrop` worked out (2026-12-01): the roles a payee holds
+ * whose every active holder is a payee with no active "Reports to" outside
+ * the payees. A ROLE step naming one has nobody left to decide it, so it is
+ * passed over (`stepApplies`). `withCeoRule` calls it, so every place that
+ * reads a route reads it.
+ */
+export async function withPayeeRule(ctx: ApprovalContext, tx: Prisma.TransactionClient = prisma): Promise<ApprovalContext> {
+  const payees = ctx.payeeIds ?? [];
+  if (!payees.length || ctx.payeeDrop) return ctx;
+  const held = await tx.userRole.findMany({ where: { userId: { in: payees } }, select: { roleId: true } });
+  const drop: string[] = [];
+  for (const roleId of [...new Set(held.map((r) => r.roleId))]) {
+    const holders = await tx.userRole.findMany({ where: { roleId, user: { isActive: true } }, select: { userId: true } });
+    if (!holders.length || !holders.every((h) => payees.includes(h.userId))) continue;
+    const ups = await Promise.all(holders.map((h) => activeSupervisor(h.userId, tx)));
+    if (ups.some((u) => u && !payees.includes(u))) continue;
+    drop.push(roleId);
+  }
+  return { ...ctx, payeeDrop: drop };
+}
+
+/** A step's approvers with the document's payees taken off — a step only they hold goes to who they report to. */
+async function withoutPayees(ids: string[], ctx: ApprovalContext, requesterId: string, tx: Prisma.TransactionClient): Promise<string[]> {
+  const payees = ctx.payeeIds ?? [];
+  if (!payees.length || !ids.some((id) => payees.includes(id))) return ids;
+  const rest = ids.filter((id) => !payees.includes(id));
+  if (rest.length) return rest;
+  const ups = await Promise.all(ids.map((id) => activeSupervisor(id, tx)));
+  return [...new Set(ups.filter((u): u is string => !!u && !payees.includes(u) && u !== requesterId))];
 }
 
 /**
@@ -396,6 +441,15 @@ export async function approversForStep(
   requesterId: string,
   tx: Prisma.TransactionClient = prisma,
   ctx: ApprovalContext = {},
+): Promise<string[]> {
+  return withoutPayees(await approversFor(step, requesterId, tx, ctx), ctx, requesterId, tx);
+}
+
+async function approversFor(
+  step: ApprovalStep,
+  requesterId: string,
+  tx: Prisma.TransactionClient,
+  ctx: ApprovalContext,
 ): Promise<string[]> {
   const ids = await stepHolders(step, requesterId, tx, ctx);
   // A step whose ONLY approver is the requester (2026-11-25, GT-PS-2026-0017:
@@ -865,6 +919,8 @@ export async function deciderFor(
   tx: Prisma.TransactionClient = prisma,
 ): Promise<{ may: boolean; onBehalfOfId: string | null; reason?: 'own' }> {
   if (request.requesterId === userId) return { may: false, onBehalfOfId: null, reason: 'own' };
+  // Nobody decides a document that pays them (a commission's beneficiary), not even a super admin.
+  if (request.payeeIds?.includes(userId)) return { may: false, onBehalfOfId: null, reason: 'own' };
   const eligible = (await approversForStep(step, request.requesterId, tx, ctxOf(request))).filter((id) => id !== request.requesterId);
   if (eligible.includes(userId)) return { may: true, onBehalfOfId: null };
   const alwaysList = request.workflow?.standIns ? [] : await alwaysStandInFor(tx);
@@ -1050,6 +1106,8 @@ export interface SubmitInput {
   teamId?: string | null;
   /** Every project the document's lines charge, for a PROJECT_MANAGERS step. */
   jobIds?: string[];
+  /** Who the document pays (a commission's beneficiaries) — none of them decides it. */
+  payeeIds?: string[];
 }
 
 export async function submitForApproval(input: SubmitInput): Promise<ApprovalRequest> {
@@ -1116,6 +1174,7 @@ export async function submitForApproval(input: SubmitInput): Promise<ApprovalReq
     importation: input.importation ?? false,
     teamId: input.teamId ?? null,
     jobIds: input.jobIds ?? [],
+    payeeIds: input.payeeIds ?? [],
   };
   submitCtx = await withCeoRule(submitCtx, input.requesterId);
   const held = await heldSequences(workflow, input.requesterId, prisma, submitCtx);
@@ -1161,6 +1220,7 @@ export async function submitForApproval(input: SubmitInput): Promise<ApprovalReq
         importation: input.importation ?? false,
         teamId: input.teamId ?? null,
         jobIds: input.jobIds ?? [],
+        payeeIds: input.payeeIds ?? [],
         workflowId: workflow.id,
         currentSequence: (firstStep ?? workflow.steps[workflow.steps.length - 1]).sequence,
         status: firstStep ? 'PENDING' : 'APPROVED',

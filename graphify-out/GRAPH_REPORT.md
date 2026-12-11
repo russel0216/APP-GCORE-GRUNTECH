@@ -1,271 +1,271 @@
-# Graph Report - APP-GCORE GRUNTECH  (2026-11-29)
+# Graph Report - APP-GCORE GRUNTECH  (2026-12-11)
 
 ## Corpus Check
-- 546 files · ~1,802,955 words
+- 575 files · ~1,874,343 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 44 file(s) not represented in the graph (top: .css 34, (none) 3, .pptx 2)
+- Unclassified: 45 file(s) not represented in the graph (top: .css 35, (none) 3, .pptx 2)
 
 ## Summary
-- 8531 nodes · 31727 edges · 287 communities (246 shown, 41 thin omitted)
-- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 419 edges (avg confidence: 0.85)
+- 8956 nodes · 33152 edges · 287 communities (248 shown, 39 thin omitted)
+- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 437 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `2aa4eb46`
+- Built from commit: `a81dcdab`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- badRequest
+- routes/aftermarket.ts
 - prisma.ts
 - sales.ts
-- invoiceRequests.ts
+- jobOrders.ts
 - routes/hr.ts
-- PurchaseOrderEditor.tsx
-- verify-sales.ts
+- copyAttachments
+- scoroInvoices.ts
 - shared/insights.ts
 - pdfDesign.ts
-- ClaimEditor.tsx
-- badRequest
-- masters.ts
-- pullouts.ts
-- Schedule.tsx
-- PermissionMatrix.tsx
-- PdfTemplateEditor
-- routes/meetings.ts
-- Roles.tsx
-- progress.ts
-- routes/academy.ts
-- odooMigration.ts
-- SessionModal
-- routes/finance.ts
-- pipelineStages.ts
-- pipelineStages.ts
-- approvals.ts
-- TurnoverReport.tsx
-- verify-aftermarket.ts
-- idsFilter
-- salesOrderBooking.ts
-- verify-academy.ts
-- Employees.tsx
 - Renderer
-- verify-foundation.ts
-- finance/Reports.tsx
-- costing.ts
-- builkImport.ts
-- nextNumber
-- CostingSheet.tsx
-- Users.tsx
-- Chain flow plan 2026-10-14 / Owner's seven plan 
-- quotationMovers.ts
-- celebrations.ts
-- buildBoard
 - routes/budgetRequests.ts
-- formatMoney
-- CurrentOfficeLine
-- QuotationEditor.tsx
-- SalesOrderReports.tsx
-- Receivables.tsx
-- verify-marketing.ts
-- ServiceJobOrders.tsx
-- ScanPanel
-- api/package.json
-- formatDate
-- imports/odooMoves.ts
-- warehouse.ts
-- Suppliers.tsx
+- routes/academy.ts
+- env.ts
+- resolve.ts
+- procurement.ts
+- Canvas
+- paper.ts
+- kit.ts
+- routes/hiring.ts
+- progress.ts
+- ExamQuestions.tsx
+- routes/finance.ts
+- shared/commission.ts
 - budgetRequestSources.ts
+- pipelineStages.ts
+- verify-chain.ts
+- verify-workspace.ts
+- PurchaseRequisitionEditor.tsx
+- idsFilter
+- salesOrders.ts
+- attendanceCorrections.ts
+- verify-calendar.ts
+- num
+- verify-foundation.ts
+- verify-finance.ts
+- can
+- builkImport.ts
+- verify-numbering.ts
+- CostingSheet.tsx
+- pullouts.ts
+- Chain flow plan 2026-10-14 / Owner's seven plan 
+- TeamPosts.tsx
+- lib/day.ts
+- verify-aftermarket.ts
+- jobs.ts
+- ProjectWorkspace.tsx
+- Contracts.tsx
+- QuotationEditor.tsx
+- officeBudget.ts
+- ClaimEditor.tsx
+- ApprovalStepper.tsx
+- shared/costingMath.ts
+- odoo.ts
+- dependencies
+- Employees.tsx
+- Pipeline.tsx
+- warehouse.ts
+- routes/meetings.ts
+- QuotationEditor
 - imports.ts
-- Sessions.tsx
-- CashAdvances.tsx
+- lineCharges.ts
+- Attachments
 - Hiring.tsx
-- Payroll and payslips — plan (2026-11-23)
+- myRecords.ts
 - statusLabel
-- api.ts
+- PdfTemplateEditor
 - Reference.tsx / CategoryCard() / activeBadge()
-- InstalledBase.tsx
+- verify-insights.ts
 - UI adjustments of 2026-11-18 — summary for another G-Core
 - G-CORE README / Gap Analysis / Business Operatio
-- QuotationEditor
-- activityTypes.ts
-- humanise
-- HelpTicketPage
-- resolveTemplate
-- parseDay
-- TemplateEditor
+- Loading
+- api.ts
+- employmentExams.ts
+- verify-evaluations.ts
+- ServiceJobOrders.tsx
+- routes/insights.ts
+- quotationBuying.ts
 - quotationMath.ts / quotationTotals() / spread()
 - PulloutSlips.tsx
-- env.ts
-- verify-aftermarket.ts
+- Progress.tsx
+- useConfirm
 - Evaluations.tsx
-- projectBudget.ts
-- Pipeline.tsx
-- Outgoing.tsx
+- Users.tsx
+- verify-sales.ts
+- Projects.tsx
 - pdfTemplate.ts
-- Memos.tsx
-- Marketing.tsx / BarList() / Marketing()
+- liveness.ts
+- Marketing.tsx
 - LayoutEditor.tsx / LayoutEditor() / selector.ts
-- NumberInput.tsx
+- Checkbox
 - shared/peopleFlow.ts
 - Quotations.tsx
-- ApprovalStepper.tsx
-- can
-- pdf.ts
-- Pipeline
+- clearance.ts
+- PdfTemplates.tsx
+- renderSchedule
+- Assets.tsx
 - index.ts
-- CurrentOfficeLine
-- Appearance.tsx
-- pdfAttachments.ts
-- BudgetRequests.tsx
-- Clock.tsx
-- shared/approvalHealth.ts
-- clampToPage
-- CustomerPicker
-- Leave.tsx
+- projectStock.ts
+- stockCount.ts
+- cadJobOrders.ts
+- salesFigures.ts
+- shared/payroll.ts
+- uploadFiles
+- masters.ts
+- shared/recycleBin.ts
+- Orders.tsx
 - BudgetRequestEditor.tsx
-- clearances.ts
-- Empty
+- verify-hr.ts
+- Sessions.tsx
 - IncomingEditor.tsx
-- Overview.tsx
-- EvaluationDetail
+- Customers.tsx
+- verify-insights-brief.ts
 - OrgChart.tsx
 - Meetings.tsx
-- Courses.tsx
+- RecordHeader.tsx
 - web/package.json
-- Customers.tsx
-- Progress.tsx
-- quotationBuying.ts
-- ui.tsx
-- SessionDetail
+- Suppliers.tsx
+- finance/Reports.tsx
+- routes/assets.ts
+- Leads.tsx
+- api
 - MyRecords.tsx
-- shared/commission.ts
-- ServiceJobOrders.tsx
+- lib/costingMath.ts
+- Schedule.tsx
 - ApprovalHealth.tsx
-- Customers.tsx
-- SearchSelect.tsx
-- OfficeBudgets.tsx
-- CandidatePage
+- JobOrders.tsx
+- devDependencies
+- Dashboard.tsx
+- sCurve.ts
 - captureScreen
 - db / healthcheck / environment
-- prLines.ts
-- exhibitionVisitors.ts
+- Canvass.tsx
+- Templates.tsx
 - Partners.tsx
-- routes/hiring.ts
-- seed-sample-quotation.ts
+- face.ts
+- PurchaseOrderEditor.tsx
 - CostingSheet
 - Forecast.tsx
-- react-router-dom
-- EvaluationRuns.tsx
+- QuotationDetailsEditor
+- Payroll.tsx
 - Approval engine (shared/approvals.ts) / Permissi
-- Warehouse.tsx
+- RecycleBin.tsx
 - Calendar.tsx
-- JobOrders.tsx
-- procurement.ts
+- exhibitionVisitors.ts
+- badRequest
 - Customer360.tsx
-- Contracts.tsx
-- TeamShare
-- useConfirm
-- Appearance.tsx
+- projectBudget.ts
+- Outgoing.tsx
+- DocumentApproval
+- Numbering.tsx
 - SalesOrders.tsx
-- ManpowerRequestPage
-- registry.ts
-- G-CORE Access and Workflow (laptop data)_8783e7ce.md
-- officeBudget.ts
-- Login.tsx
-- vite.config.mjs
-- BorrowSlips.tsx
-- salesReports.ts
-- PurchaseRequisitionEditor.tsx
-- lib/commission.ts
-- stageLabelFor
+- activities.ts
+- routes/partners.ts
+- Memos.tsx
+- FaceSamples.tsx
+- SessionDetail
+- PersonnelOverview.tsx
+- shared/gops.ts
+- upperText
+- receiptCost.ts
+- humanise
+- restore-deleted-quotation.ts
 - db / healthcheck / environment
 - Costing, pipeline, provider plan 2026-10-13 / De
 - quotation.ts
-- ProjectGantt.tsx
+- charts.tsx
 - FileViewer.tsx
-- itemGroupsByBrand.ts
-- initialForm
-- Customers.tsx
+- ErrorBox
+- links.ts
+- formatDate
 - compilerOptions / web/tsconfig.json / allowImpor
-- reorder.ts
-- Courses.tsx
-- SearchSelect.tsx
-- Field
+- Navigation.tsx
+- Costings.tsx
+- QuotationBuying.tsx
+- approvals.ts
 - compilerOptions / api/tsconfig.json / declaratio
 - SCORO-style quotations (key Q) / docs/notes READ
-- JobOrderModal
+- SearchSelect
 - Empty
-- Leads.tsx
-- LeadForm
+- qs
+- usePeople
 - Appearance.tsx
 - scoro_convert.py / re / repair()
-- jobOrders.ts
-- App.tsx
-- SearchSelect.tsx
-- NumberInput
-- shared/marketing.ts
+- lib/appearance.ts
+- useAuth
 - shared/canvassMath.ts
+- cors
+- EvaluationRuns.tsx
+- Receivables.tsx
 - Rfq.tsx
 - G-FIN AR, AP, collections, EWT / G-CHAIN procure
-- CreatePopup.tsx
-- FaceHealthPanel.tsx
-- CadBulkActions
-- ProviderLookup
-- TextSettings
-- Costings.tsx
-- MeetLink
-- compression
-- stockCardHistory.ts
-- QuotationDetailsEditor
-- PipelineStages.tsx
-- compression
-- morgan
-- G-CORE UI reference
-- ErrorBox
-- G-CORE user interface style
 - @tensorflow/tfjs-backend-wasm@^4.22.0
-- HelpDesk.tsx
+- FaceHealthPanel.tsx
+- InstalledBase.tsx
+- Overtime.tsx
+- TextSettings
+- Passport.tsx
+- MeetingDetail
+- ui.tsx
+- stockCardHistory.ts
+- Items.tsx
+- ActivityLog.tsx
+- @types/bcryptjs@^2.4.6
+- finAccess.ts
+- OfficeBudgets.tsx
+- @types/node@^22.10.5
+- G-CORE user interface style
+- NumberInput
+- Commissions.tsx
 - lib/canvassMath.ts / awardSummary() / lowestPerL
-- Workflows.tsx
-- FileChips
+- typedItemSplit.ts
+- ErrorBox
 - Field
-- CandidatePage
+- verify-delivery.ts
 - AccountLinks.tsx
-- Numbering.tsx
-- useAuth
-- tsx@^4.19.2
-- extractText
+- RfqEditor
+- Warehouse.tsx
+- api/package.json
+- Leave.tsx
 - pdfThumb.ts
-- JobOrderDetail
+- scripts
 - _this
-- activities.ts
+- StockMovements.tsx
+- SessionModal
+- Company.tsx
+- PurchaseRequestDetail
 - qrCode.ts
 - Plan: owner's six of 2026-10-13 / withAttachment
 - Clock
+- PurchaseRequests.tsx
 - ServiceDocuments.tsx
 - Odoo moves after opening balance - for counting_ce951fcf.md
-- ImportModal.tsx
-- Canvass.tsx
-- App.tsx
+- PassportView
+- Customer360Page
+- CalendarNav
+- PublicExam.tsx
 - Purchase order full page editor (built) / Purcha
 - ingress / cloudflared-config.yml / originRequest
-- Items.tsx
-- ActivityModal
-- collect
-- Attachments
-- extractText
-- ContractDetail
-- text
+- Payroll — plan (2026-12-03)
+- MeetLink
+- PipelineStages.tsx
+- lib/commission.ts
+- verify-cad.ts
 - FlowPicture.tsx
-- links.ts / settingLink() / DETAIL
-- formatMoney
-- scopePreload.ts
-- LeadBulkActions
+- SupplierPicker
+- costing.ts
+- DataList.tsx
 - Admin PDF Templates (quotation, sales order, cos
 - renderDocument engine / Company letterhead and s
 - Development and Growth stage / Integration stage
-- pdfkit
-- @tensorflow/tfjs@^4.22.0
 - Plan: paper file names and filter chips / paperF
 - G-HR Records, Hiring, Assets, People Flow / G-HR
 - DataList component / charts.tsx shared charts / 
@@ -297,32 +297,32 @@
 - Web app HTML entry (main.tsx)
 
 ## God Nodes (most connected - your core abstractions)
-1. `ErrorBox()` - 425 edges
-2. `useToast()` - 355 edges
-3. `badRequest()` - 338 edges
-4. `useAuth()` - 337 edges
-5. `Loading()` - 291 edges
-6. `Field()` - 263 edges
-7. `formatDate()` - 252 edges
-8. `formatMoney()` - 234 edges
-9. `StatusBadge()` - 221 edges
-10. `prisma` - 218 edges
+1. `ErrorBox()` - 442 edges
+2. `useToast()` - 366 edges
+3. `badRequest()` - 349 edges
+4. `useAuth()` - 341 edges
+5. `Loading()` - 302 edges
+6. `Field()` - 271 edges
+7. `formatDate()` - 263 edges
+8. `formatMoney()` - 250 edges
+9. `prisma` - 232 edges
+10. `StatusBadge()` - 230 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `7. Forms and dialogs` --references--> `useConfirm()`  [INFERRED]
-  docs/UI-STYLE.md → web/src/components/Confirm.tsx
 - `2. Pickers you type in` --references--> `PersonSelect()`  [INFERRED]
   docs/UI-ADJUSTMENTS-2026-11-18.md → web/src/components/People.tsx
-- `4. Files to copy or mirror` --references--> `Customer360`  [INFERRED]
-  docs/UI-ADJUSTMENTS-2026-11-18.md → web/src/pages/masters/Customer360.tsx
-- `1. What to copy` --references--> `Meter()`  [INFERRED]
-  docs/UI-STYLE.md → web/src/components/charts.tsx
-- `1. What to copy` --references--> `Field()`  [INFERRED]
-  docs/UI-STYLE.md → web/src/components/ui.tsx
+- `7. Forms and dialogs` --references--> `useConfirm()`  [INFERRED]
+  docs/UI-STYLE.md → web/src/components/Confirm.tsx
+- `Defaults taken (say if any is wrong)` --references--> `cutoffFor()`  [INFERRED]
+  docs/notes/P-payroll-2026-12-03.md → api/src/shared/records.ts
+- `What it reads (already in G-HR)` --references--> `dtrDay()`  [INFERRED]
+  docs/notes/P-payroll-2026-11-23.md → api/src/shared/records.ts
+- `4. Files to copy or mirror` --references--> `SearchSelect()`  [INFERRED]
+  docs/UI-ADJUSTMENTS-2026-11-18.md → web/src/components/SearchSelect.tsx
 
 ## Import Cycles
-- 2-file cycle: `web/src/pages/chain/Orders.tsx -> web/src/pages/chain/PurchaseOrderEditor.tsx -> web/src/pages/chain/Orders.tsx`
 - 2-file cycle: `web/src/pages/sales/Quotations.tsx -> web/src/pages/sales/SalesOrders.tsx -> web/src/pages/sales/Quotations.tsx`
+- 2-file cycle: `web/src/pages/chain/Orders.tsx -> web/src/pages/chain/PurchaseOrderEditor.tsx -> web/src/pages/chain/Orders.tsx`
 - 2-file cycle: `api/src/shared/gops.ts -> api/src/shared/insights.ts -> api/src/shared/gops.ts`
 - 3-file cycle: `web/src/pages/sales/QuotationEditor.tsx -> web/src/pages/sales/Quotations.tsx -> web/src/pages/sales/SalesOrders.tsx -> web/src/pages/sales/QuotationEditor.tsx`
 - 3-file cycle: `api/src/shared/gops.ts -> api/src/shared/reportKit.ts -> api/src/shared/insights.ts -> api/src/shared/gops.ts`
@@ -342,279 +342,279 @@
 - **Procurement papers RFQ, canvass, PO** — docs_mockups_chain_flow_3_rfq, docs_mockups_chain_flow_4_canvass, docs_mockups_purchase_order_paper [INFERRED 0.85]
 - **Warehouse document approval pages** — docs_mockups_chain_flow_incoming_approval, docs_mockups_chain_flow_pullout_approval, docs_mockups_chain_flow_borrow_approval, docs_mockups_chain_flow_outgoing_draft [INFERRED 0.85]
 
-## Communities (287 total, 41 thin omitted)
+## Communities (287 total, 39 thin omitted)
 
-### Community 0 - "badRequest"
-Cohesion: 0.05
-Nodes (84): currentUser(), badRequest(), forbidden(), notFound(), canEditRecord(), onReportReopened(), forEdit(), load() (+76 more)
+### Community 0 - "routes/aftermarket.ts"
+Cohesion: 0.02
+Nodes (94): advanceStage(), aftermarketRoutes, asDate(), assertNoReportOnReplannedVisits(), assetInclude, assetRoutes, AssetRow, assetSchema (+86 more)
 
 ### Community 1 - "prisma.ts"
 Cohesion: 0.02
-Nodes (144): main(), prisma, TYPICAL_REQUESTER, main(), main(), allPermissions(), prisma, EnrolContext (+136 more)
+Nodes (163): main(), prisma, main(), main(), prisma, FIRST_RUN, splitBorrowedRights(), syncLoginFromEmployee() (+155 more)
 
 ### Community 2 - "sales.ts"
 Cohesion: 0.03
-Nodes (110): passportRows(), loadCandidate(), ACTIVITY_INCLUDE, activitySchema, BREAKDOWN_WORD, breakdownSection(), changeWords(), checkActivityLinks() (+102 more)
+Nodes (110): ACTIVITY_INCLUDE, activitySchema, BREAKDOWN_WORD, checkLine(), checkQuoteNumber(), checkVatRate(), createQuotationSchema, d() (+102 more)
 
-### Community 3 - "invoiceRequests.ts"
-Cohesion: 0.03
-Nodes (105): ADVANCE_CLOSED, ADVANCE_SORTS, advanceInclude, advanceListWhere(), advanceRoutes, AdvanceRow, advanceSchema, advanceStage() (+97 more)
+### Community 3 - "jobOrders.ts"
+Cohesion: 0.05
+Nodes (63): agreedAmount(), asDate(), costingLabor(), crewOf(), IN_PROGRESS_WHERE, isoDay(), JOB_ORDER_SORTS, jobOrderInclude (+55 more)
 
 ### Community 4 - "routes/hr.ts"
-Cohesion: 0.02
-Nodes (273): Box, eyesShut(), frameOf(), shearFrames(), stillFrames(), turnFrames(), api(), apiForm() (+265 more)
-
-### Community 5 - "PurchaseOrderEditor.tsx"
-Cohesion: 0.14
-Nodes (22): SupplierRef, BatchRequestsPanel(), amountOf(), blankLine(), Budget, Draft, ExistingPo, fromSource() (+14 more)
-
-### Community 6 - "verify-sales.ts"
 Cohesion: 0.03
-Nodes (167): apiReachable(), approvedBy(), asApproved(), check(), cleanup(), d(), editorTokenIsSpare(), http() (+159 more)
+Nodes (114): allocateSchema, alreadyIn(), alreadyOut(), asDate(), ATTENDANCE_SORTS, capturedFrames(), capturedPhoto(), captureReader() (+106 more)
+
+### Community 5 - "copyAttachments"
+Cohesion: 0.47
+Nodes (5): copyOrderFiles(), backfillInvoiceRequestFiles(), hasOrderCopies(), INVOICE_REQUEST_FILES_MARK, copyAttachments()
+
+### Community 6 - "scoroInvoices.ts"
+Cohesion: 0.06
+Nodes (76): d(), deleteStray(), ISSUED, LINES, main(), ORDER_DESCRIPTIONS, ORDERS, pickOwner() (+68 more)
 
 ### Community 7 - "shared/insights.ts"
-Cohesion: 0.06
-Nodes (64): check(), D(), day(), expectRejection(), main(), makeJob(), makeQuotation(), money() (+56 more)
+Cohesion: 0.13
+Nodes (25): BottleneckRow, chainLine(), companySummary(), figure(), FigureBasis, figureCell(), FigureDef, FigureKind (+17 more)
 
 ### Community 8 - "pdfDesign.ts"
 Cohesion: 0.04
-Nodes (78): checkedDesign(), columnLabel(), DOCS, documentType(), pdfTemplateRoutes, previewSchema, TemplateDoc, COSTING_COLUMN_LABELS (+70 more)
+Nodes (79): pdfkit@^0.15.1, checkedDesign(), columnLabel(), DOCS, documentType(), pdfTemplateRoutes, previewSchema, TemplateDoc (+71 more)
 
-### Community 9 - "ClaimEditor.tsx"
-Cohesion: 0.20
-Nodes (18): chargeBody(), ChargeCell(), ChargeChoices, chargeKey(), chargeOf(), LineCharge, OfficeBudgetOption, LineCharging (+10 more)
-
-### Community 10 - "badRequest"
-Cohesion: 0.11
-Nodes (26): cents(), CostingFigures, costingFigures(), CostingRates, lineAmount(), lineAmountCents(), lineCodes(), MathLine (+18 more)
-
-### Community 11 - "masters.ts"
-Cohesion: 0.02
-Nodes (218): authenticate(), bearer(), Express, require_(), requireAny(), requireAnyOrDecider(), requireSuperAdmin(), TokenPayload (+210 more)
-
-### Community 12 - "pullouts.ts"
-Cohesion: 0.04
-Nodes (72): checkTeam(), decisionLabel(), EDITABLE, loadVisible(), mayEdit(), mayRead(), num(), planApprovalRoutes (+64 more)
-
-### Community 13 - "Schedule.tsx"
-Cohesion: 0.15
-Nodes (18): CalendarEvent, Tone, BADGE_TONES, dueNote(), Feed, FILTER_KEYS, isOpenVisit(), LooseReport (+10 more)
-
-### Community 14 - "PermissionMatrix.tsx"
-Cohesion: 0.18
-Nodes (17): actionsFor(), Level, LEVEL_LABELS, levelOptions(), LEVELS, levelsOf(), MANAGE_KEYS, VIEW_KEYS (+9 more)
-
-### Community 15 - "PdfTemplateEditor"
-Cohesion: 0.11
-Nodes (13): docType(), getToken(), request(), emptyFieldsIn(), listOf(), history(), Layers(), PdfTemplateEditor() (+5 more)
-
-### Community 16 - "routes/meetings.ts"
-Cohesion: 0.07
-Nodes (35): addInviteesSchema, agreeSchema, cancelSchema, clockFmt, dateTimeFmt, detailSelect, invitableUsers(), inviteeIds (+27 more)
-
-### Community 17 - "Roles.tsx"
-Cohesion: 0.22
-Nodes (12): mayEdit(), levelLabel(), ROLE_LEVELS, rolesByLevel(), PermissionMatrix(), ApplyResult, HRole, RoleHierarchy() (+4 more)
-
-### Community 18 - "progress.ts"
-Cohesion: 0.03
-Nodes (79): at(), attendanceCorrectionRoutes, attendanceCorrectionWork(), body, checkDay(), correctedTimes(), CORRECTION_LINK(), EDIT_KEYS (+71 more)
-
-### Community 19 - "routes/academy.ts"
-Cohesion: 0.04
-Nodes (72): academySettingsRoutes, activeCourse(), addAttendeesSchema, asDate(), assertCanEdit(), assertCourseReadable(), CALENDAR_VIEW, cancelSchema (+64 more)
-
-### Community 20 - "odooMigration.ts"
-Cohesion: 0.03
-Nodes (143): names(), PORTRAIT, Slot, api(), apiReachable(), approvalSlot(), approvedBy(), approvedByCount() (+135 more)
-
-### Community 21 - "SessionModal"
-Cohesion: 0.14
-Nodes (11): toLocalInput(), ExternalCertModal(), EmployeePicker(), EnrolModal(), SessionModal(), setStart(), useCourseOptions(), AddPeopleModal() (+3 more)
-
-### Community 22 - "routes/finance.ts"
-Cohesion: 0.03
-Nodes (151): advanceListSummary(), checkCharging(), presentAdvance(), availableAfterFor(), budgetRequestListSummary(), financePartOf(), moneyOf(), recordOrProjectBudget() (+143 more)
-
-### Community 23 - "pipelineStages.ts"
+### Community 9 - "Renderer"
 Cohesion: 0.16
-Nodes (13): DEFAULT_STAGES, mergeStages(), overrideSchema, pipelineStageOverrides(), probabilityAfterMove(), STAGE_KEYS, STAGE_SETTING_KEY, stageFor() (+5 more)
+Nodes (13): breakPoint(), pdfSafe(), byPosition(), drawLaid(), fontName(), isAbove(), laid(), lineWidth() (+5 more)
+
+### Community 10 - "routes/budgetRequests.ts"
+Cohesion: 0.06
+Nodes (36): APPROVED_STATES, asDate(), assertCanOpen(), assertCanSee(), BOOKABLE, bookSchema, BUDGET_LIST_PERMISSIONS, budgetRequestRoutes (+28 more)
+
+### Community 11 - "routes/academy.ts"
+Cohesion: 0.03
+Nodes (125): api(), apiReachable(), check(), cleanup(), d(), expectRejection(), HttpResult, Line (+117 more)
+
+### Community 12 - "env.ts"
+Cohesion: 0.07
+Nodes (50): apiReachable(), Captured, check(), cleanup(), decodedParts(), fakeSmtp(), fieldsOf(), http() (+42 more)
+
+### Community 13 - "resolve.ts"
+Cohesion: 0.05
+Nodes (44): Action, ACTION_LABELS, ACTIONS, ModuleDef, OWNED, OWNED_KEPT, PermissionDef, READ (+36 more)
+
+### Community 14 - "procurement.ts"
+Cohesion: 0.03
+Nodes (66): mayDeleteDocument(), asDate(), assertCanvassVisible(), awardedCanvass(), AwardSupplier, batchSource(), CANVASS_SORTS, canvassView() (+58 more)
+
+### Community 15 - "Canvas"
+Cohesion: 0.29
+Nodes (5): Canvas(), move(), dragTo(), shown(), snapTo()
+
+### Community 16 - "paper.ts"
+Cohesion: 0.10
+Nodes (44): Check, checkListPaper(), checkOwnPaper(), countedAs(), escapeRe(), flat(), get(), LANDSCAPE (+36 more)
+
+### Community 17 - "kit.ts"
+Cohesion: 0.03
+Nodes (113): admit(), authenticate(), bearer(), Express, Request, require_(), requireAnyOrDecider(), requireSuperAdmin() (+105 more)
+
+### Community 18 - "routes/hiring.ts"
+Cohesion: 0.03
+Nodes (72): CANDIDATE_SORTS, candidateInclude, CandidateRow, candidateSchema, checkContractDates(), checkMprRefs(), CONTRACT_EDIT_RIGHTS, CONTRACT_SORTS (+64 more)
+
+### Community 19 - "progress.ts"
+Cohesion: 0.07
+Nodes (33): asDate(), BILLING_COUNTED, BILLING_SORTS, billingListInclude, billingPreparer(), billingRoutes, billingTrail(), cents() (+25 more)
+
+### Community 20 - "ExamQuestions.tsx"
+Cohesion: 0.31
+Nodes (8): useUnsavedChanges(), blankQuestion(), ExamDetail, ExamQuestionsPage(), newKey(), Question, Sitting, SITTING_TONES
+
+### Community 21 - "routes/finance.ts"
+Cohesion: 0.03
+Nodes (66): ALL_PAYMENTS, AMENDABLE, amendSchema, asDate(), awaitsApproval(), BILL_OWED, BILL_SORTS, BillBody (+58 more)
+
+### Community 22 - "shared/commission.ts"
+Cohesion: 0.33
+Nodes (8): CommissionFigures, commissionFigures(), CommissionInput, CommissionShareInput, mulRate(), pesos(), toCents(), toMicro()
+
+### Community 23 - "budgetRequestSources.ts"
+Cohesion: 0.07
+Nodes (33): presentBudgetRequest(), sourceFromQuery(), Db, mayRaiseOn(), OPEN_OR_WON, PoolLine, projectOfQuotation(), projectsOfQuotations() (+25 more)
 
 ### Community 24 - "pipelineStages.ts"
-Cohesion: 0.06
-Nodes (34): assertOutcomeChange(), BOARD_COLUMNS, BoardColumn, BoardColumnOut, BoardKpis, BoardLead, BoardPerson, BoardQuotation (+26 more)
+Cohesion: 0.04
+Nodes (68): loadBoard(), assertOutcomeChange(), BOARD_COLUMNS, BoardColumn, BoardColumnOut, BoardKpis, BoardLead, BoardPerson (+60 more)
 
-### Community 25 - "approvals.ts"
+### Community 25 - "verify-chain.ts"
 Cohesion: 0.05
-Nodes (74): routeSignoffs(), approvalConfigured(), createSchema, employeeSelect, EVALUATION_SORTS, evaluationRoutes, Full, fullInclude (+66 more)
+Nodes (88): names(), api(), apiReachable(), approvalSlot(), approvedBy(), approvedByCount(), awaits(), check() (+80 more)
 
-### Community 26 - "TurnoverReport.tsx"
-Cohesion: 0.14
-Nodes (19): Tone, downloadTemplate(), csv(), downloadBlob(), exportCsv(), HrReports(), LeaveBalances, LeaveReport() (+11 more)
+### Community 26 - "verify-workspace.ts"
+Cohesion: 0.10
+Nodes (27): between(), pdfText(), clearing, create(), D(), ITEMS, PEOPLE, api() (+19 more)
 
-### Community 27 - "verify-aftermarket.ts"
-Cohesion: 0.03
-Nodes (199): Clash, KINDS, main(), Row, Check, checkListPaper(), checkOwnPaper(), countedAs() (+191 more)
+### Community 27 - "PurchaseRequisitionEditor.tsx"
+Cohesion: 0.09
+Nodes (35): allHeld(), ContactModal, CREATE_LABEL, CREATE_RIGHT, CreatedItem, CreateKind, CreatePopup(), NewItemPopup (+27 more)
 
 ### Community 28 - "idsFilter"
+Cohesion: 0.04
+Nodes (128): check(), cleanup(), D(), fig(), Figure, Line, main(), quotation() (+120 more)
+
+### Community 29 - "salesOrders.ts"
 Cohesion: 0.05
-Nodes (97): idsFilter(), courseListWhere(), auditListWhere(), assetListWhere(), contractListWhere(), visitListWhere(), listWhere(), cadListWhere() (+89 more)
+Nodes (71): assertMayDelete(), cashRequestSignatories(), jobAmount(), breakdownSection(), changeWords(), comparedCells(), loadQuotation(), printableQuotation() (+63 more)
 
-### Community 29 - "salesOrderBooking.ts"
-Cohesion: 0.26
-Nodes (11): QuotationTotals, Booking, bookingFor(), BookingLine, cents(), linkLegacyBookings(), linkLines(), linkOrderBookings() (+3 more)
-
-### Community 30 - "verify-academy.ts"
+### Community 30 - "attendanceCorrections.ts"
 Cohesion: 0.08
-Nodes (49): api(), apiReachable(), check(), cleanup(), d(), expectRejection(), HttpResult, Line (+41 more)
+Nodes (39): at(), attendanceCorrectionWork(), body, checkDay(), correctedTimes(), CORRECTION_LINK(), EDIT_KEYS, include (+31 more)
 
-### Community 31 - "Employees.tsx"
-Cohesion: 0.14
-Nodes (13): mayView(), EmployeeRow, EmployeeTab, EMPLOYMENT_TYPES, ExistingLogin, LoginDraft, PersonDoor, PersonPrefill (+5 more)
+### Community 31 - "verify-calendar.ts"
+Cohesion: 0.10
+Nodes (39): apiGet(), apiReachable(), apiSend(), check(), cleanup(), main(), makeRole(), makeUser() (+31 more)
 
-### Community 32 - "Renderer"
-Cohesion: 0.16
-Nodes (12): pdfSafe(), byPosition(), drawLaid(), fontName(), isAbove(), laid(), lineWidth(), measure() (+4 more)
+### Community 32 - "num"
+Cohesion: 0.08
+Nodes (60): advanceListSummary(), presentAdvance(), availableAfterFor(), budgetRequestListSummary(), financePartOf(), recordOrProjectBudget(), requestBudget(), commissionListSummary() (+52 more)
 
 ### Community 33 - "verify-foundation.ts"
 Cohesion: 0.04
-Nodes (92): overlaps(), contentStreams(), pdfRuns(), runWidth(), shown(), winAnsi(), check(), cleanup() (+84 more)
+Nodes (104): Clash, KINDS, main(), overlaps(), Row, contentStreams(), PdfRun, pdfRuns() (+96 more)
 
-### Community 34 - "finance/Reports.tsx"
-Cohesion: 0.18
-Nodes (12): IconBadge(), ADVANCE_STATUSES, AR_KINDS, cents(), CLAIM_STATUSES, Dashboard, FIN_REPORT_KINDS, FinanceDashboard() (+4 more)
+### Community 34 - "verify-finance.ts"
+Cohesion: 0.12
+Nodes (36): hasLine(), labelRuns(), labelsSaid(), approvedByCount(), cents(), check(), cleanup(), D() (+28 more)
 
-### Community 35 - "costing.ts"
-Cohesion: 0.02
-Nodes (141): auditWhen(), assetRoutes, checkType(), detailsOf(), include, LEAVING, loadSlip(), mayReadSlip() (+133 more)
+### Community 35 - "can"
+Cohesion: 0.04
+Nodes (58): can(), assertTrainer(), checkSheet(), COMMISSION_LINK(), commissionRoutes, commissionsOnInvoices(), commissionsToFile(), D() (+50 more)
 
 ### Community 36 - "builkImport.ts"
 Cohesion: 0.07
 Nodes (52): main(), check(), fold(), main(), check(), fold(), main(), check() (+44 more)
 
-### Community 37 - "nextNumber"
-Cohesion: 0.08
-Nodes (56): api(), apiReachable(), check(), cleanup(), expectRejection(), HOUSE, HttpResult, issueOf() (+48 more)
+### Community 37 - "verify-numbering.ts"
+Cohesion: 0.12
+Nodes (40): api(), apiReachable(), check(), cleanup(), expectRejection(), HOUSE, HttpResult, issueOf() (+32 more)
 
 ### Community 38 - "CostingSheet.tsx"
 Cohesion: 0.08
-Nodes (43): ValueSource, CostingDetail, shortDay(), blankLine(), blankSection(), blankTask(), Category, CostingSheet() (+35 more)
+Nodes (40): ValueSource, blankLine(), blankSection(), blankTask(), Category, CostingSheet(), addLine(), addSection() (+32 more)
 
-### Community 39 - "Users.tsx"
-Cohesion: 0.19
-Nodes (10): Delivery, LinkDelivery(), MailStatus, Role, SignInPanel(), TEAM_SCOPED_ROLES, UserDetail, UserRow (+2 more)
+### Community 39 - "pullouts.ts"
+Cohesion: 0.09
+Nodes (32): cents(), D(), isServiceGroup(), lastParts(), lineSchema, LIST_INCLUDE, listWhere(), LoadedSlip (+24 more)
 
 ### Community 40 - "Chain flow plan 2026-10-14 / Owner's seven plan "
 Cohesion: 0.05
 Nodes (41): shared/approvals.ts engine (submitForApproval, act), Approval router plan 2026-10-12, preparedAt helper (one Prepared-by timestamp), Budget request route (TL, Back Support, Finance Manager, CEO), Costing route: Technical Manager then Team Leader, Finance Manager role, Approval routing sheet plan 2026-10-13, Purchase order route banded at 100,000 (+33 more)
 
-### Community 41 - "quotationMovers.ts"
-Cohesion: 0.23
-Nodes (11): loadBoard(), basicMoverScope(), EDITOR_REFUSAL, mayEditQuotation(), mayEditWith(), mayMoveQuotation(), MOVER_ANY_ROLE_KEYS, MOVER_REFUSAL (+3 more)
+### Community 41 - "TeamPosts.tsx"
+Cohesion: 0.22
+Nodes (8): PeoplePicker(), onSearchKey(), toggle(), Mode, MODE_LABEL, Post, PostPanel(), Team
 
-### Community 42 - "celebrations.ts"
-Cohesion: 0.27
-Nodes (11): annualDayIn(), Celebration, CelebrationKind, celebrationsBetween(), fillGreeting(), key(), manilaHour(), occurrencesBetween() (+3 more)
+### Community 42 - "lib/day.ts"
+Cohesion: 0.17
+Nodes (32): ALL_VIEWS, byDay(), CalendarView, dayAria(), dayLabel(), isView(), MonthCalendar(), moveTo() (+24 more)
 
-### Community 43 - "buildBoard"
-Cohesion: 0.33
-Nodes (11): allowedTargets(), buildBoard(), cents(), daysBetween(), isoDay(), leadCard(), num(), quotationCard() (+3 more)
+### Community 43 - "verify-aftermarket.ts"
+Cohesion: 0.09
+Nodes (36): printsRole(), check(), cleanup(), D(), day(), expectRejection(), grantKeys(), iso() (+28 more)
 
-### Community 44 - "routes/budgetRequests.ts"
-Cohesion: 0.05
-Nodes (48): APPROVED_STATES, asDate(), assertCanOpen(), assertCanSee(), BOOKABLE, bookSchema, BUDGET_LIST_PERMISSIONS, budgetRequestListWhere() (+40 more)
+### Community 44 - "jobs.ts"
+Cohesion: 0.09
+Nodes (29): asDate(), budgetPosition(), CategoryPosition, cents(), costingForJob(), costingsForJob(), createJobRecord(), createJobSchema (+21 more)
 
-### Community 45 - "formatMoney"
-Cohesion: 0.08
-Nodes (32): ProjectPlanApprovalsCard(), GroupRows(), ProjectCostingCard(), AssetDraft, blankAsset(), BudgetTab(), DocLink(), JobRef (+24 more)
+### Community 45 - "ProjectWorkspace.tsx"
+Cohesion: 0.09
+Nodes (27): AssetDraft, BudgetTab(), DocLink(), EditJobModal(), JobRef, LEDGER_TONES, LedgerCard(), LedgerLine (+19 more)
 
-### Community 46 - "CurrentOfficeLine"
-Cohesion: 0.29
-Nodes (10): RequestBudget, RequestSource, CurrentOfficeLine, RequestItem, Budget, BudgetRequest, Advance, Source (+2 more)
+### Community 46 - "Contracts.tsx"
+Cohesion: 0.17
+Nodes (12): Contract, CONTRACT_TONES, ContractDetail, call(), run(), ContractSummary, Coverable, CoverModal() (+4 more)
 
 ### Community 47 - "QuotationEditor.tsx"
-Cohesion: 0.09
-Nodes (34): ContactRef, Icon(), AreaProps, InputProps, ORDER_MEMORY, QUOTATION_MEMORY, Shared, loadPeople() (+26 more)
+Cohesion: 0.07
+Nodes (36): AreaProps, InputProps, MemoryInput(), ORDER_MEMORY, QUOTATION_MEMORY, Shared, LineMargin, QuotationTotals (+28 more)
 
-### Community 48 - "SalesOrderReports.tsx"
-Cohesion: 0.12
-Nodes (20): AHEAD, cell(), monthStart(), PAST, qtyText(), quarterStart(), Report, ReportColumn (+12 more)
+### Community 48 - "officeBudget.ts"
+Cohesion: 0.10
+Nodes (29): PlaceCard, advanceOffice(), ASKED, billOffice(), cents(), chargeAgainstOffice(), claimOffice(), LINE_ORDER (+21 more)
 
-### Community 49 - "Receivables.tsx"
-Cohesion: 0.12
-Nodes (18): Allocation, AllocationLinks(), allocationTarget(), CellLink(), EWT_CHOICES, Invoice, INVOICE_STATUSES, OrderOption (+10 more)
+### Community 49 - "ClaimEditor.tsx"
+Cohesion: 0.13
+Nodes (28): chargeBody(), ChargeCell(), ChargeChoices, chargeKey(), chargeOf(), LineCharge, CurrentOfficeLine, loadOfficeLines() (+20 more)
 
-### Community 50 - "verify-marketing.ts"
-Cohesion: 0.18
-Nodes (18): apiReachable(), check(), cleanup(), http(), main(), makeUser(), parseBadge(), parseBadgeWith() (+10 more)
+### Community 50 - "ApprovalStepper.tsx"
+Cohesion: 0.13
+Nodes (15): Action, CLASS, Decision, DECISION_VERB, MARK, PreviewRoute, Request, Step (+7 more)
 
-### Community 51 - "ServiceJobOrders.tsx"
-Cohesion: 0.14
-Nodes (11): BASES, machineLine(), NO_OPTIONS, Options, Person, ServiceJobOrderDetail(), ServiceJoDetail, ServiceJoRow (+3 more)
+### Community 51 - "shared/costingMath.ts"
+Cohesion: 0.13
+Nodes (24): cents(), CostingFigures, costingFigures(), CostingRates, lineAmount(), lineAmountCents(), MathLine, MILLION (+16 more)
 
-### Community 52 - "ScanPanel"
-Cohesion: 0.16
-Nodes (15): Detector, JsQr, loadJsQr(), nativeDetector(), QrReader, qrReader(), readQrFromFile(), blankDraft() (+7 more)
+### Community 52 - "odoo.ts"
+Cohesion: 0.05
+Nodes (83): activeEmployees(), assetRef(), buildAsset(), buildInventory(), cents(), chunks(), COLUMNS, D() (+75 more)
 
-### Community 53 - "api/package.json"
-Cohesion: 0.11
-Nodes (19): devDependencies, prisma@^6.19.3, @types/bcryptjs@^2.4.6, @types/compression@^1.7.5, @types/cors@^2.8.17, @types/express@^4.17.21, @types/morgan@^1.9.9, @types/multer@^1.4.12 (+11 more)
+### Community 53 - "dependencies"
+Cohesion: 0.10
+Nodes (20): dependencies, bcryptjs@^2.4.3, compression@^1.7.5, dotenv@^16.4.7, express@^4.21.2, helmet@^8.0.0, jsonwebtoken@^9.0.2, multer@^2.0.0 (+12 more)
 
-### Community 54 - "formatDate"
-Cohesion: 0.14
-Nodes (17): day(), formatDate(), save(), ackBadge(), AssetSlips(), MyEvaluations(), dateOf(), MemosReceived() (+9 more)
+### Community 54 - "Employees.tsx"
+Cohesion: 0.05
+Nodes (46): ColumnDef, GroupQuestion, IMPORT_TONES, ImportModal(), downloadTemplate(), ImportReport, OwnerQuestion, ReportTable (+38 more)
 
-### Community 55 - "imports/odooMoves.ts"
-Cohesion: 0.12
-Nodes (26): templateBodySchema, cents(), CostingFigures, costingFigures(), CostingRates, lineAmount(), lineAmountCents(), marginOfMarkup() (+18 more)
+### Community 55 - "Pipeline.tsx"
+Cohesion: 0.06
+Nodes (52): Menu(), ToolsMenuItem, loadPeople(), Board, BOARD_KEYS, BoardPerson, byClosing(), Card (+44 more)
 
 ### Community 56 - "warehouse.ts"
+Cohesion: 0.03
+Nodes (121): itemListWhere(), asDate(), checkSheet(), qty(), today(), activeGroupNames(), asDate(), BORROW_SORTS (+113 more)
+
+### Community 57 - "routes/meetings.ts"
 Cohesion: 0.04
-Nodes (93): listResult(), itemListWhere(), activeGroupNames(), asDate(), assertChangeIssue(), BORROW_SORTS, borrowLineSchema, borrowListWhere() (+85 more)
+Nodes (62): addInviteesSchema, agreeSchema, cancelSchema, clockFmt, dateTimeFmt, detailSelect, invitableUsers(), inviteeIds (+54 more)
 
-### Community 57 - "Suppliers.tsx"
-Cohesion: 0.18
-Nodes (9): BillLine, PaymentLine, PoLine, ReceivingLine, SupplierBulkActions(), SupplierContact, SupplierDetailData, SupplierRow (+1 more)
-
-### Community 58 - "budgetRequestSources.ts"
-Cohesion: 0.06
-Nodes (61): writeScoroQuotes(), writeOne(), settlePurchaseOrder(), checkReceivingSheet(), Db, OPEN_OR_WON, PoolLine, projectOfQuotation() (+53 more)
+### Community 58 - "QuotationEditor"
+Cohesion: 0.12
+Nodes (34): blankLine(), CellError(), CostCell(), figure(), isBlank(), knownGroupOf(), lineField(), moneyOf() (+26 more)
 
 ### Community 59 - "imports.ts"
 Cohesion: 0.06
-Nodes (70): check(), cleanup(), main(), apiReachable(), check(), cleanup(), http(), httpCases() (+62 more)
+Nodes (53): check(), cleanup(), main(), ResolvedUser, resolveUser(), courseImport, customerListSummary(), customerSpec (+45 more)
 
-### Community 60 - "Sessions.tsx"
-Cohesion: 0.15
-Nodes (18): formatSpan(), statusTone(), AttendeeRow, courseHint(), CourseOption, Draft, EmployeeLookup, RESULT_LABEL (+10 more)
+### Community 60 - "lineCharges.ts"
+Cohesion: 0.17
+Nodes (19): claimCharges(), cents(), Db, num(), requestGroups(), requestPlaces(), spreadOver(), cardsFor() (+11 more)
 
-### Community 61 - "CashAdvances.tsx"
+### Community 61 - "Attachments"
 Cohesion: 0.06
-Nodes (38): BudgetCard(), BudgetLineFigures, BudgetNoun, SOURCE_WORDS, RequestItemsCard(), humanise(), ADVANCE_TONES, AdvancesSummary (+30 more)
+Nodes (39): BudgetCard(), BudgetLineFigures, BudgetNoun, RequestBudget, RequestSource, SOURCE_WORDS, RequestItemsCard(), BookTravelPanel() (+31 more)
 
 ### Community 62 - "Hiring.tsx"
-Cohesion: 0.08
-Nodes (26): Analytics, CANDIDATE_LABEL, CANDIDATE_TONES, candidateColumns, CandidateDetail, CandidateRow, CONTRACT_LABEL, CONTRACT_TONES (+18 more)
+Cohesion: 0.05
+Nodes (42): OnlineExamCard(), Analytics, CANDIDATE_LABEL, CANDIDATE_TONES, candidateBadge(), candidateColumns, CandidateDetail, CandidatePage() (+34 more)
 
-### Community 63 - "Payroll and payslips — plan (2026-11-23)"
-Cohesion: 0.40
-Nodes (4): Payroll and payslips — plan (2026-11-23), Size, Still to decide before building, What it adds
+### Community 63 - "myRecords.ts"
+Cohesion: 0.07
+Nodes (40): holidayRoutes, schema, myRecordsRoutes, cutoffChoices(), Downline, personnelRoutes, setHolidayKeys(), clean() (+32 more)
 
 ### Community 64 - "statusLabel"
-Cohesion: 0.13
-Nodes (75): borrow(), canvass(), incoming(), inventory(), KINDS, outgoing(), overview(), pullout() (+67 more)
+Cohesion: 0.07
+Nodes (110): reportStatusWord(), borrow(), canvass(), incoming(), inventory(), KINDS, outgoing(), overview() (+102 more)
 
-### Community 65 - "api.ts"
-Cohesion: 0.09
-Nodes (28): react, Hit, api, FieldError, Me, MenuModule, MenuSubmodule, Query (+20 more)
+### Community 65 - "PdfTemplateEditor"
+Cohesion: 0.13
+Nodes (18): docType(), getToken(), clampToPage(), pageSizeOf(), tableBottom(), changed(), follow(), Layers() (+10 more)
 
 ### Community 66 - "Reference.tsx / CategoryCard() / activeBadge()"
 Cohesion: 0.05
-Nodes (39): commit(), save(), activeBadge(), ACTIVITY_TYPES, ActivityTypeDef, ASSET_TYPES, AssetTypeDef, CategoryCard() (+31 more)
+Nodes (38): commit(), save(), activeBadge(), ACTIVITY_TYPES, ActivityTypeDef, ASSET_TYPES, AssetTypeDef, CategoryColumn (+30 more)
 
-### Community 67 - "InstalledBase.tsx"
+### Community 67 - "verify-insights.ts"
 Cohesion: 0.22
-Nodes (9): CustomerRef, FormState, Header, Asset, AssetDetail, AssetSummary, WARRANTY_LABEL, WARRANTY_TONE (+1 more)
+Nodes (21): check(), cleanup(), D(), day(), expectRejection(), main(), makeJob(), makeQuotation() (+13 more)
 
 ### Community 68 - "UI adjustments of 2026-11-18 — summary for another G-Core"
 Cohesion: 0.29
@@ -624,369 +624,373 @@ Nodes (6): 1. One layout for every list screen, 2. Pickers you type in, 3. "+ Ne
 Cohesion: 0.05
 Nodes (43): Cloudflare tunnel gcore-gruntech, G-CORE deployment guide, gcore-gruntech-db Postgres on 5435, rebuild.ps1 and autodeploy, Settings snapshot export/import, Business Operations Model (specification), One approval engine, Budget Request vs Purchase Request (+35 more)
 
-### Community 70 - "QuotationEditor"
-Cohesion: 0.12
-Nodes (34): MemoryInput(), blankLine(), DescriptionBox(), DiscountCalculator(), solve(), typed(), FieldSuggest(), isBlank() (+26 more)
-
-### Community 71 - "activityTypes.ts"
-Cohesion: 0.22
-Nodes (8): presentActivity(), ACTIVITY_ENUM_KEYS, ActivityEnumKey, activityEnumOf(), activityTypeKey(), activityTypeNames(), BUILTIN_ACTIVITY_TYPES, humaniseTypeKey()
-
-### Community 72 - "humanise"
-Cohesion: 0.08
-Nodes (50): check(), main(), Rollback, postPullout(), D(), postReceivingGoods(), postStockIssue(), dropPlaceholder() (+42 more)
-
-### Community 73 - "HelpTicketPage"
-Cohesion: 0.29
-Nodes (5): open(), openAttachment(), HelpTicketPage(), Picture(), InvoiceCopy()
-
-### Community 74 - "resolveTemplate"
-Cohesion: 0.18
-Nodes (12): merge(), resolveInline(), resolveTemplate(), signoffColumns(), BlockBody(), cellText(), fitSize(), ItemsBody() (+4 more)
-
-### Community 75 - "parseDay"
-Cohesion: 0.14
-Nodes (43): apiGet(), apiReachable(), apiSend(), check(), cleanup(), main(), makeRole(), makeUser() (+35 more)
-
-### Community 76 - "TemplateEditor"
+### Community 70 - "Loading"
 Cohesion: 0.06
-Nodes (13): Checkbox(), ProcurementSettings(), PositionModal(), LeaveTypeModal(), ContactModal(), SiteModal(), ItemForm(), CategoryField() (+5 more)
+Nodes (32): Loading(), NewCanvassPanel(), BatchRequestsPanel(), CostingLine, CostingSection, CostingView, GroupRows(), ProjectCostingCard() (+24 more)
+
+### Community 71 - "api.ts"
+Cohesion: 0.08
+Nodes (25): react-router-dom, CommandPalette(), go(), onKeyDown(), Hit, ApiError, FieldError, MenuModule (+17 more)
+
+### Community 72 - "employmentExams.ts"
+Cohesion: 0.13
+Nodes (20): answersSchema, brake(), dayKey(), EXAM_READERS, examQuestionRoutes, finalize(), __forTests, hashOf() (+12 more)
+
+### Community 73 - "verify-evaluations.ts"
+Cohesion: 0.08
+Nodes (59): roleWords(), signs(), words(), api(), apiReachable(), check(), cleanup(), expectRejection() (+51 more)
+
+### Community 74 - "ServiceJobOrders.tsx"
+Cohesion: 0.07
+Nodes (25): CustomerForm, CustomerPicker(), CustomerRef, FormState, KIND_LABEL, PickerVisit, PRESET_BY_PATH, RenewalRow (+17 more)
+
+### Community 75 - "routes/insights.ts"
+Cohesion: 0.11
+Nodes (17): ForecastItem, forecastItems(), GroupRow, insightRoutes, NOT_CANCELLED, sendCsv(), SubIndustryRow, UNCLASSIFIED (+9 more)
+
+### Community 76 - "quotationBuying.ts"
+Cohesion: 0.23
+Nodes (19): auditOn(), budgetLineFor(), BUYABLE, cents(), costsToReallocate(), D(), handOverToProject(), handOverToSalesOrder() (+11 more)
 
 ### Community 77 - "quotationMath.ts / quotationTotals() / spread()"
-Cohesion: 0.14
-Nodes (35): absDec(), add(), align(), cmp(), CostPanel, D(), Dec, dec() (+27 more)
+Cohesion: 0.16
+Nodes (32): absDec(), add(), align(), cmp(), D(), Dec, dec(), digits() (+24 more)
 
 ### Community 78 - "PulloutSlips.tsx"
+Cohesion: 0.10
+Nodes (22): BLANK, blankFree(), CHOICES, CONDITIONS, FreeLine, Header, Kind, LinePick (+14 more)
+
+### Community 79 - "Progress.tsx"
+Cohesion: 0.07
+Nodes (23): useBackLink(), BillingDetailPage(), BillingRow, MonitorRow, NarrativeModal(), PctInput(), ProgressReportDetail(), ReportDay (+15 more)
+
+### Community 80 - "useConfirm"
 Cohesion: 0.11
-Nodes (19): BLANK, CHOICES, CONDITIONS, FreeLine, Header, Kind, LinePick, newPart() (+11 more)
-
-### Community 79 - "env.ts"
-Cohesion: 0.03
-Nodes (94): isBold(), ownRoutesBack(), seededRoutes(), clearing, create(), D(), ITEMS, PEOPLE (+86 more)
-
-### Community 80 - "verify-aftermarket.ts"
-Cohesion: 0.19
-Nodes (17): between(), pdfText(), api(), apiReachable(), check(), cleanup(), D(), dateOnly() (+9 more)
+Nodes (10): useConfirm(), PhotoCard(), RecordActions(), RecordHeader(), RecycleBinEntry(), BorrowSlipDetail(), AssetPage(), EvaluationRunPage() (+2 more)
 
 ### Community 81 - "Evaluations.tsx"
+Cohesion: 0.09
+Nodes (24): ListResult, MilestonePicture, Draft, draftOf(), DueResponse, DueRow, dueText(), EmployeeLookup (+16 more)
+
+### Community 82 - "Users.tsx"
+Cohesion: 0.13
+Nodes (14): Delivery, LinkDelivery(), MailLine(), MailStatus, OutsideLoginModal(), Role, SignInPanel(), TEAM_SCOPED_ROLES (+6 more)
+
+### Community 83 - "verify-sales.ts"
+Cohesion: 0.06
+Nodes (77): apiReachable(), approvedBy(), asApproved(), check(), cleanup(), d(), editorTokenIsSpare(), http() (+69 more)
+
+### Community 84 - "Projects.tsx"
 Cohesion: 0.12
-Nodes (19): MilestonePicture, dateOnly(), Draft, draftOf(), DueRow, EmployeeLookup, EmployeeRef, Evaluation (+11 more)
-
-### Community 82 - "projectBudget.ts"
-Cohesion: 0.17
-Nodes (11): description, @types/jsonwebtoken@^9.0.7, @types/node@^22.10.5, main, name, prisma, seed, private (+3 more)
-
-### Community 83 - "Pipeline.tsx"
-Cohesion: 0.07
-Nodes (34): Menu(), ToolsMenu(), ToolsMenuItem, Person, Board, BOARD_KEYS, BoardPerson, byClosing() (+26 more)
-
-### Community 84 - "Outgoing.tsx"
-Cohesion: 0.12
-Nodes (13): blankLine(), cents(), CONDITIONS, Existing, IssueRow, IssueSummary, Line, newKey() (+5 more)
+Nodes (14): HolidayKeys, EMPTY, Holiday, loadHolidays(), useHolidayKeys(), CostingDetail, CostingOption, JOB_STATUSES (+6 more)
 
 ### Community 85 - "pdfTemplate.ts"
-Cohesion: 0.08
-Nodes (43): Align, Anchor, ANCHOR_HINTS, ANCHOR_LABELS, ANCHORS_FOR, Base, Block, BlockType (+35 more)
-
-### Community 86 - "Memos.tsx"
-Cohesion: 0.22
-Nodes (10): Person, Audience, AUDIENCE_LABEL, MEMO_LABEL, MEMO_TONES, MemoDetail, MemoRow, Options (+2 more)
-
-### Community 87 - "Marketing.tsx / BarList() / Marketing()"
 Cohesion: 0.10
-Nodes (20): BadgePreview(), Brand, Dashboard, draftOf(), Exhibition, ExhibitionDay, ExhibitionsPanel(), featuredBrands() (+12 more)
+Nodes (26): Align, Anchor, ANCHOR_HINTS, ANCHOR_LABELS, ANCHORS_FOR, Base, Block, BlockType (+18 more)
+
+### Community 86 - "liveness.ts"
+Cohesion: 0.06
+Nodes (44): challengeOf(), livenessGate(), LivenessRefusal, b64(), BLINK_RATIO, Box, boxOf(), Challenge (+36 more)
+
+### Community 87 - "Marketing.tsx"
+Cohesion: 0.05
+Nodes (46): loadImportSpec(), formatSpan(), CoursePage(), BLANK_COURSE, CategoryChip(), CourseCard(), CourseDetail, CourseModal() (+38 more)
 
 ### Community 88 - "LayoutEditor.tsx / LayoutEditor() / selector.ts"
 Cohesion: 0.11
-Nodes (27): Box, boxOf(), COLOURS, companions(), FONTS, Handle, HANDLES, LayoutEditor() (+19 more)
+Nodes (28): Box, boxOf(), COLOURS, companions(), FONTS, Handle, HANDLES, LayoutEditor() (+20 more)
 
-### Community 89 - "NumberInput.tsx"
-Cohesion: 0.09
-Nodes (29): NumberChange, Props, Cell(), SettingColumn, SettingListCard(), SettingRow, mayEditPage(), PeopleFlowCard() (+21 more)
+### Community 89 - "Checkbox"
+Cohesion: 0.10
+Nodes (25): Checkbox(), mayEditPage(), ProcurementSettings(), Settings, Terms, LeaveType, PeopleFlowCard(), AcademyCard() (+17 more)
 
 ### Community 90 - "shared/peopleFlow.ts"
-Cohesion: 0.07
-Nodes (41): flowRows(), matches(), Row, addDaysKey(), addMonthsKey(), buildPath(), dateKey(), daysBetweenKeys() (+33 more)
+Cohesion: 0.06
+Nodes (54): baseWhere(), flowRows(), fullName(), itemBody, matches(), pathResponse(), peopleFlowRoutes, present() (+46 more)
 
 ### Community 91 - "Quotations.tsx"
-Cohesion: 0.07
-Nodes (44): taxText(), ApprovalRoute, BookingData, BookingLineRow, BULK_TARGETS, bulkLabel(), bulkOutcome(), costingsOf() (+36 more)
+Cohesion: 0.05
+Nodes (55): TeamShare, CostPanel, PaymentsSummary, ReceivablesSummary, LeadSummary, QuotationBuying(), QuotationBuyingData, ApprovalRoute (+47 more)
 
-### Community 92 - "ApprovalStepper.tsx"
-Cohesion: 0.12
-Nodes (14): Action, CLASS, Decision, DECISION_VERB, MARK, Request, Step, WorkflowStep (+6 more)
+### Community 92 - "clearance.ts"
+Cohesion: 0.08
+Nodes (44): splittingValue(), addDays(), apiReachable(), check(), cleanup(), fetchApi(), http(), HttpResult (+36 more)
 
-### Community 93 - "can"
-Cohesion: 0.03
-Nodes (106): Request, REGISTRY, can(), canView(), impliedBy(), MenuModule, MenuSubmodule, ResolvedUser (+98 more)
+### Community 93 - "PdfTemplates.tsx"
+Cohesion: 0.09
+Nodes (33): ColumnKey, FieldDef, Layout, merge(), resolveInline(), resolveTemplate(), Sample, signoffColumns() (+25 more)
 
-### Community 94 - "pdf.ts"
-Cohesion: 0.11
-Nodes (36): autoWidths(), breakPoint(), caps(), cellLines(), compactPeso(), contentBottom(), dayMonth(), dayMonthYear() (+28 more)
+### Community 94 - "renderSchedule"
+Cohesion: 0.06
+Nodes (74): isoKey(), isWorkingDay(), isWorkingDow(), Align, autoWidths(), caps(), CellLine, cellLines() (+66 more)
 
-### Community 95 - "Pipeline"
-Cohesion: 0.19
-Nodes (20): loadPeople(), narrow(), overdueOnly(), Pipeline(), announce(), dragOver(), drop(), move() (+12 more)
+### Community 95 - "Assets.tsx"
+Cohesion: 0.14
+Nodes (15): OdooHistory, ASSET_LABEL, ASSET_TONES, AssetDetail, AssetRow, AssetState, AssetType, columns (+7 more)
 
 ### Community 96 - "index.ts"
 Cohesion: 0.02
-Nodes (136): app, COMMIT, STARTED_AT, webDist, AUDIT_SORTS, auditClock, auditRoutes, checkAlsoRoles() (+128 more)
+Nodes (98): app, COMMIT, start(), STARTED_AT, webDist, connectDb(), AUDIT_SORTS, auditClock (+90 more)
 
-### Community 97 - "CurrentOfficeLine"
-Cohesion: 0.40
-Nodes (5): ActivityLog(), add(), blankForm(), iconOf(), nowTime()
-
-### Community 98 - "Appearance.tsx"
-Cohesion: 0.18
-Nodes (3): CourseModal(), RequirementsEditor(), SyllabusEditor()
-
-### Community 99 - "pdfAttachments.ts"
-Cohesion: 0.14
-Nodes (12): ACTUAL_FILED_STAGES, ActualModal(), ActualPrefill, AllocatePanel(), OtDetail, OtRow, OvertimeDetail(), Preview (+4 more)
-
-### Community 100 - "BudgetRequests.tsx"
-Cohesion: 0.13
-Nodes (22): BookTravelPanel(), BUDGET_REQUEST_TONES, BudgetRequestDetail(), BudgetRequests(), BudgetRequestsList(), COPY_SOURCE_KEY, copyLink(), Deadline() (+14 more)
-
-### Community 101 - "Clock.tsx"
-Cohesion: 0.17
-Nodes (18): relativeTime(), recordLink(), Audit(), DIVISIONS, Home(), MyWork, ApprovalRequest, Decision (+10 more)
-
-### Community 102 - "shared/approvalHealth.ts"
-Cohesion: 0.09
-Nodes (33): capped(), heading(), main(), bandOf(), EXTRA_LABELS, fixFor(), healthOverview(), loadUsers() (+25 more)
-
-### Community 103 - "clampToPage"
+### Community 97 - "projectStock.ts"
 Cohesion: 0.19
-Nodes (15): clampToPage(), pageSizeOf(), tableBottom(), Canvas(), move(), changed(), dragTo(), follow() (+7 more)
+Nodes (18): check(), main(), Rollback, backfillProjectStock(), cents(), D(), issueProjectStock(), key() (+10 more)
 
-### Community 104 - "CustomerPicker"
+### Community 98 - "stockCount.ts"
+Cohesion: 0.16
+Nodes (17): build(), COLUMNS, countFigure(), D(), H, num(), qty(), round3() (+9 more)
+
+### Community 99 - "cadJobOrders.ts"
+Cohesion: 0.07
+Nodes (36): asDate(), BEFORE_QUEUE, cadInclude, cadJobOrderRoutes, CadRow, cadSchema, checkLinks(), CLOSED (+28 more)
+
+### Community 100 - "salesFigures.ts"
+Cohesion: 0.24
+Nodes (13): flowsFor(), cents(), GROUP_SEPARATOR, groupKeyOf(), groupSharesOf(), isNarrowed(), narrowRows(), NO_GROUP (+5 more)
+
+### Community 101 - "shared/payroll.ts"
+Cohesion: 0.04
+Nodes (74): asDay(), bracket, current(), cutoffOfRun(), cutoffRule(), EDIT_KEYS, key(), KEYS (+66 more)
+
+### Community 102 - "uploadFiles"
+Cohesion: 0.27
+Nodes (13): upload(), PendingFiles(), failedSummary(), FileState, landed(), limitCache, readableMb(), sendOne() (+5 more)
+
+### Community 103 - "masters.ts"
+Cohesion: 0.02
+Nodes (115): requireAny(), conflict(), deleteOrRefuse(), assertCodeFree(), templateCanEdit(), customerForEdit(), asDate(), assertLoginEmailFree() (+107 more)
+
+### Community 104 - "shared/recycleBin.ts"
+Cohesion: 0.17
+Nodes (22): recycleBinRoutes, BinEntry, binEntry(), BinQuery, describe(), Fk, foreignKeys(), GroupRow (+14 more)
+
+### Community 105 - "Orders.tsx"
 Cohesion: 0.29
-Nodes (3): CustomerForm, CustomerPicker(), ReportCustomer()
-
-### Community 105 - "Leave.tsx"
-Cohesion: 0.08
-Nodes (29): Column, forgetLocalViews(), LookupFilter(), movingViews, Props, readLocalViews(), ServerView, ListSummary (+21 more)
+Nodes (5): BASIS_WORDS, Batchable, PoDetailData, PoLine, PoRow
 
 ### Community 106 - "BudgetRequestEditor.tsx"
 Cohesion: 0.16
-Nodes (32): NO_CHARGE, OfficeLineAdvice(), blankRequestLine(), financeLikely(), isBlankLine(), lineAmount(), lineProblem(), linesFromItems() (+24 more)
+Nodes (33): NO_CHARGE, OfficeLineAdvice(), OfficeLineSelect(), blankRequestLine(), financeLikely(), isBlankLine(), lineAmount(), lineProblem() (+25 more)
 
-### Community 107 - "clearances.ts"
+### Community 107 - "verify-hr.ts"
 Cohesion: 0.07
-Nodes (47): AREAS, asDay(), assertCanView(), CLEARANCE_SORTS, clearanceRoutes, Header, headerInclude, isMine() (+39 more)
+Nodes (65): Box, eyesShut(), frameOf(), shearFrames(), stillFrames(), turnFrames(), api(), apiForm() (+57 more)
 
-### Community 109 - "Empty"
-Cohesion: 0.36
-Nodes (6): ActiveBadge(), Empty(), EntranceExams(), pct(), ScoreComparison(), Warehouses()
+### Community 109 - "Sessions.tsx"
+Cohesion: 0.14
+Nodes (17): CalendarEvent, AttendeeRow, CourseOption, Draft, EmployeeLookup, EmployeePicker(), EnrolModal(), RESULT_LABEL (+9 more)
 
 ### Community 110 - "IncomingEditor.tsx"
-Cohesion: 0.08
-Nodes (32): allHeld(), ApprovalStepper(), previewSteps(), SupplierForm, SupplierPicker(), blankFree(), Category, cents() (+24 more)
-
-### Community 111 - "Overview.tsx"
 Cohesion: 0.12
-Nodes (30): adminToken(), holidaysAside(), holidaysBack(), putHolidays(), pdfPieces(), api(), apiReachable(), check() (+22 more)
+Nodes (22): blankFree(), Category, cents(), CurrencyOption, Existing, FreeLine, IncomingEditor(), body() (+14 more)
 
-### Community 112 - "EvaluationDetail"
-Cohesion: 0.29
-Nodes (4): EvaluationDetail(), fullName(), liveScore(), outcomeText()
+### Community 111 - "Customers.tsx"
+Cohesion: 0.30
+Nodes (9): loadPeople(), CustomerBulkActions(), CustomerForm(), Customers(), CustomerSummary, SubIndustryLabel(), TeamLabel(), useSubIndustries() (+1 more)
+
+### Community 112 - "verify-insights-brief.ts"
+Cohesion: 0.15
+Nodes (18): isBold(), ownRoutesBack(), seededRoutes(), apiReachable(), BoardBody, BoardCard, cents(), check() (+10 more)
 
 ### Community 113 - "OrgChart.tsx"
-Cohesion: 0.13
-Nodes (25): Branch(), buildForest(), Card(), CardLink(), ChartRole, countBelow(), KEY_ROLE_NAMES, KEY_ROLES (+17 more)
+Cohesion: 0.07
+Nodes (47): actionsFor(), Level, LEVEL_LABELS, levelOptions(), LEVELS, levelsOf(), MANAGE_KEYS, VIEW_KEYS (+39 more)
 
 ### Community 114 - "Meetings.tsx"
-Cohesion: 0.07
-Nodes (39): isHttp(), MapLink(), mapsSearchUrl(), cache, personGroup(), toPerson(), PeoplePicker(), onSearchKey() (+31 more)
+Cohesion: 0.12
+Nodes (18): isHttp(), MapLink(), mapsSearchUrl(), ANSWER_LABEL, ANSWER_TONES, atNine(), CalendarRow, durationText() (+10 more)
 
-### Community 115 - "Courses.tsx"
-Cohesion: 0.15
-Nodes (19): CoursePage(), BLANK_COURSE, CategoryChip(), CourseCard(), CourseDetail, CourseModule, CourseRow, Courses() (+11 more)
+### Community 115 - "RecordHeader.tsx"
+Cohesion: 0.12
+Nodes (21): ConfirmApi, ConfirmBar(), go(), ConfirmSpec, messageOf(), MoreItem, RecordActionsProps, RecordHeaderProps (+13 more)
 
 ### Community 116 - "web/package.json"
-Cohesion: 0.07
-Nodes (30): html-to-image, react-dom, @types/react, @types/react-dom, vite, @vitejs/plugin-react, xlsx, dependencies (+22 more)
+Cohesion: 0.09
+Nodes (26): react-dom, @types/react, @types/react-dom, vite, @vitejs/plugin-react, xlsx, dependencies, react@^18.3.1 (+18 more)
 
-### Community 117 - "Customers.tsx"
-Cohesion: 0.18
-Nodes (11): scripts, build, dev, prisma:deploy, prisma:generate, prisma:migrate, prisma:push, prisma:studio (+3 more)
+### Community 117 - "Suppliers.tsx"
+Cohesion: 0.14
+Nodes (13): Collection(), Detail(), BillLine, PartnerBadge(), PaymentLine, PoLine, ReceivingLine, SupplierBulkActions() (+5 more)
 
-### Community 118 - "Progress.tsx"
-Cohesion: 0.07
-Nodes (26): PreviewRoute, IssueRecord, CustomerAnswer, BillingDetail, BillingRow, MonitorRow, PctInput(), ProgressReportDetail() (+18 more)
+### Community 118 - "finance/Reports.tsx"
+Cohesion: 0.10
+Nodes (27): MiniBar(), AHEAD, cell(), monthStart(), PAST, qtyText(), quarterStart(), Report (+19 more)
 
-### Community 119 - "quotationBuying.ts"
-Cohesion: 0.15
-Nodes (29): agreedAmount(), costingLabor(), laborTally(), netOf(), quotationCostingIds(), valueRevision(), assertBudgetLeft(), auditOn() (+21 more)
+### Community 119 - "routes/assets.ts"
+Cohesion: 0.08
+Nodes (29): auditWhen(), assetRoutes, checkType(), detailsOf(), include, LEAVING, loadSlip(), mayReadSlip() (+21 more)
 
-### Community 120 - "ui.tsx"
+### Community 120 - "Leads.tsx"
 Cohesion: 0.12
-Nodes (19): Activity, BUILTIN_TYPES, TYPE_ICONS, CommandPalette(), go(), onKeyDown(), IconName, PATHS (+11 more)
+Nodes (19): AssignCostingPanel(), AssignMade, BULK_LEAD_TARGETS, LEAD_STAGE_TABS, LEAD_STATUSES, LeadBulkActions(), apply(), LeadDetail() (+11 more)
 
-### Community 121 - "SessionDetail"
-Cohesion: 0.21
-Nodes (7): draftFrom(), SessionDetail(), askComplete(), complete(), enrolMe(), run(), saveResults()
+### Community 121 - "api"
+Cohesion: 0.12
+Nodes (19): cache, personGroup(), PersonRow, PersonSelect(), toPerson(), api, APPROVER_LABELS, DocType (+11 more)
 
 ### Community 122 - "MyRecords.tsx"
+Cohesion: 0.14
+Nodes (19): AttendanceIssues(), save(), AttendanceTab(), Balance, Cutoff, dash(), DTR_LABEL, DTR_TONES (+11 more)
+
+### Community 123 - "lib/costingMath.ts"
 Cohesion: 0.11
-Nodes (18): AttendanceIssues(), ISSUE_WORDS, Issues, lateText(), Row, save(), Balance, Cutoff (+10 more)
+Nodes (26): cents(), CostingFigures, costingFigures(), CostingRates, lineAmount(), lineAmountCents(), lineCodes(), MathLine (+18 more)
 
-### Community 123 - "shared/commission.ts"
-Cohesion: 0.06
-Nodes (53): hasLine(), labelRuns(), labelsSaid(), approvedByCount(), cents(), check(), cleanup(), D() (+45 more)
-
-### Community 124 - "ServiceJobOrders.tsx"
-Cohesion: 0.16
-Nodes (14): KINDS, PickerVisit, PRESET_BY_PATH, RenewalRow, Report, REPORT_DOC_TYPE, REPORT_TONES, ReportPreset (+6 more)
+### Community 124 - "Schedule.tsx"
+Cohesion: 0.14
+Nodes (20): ToolsMenu(), reportPermission(), BADGE_TONES, dueNote(), Feed, FILTER_KEYS, isOpenVisit(), LooseReport (+12 more)
 
 ### Community 125 - "ApprovalHealth.tsx"
-Cohesion: 0.13
-Nodes (19): MiniWaiting(), Names(), Overview, PeopleIssue, PeopleView(), PersonOut, Problem, PROBLEM_WORDS (+11 more)
+Cohesion: 0.12
+Nodes (20): MiniWaiting(), Names(), Overview, PeopleIssue, PeopleView(), PersonOut, PersonView(), Problem (+12 more)
 
-### Community 126 - "Customers.tsx"
-Cohesion: 0.24
-Nodes (8): asFile(), FaceEnrollments, FaceSample, FaceSampleQuality, FaceSamplesPanel(), askReset(), FaceThumb(), SAMPLE_TONES
-
-### Community 127 - "SearchSelect.tsx"
-Cohesion: 0.11
-Nodes (19): loadOfficeLines(), OfficeLineOption, OfficeLineSelect(), useOfficeLines(), fold(), made, Opt, BILL_STATUSES (+11 more)
-
-### Community 128 - "OfficeBudgets.tsx"
+### Community 126 - "JobOrders.tsx"
 Cohesion: 0.14
-Nodes (12): MiniBar(), BudgetRow, BudgetView, Doc, Draft, DraftLine, KIND_WORDS, Line (+4 more)
+Nodes (15): BASIS_TONES, daysLabel(), JOB_ORDER_TONES, JobOrderDetailRow, JobOrderModal(), pickQuotation(), pickSalesOrder(), JobOrderRow (+7 more)
 
-### Community 129 - "CandidatePage"
-Cohesion: 0.29
-Nodes (6): candidateBadge(), CandidatePage(), candidateStep(), experienceOf(), ScoresModal(), today()
+### Community 127 - "devDependencies"
+Cohesion: 0.11
+Nodes (19): devDependencies, prisma@^6.19.3, tsx@^4.19.2, @types/cors@^2.8.17, @types/express@^4.17.21, @types/jsonwebtoken@^9.0.7, @types/morgan@^1.9.9, @types/multer@^1.4.12 (+11 more)
+
+### Community 128 - "Dashboard.tsx"
+Cohesion: 0.12
+Nodes (23): TeamReadiness, AttendanceRegister(), excelReport(), AttendanceRow, Dashboard, DashboardRow, EvaluationsDuePanel(), EvaluationsDueStat() (+15 more)
+
+### Community 129 - "sCurve.ts"
+Cohesion: 0.18
+Nodes (13): remove(), upload(), CurveTick, curveTicks(), dayMs(), labelOf(), MONTHS, Job (+5 more)
 
 ### Community 130 - "captureScreen"
-Cohesion: 0.20
-Nodes (9): HelpDesk(), addFiles(), onPaste(), openBox(), takeScreenshot(), outOfPicture(), picture(), captureScreen() (+1 more)
+Cohesion: 0.18
+Nodes (10): html-to-image, html-to-image@1.11.13, addFiles(), onPaste(), openBox(), takeScreenshot(), outOfPicture(), picture() (+2 more)
 
 ### Community 131 - "db / healthcheck / environment"
 Cohesion: 0.08
 Nodes (24): container_name, environment, healthcheck, image, logging, ports, restart, volumes (+16 more)
 
-### Community 132 - "prLines.ts"
-Cohesion: 0.11
-Nodes (22): CategoryRef, Column, headerOf(), HEADERS, LineNature, matchCategory(), ORDER, orderTotals() (+14 more)
+### Community 132 - "Canvass.tsx"
+Cohesion: 0.10
+Nodes (15): AddSupplierModal(), AwardData, bodyOf(), CANVASS_TONES, CanvassableRfq, CanvassDetail(), CanvassDetailData, CanvassNotesModal() (+7 more)
 
-### Community 133 - "exhibitionVisitors.ts"
-Cohesion: 0.20
-Nodes (17): ALIASES, Brand, brandsFromRow(), buildOne(), caches, Context, contextOf(), EXHIBITION_SELECT (+9 more)
+### Community 133 - "Templates.tsx"
+Cohesion: 0.14
+Nodes (9): KINDS, Template, TemplateField, TemplateSection, AftermarketSettings(), Dashboard, FIELD_TYPES, slug() (+1 more)
 
 ### Community 134 - "Partners.tsx"
-Cohesion: 0.11
-Nodes (17): KIND_LABEL, KIND_TONES, Partner, PartnerBulkCategory(), PartnerContact, PartnerRow, PartnerSummary, PriceRow (+9 more)
+Cohesion: 0.10
+Nodes (22): hostOf(), KIND_LABEL, KIND_TONES, Partner, PartnerBulkCategory(), PartnerContact, PartnerDetail(), PartnerForm() (+14 more)
 
-### Community 135 - "routes/hiring.ts"
-Cohesion: 0.04
-Nodes (63): assertMayDelete(), errorMiddleware(), HttpError, linkGone(), answersSchema, brake(), EXAM_READERS, examQuestionRoutes (+55 more)
+### Community 135 - "face.ts"
+Cohesion: 0.10
+Nodes (25): pastedFace(), AVATAR_PX, centre(), describe(), describeFace(), detect(), eyeGeometry(), FaceCapture (+17 more)
 
-### Community 136 - "seed-sample-quotation.ts"
-Cohesion: 0.23
-Nodes (12): d(), deleteStray(), ISSUED, LINES, main(), ORDER_DESCRIPTIONS, ORDERS, pickOwner() (+4 more)
+### Community 136 - "PurchaseOrderEditor.tsx"
+Cohesion: 0.10
+Nodes (32): CategoryRef, Column, headerOf(), HEADERS, LineNature, ORDER, parseDelimited(), ParsedLines (+24 more)
 
 ### Community 137 - "CostingSheet"
-Cohesion: 0.12
-Nodes (13): CostingDetailPage(), CostLine, Fact(), KIND_LABEL, pct(), Ref, ScopeSection, ScopeTask (+5 more)
+Cohesion: 0.08
+Nodes (22): RecordBudgetRequests(), AuthorPanel(), CostingDetailPage(), CostLine, Fact(), KIND_LABEL, pct(), Ref (+14 more)
 
 ### Community 138 - "Forecast.tsx"
 Cohesion: 0.11
 Nodes (27): Breakdown(), Bucket, By, BYS, Cell, Change, ChangeCell(), Compare (+19 more)
 
-### Community 139 - "react-router-dom"
-Cohesion: 0.16
-Nodes (24): 1. What to copy, react-router-dom, BarGroup, BarList(), Brief(), BriefLine, BriefPart, Donut() (+16 more)
+### Community 139 - "QuotationDetailsEditor"
+Cohesion: 0.19
+Nodes (9): ContactPicker(), onKeyDown(), pick(), startAdding(), contactReach(), keyOf(), Static(), NumberField() (+1 more)
 
-### Community 140 - "EvaluationRuns.tsx"
-Cohesion: 0.16
-Nodes (12): DraftTarget, EmployeeHit, EvaluationResultPage(), EvaluationRuns(), fmt(), Mine, PersonReport, Run (+4 more)
+### Community 140 - "Payroll.tsx"
+Cohesion: 0.08
+Nodes (23): SheetCell, exportToExcel(), BASIS_WORDS, CutoffChoice, Line, LineEdit, LineTable(), PayrollRunPage() (+15 more)
 
 ### Community 141 - "Approval engine (shared/approvals.ts) / Permissi"
 Cohesion: 0.09
 Nodes (22): Approval engine (shared/approvals.ts), BUSINESS-OPERATIONS-MODEL spec, Sales calendar and activities, G-CORE platform, Help box and help tickets, Sales Marketing exhibition visitors, Meetings and minutes, nextNumber numbering engine (+14 more)
 
-### Community 142 - "Warehouse.tsx"
-Cohesion: 0.05
-Nodes (48): label, FromTo(), OdooHistory, OdooHistoryCard(), qty(), StockMovement, StockMovements(), DIRECTION (+40 more)
+### Community 142 - "RecycleBin.tsx"
+Cohesion: 0.17
+Nodes (13): recordLink(), BinDetail, BinRow, RecycleBin(), RESTORE_TONES, words(), CostDrilldownCard(), DrillItem (+5 more)
 
 ### Community 143 - "Calendar.tsx"
 Cohesion: 0.08
-Nodes (30): CalendarToolbar(), blockSpan(), DAY_MINUTES, MIN_BLOCK_MINUTES, minutesLabel(), placeInLanes(), SLOT_MINUTES, slotAt() (+22 more)
+Nodes (36): CalendarToolbar(), formatTime(), statusTone(), MeetingsMonth(), ActivityModal(), payload(), save(), ContactRow (+28 more)
 
-### Community 144 - "JobOrders.tsx"
-Cohesion: 0.08
-Nodes (26): HolidayKeys, dropHolidays(), EMPTY, Holiday, loadHolidays(), useHolidayKeys(), CompanyData, HolidaysCard() (+18 more)
+### Community 144 - "exhibitionVisitors.ts"
+Cohesion: 0.05
+Nodes (62): apiReachable(), check(), cleanup(), http(), main(), makeUser(), ALIASES, Brand (+54 more)
 
-### Community 145 - "procurement.ts"
+### Community 145 - "badRequest"
 Cohesion: 0.03
-Nodes (84): mayDeleteDocument(), awardedCanvass(), AwardSupplier, batchSource(), CANVASS_SORTS, canvassView(), cents(), CheckedPrLine (+76 more)
+Nodes (118): currentUser(), badRequest(), forbidden(), notFound(), canEditRecord(), checkCharging(), onReportReopened(), forEdit() (+110 more)
 
 ### Community 146 - "Customer360.tsx"
-Cohesion: 0.10
-Nodes (22): formatWholeMoney(), ACTION_TONES, AssetLine, Collection(), Contact, ContractLine, Customer360, Customer360Page() (+14 more)
+Cohesion: 0.11
+Nodes (18): 4. Files to copy or mirror, ACTION_TONES, AssetLine, Contact, ContractLine, Customer360, HistoryRow, InvoiceLine (+10 more)
 
-### Community 147 - "Contracts.tsx"
-Cohesion: 0.19
-Nodes (11): Contract, CONTRACT_TONES, ContractDetail, call(), run(), ContractSummary, Coverable, RENEWAL_TONE (+3 more)
+### Community 147 - "projectBudget.ts"
+Cohesion: 0.09
+Nodes (34): drilldownFor(), DOC_WORDS, docWords(), DrilldownOptions, DrillItem, DrillLine, DrillStage, fromCents() (+26 more)
 
-### Community 148 - "TeamShare"
-Cohesion: 0.33
-Nodes (6): TeamShare, PaymentsSummary, ReceivablesSummary, LeadSummary, QuotationSummary, SalesOrderSummary
+### Community 148 - "Outgoing.tsx"
+Cohesion: 0.13
+Nodes (16): blankLine(), cents(), CONDITIONS, Existing, IssueRow, IssueSummary, Line, newKey() (+8 more)
 
-### Community 149 - "useConfirm"
-Cohesion: 0.10
-Nodes (22): DecisionNote(), DocumentApproval(), useConfirm(), PhotoCard(), RecordActions(), RecordHeader(), formatDateTime(), openPdf() (+14 more)
+### Community 149 - "DocumentApproval"
+Cohesion: 0.08
+Nodes (29): ApprovalStepper(), DecisionNote(), DocumentApproval(), previewSteps(), openPdf(), PulloutDetail(), ReceivingDetail(), CadJobOrderDetail() (+21 more)
 
-### Community 150 - "Appearance.tsx"
-Cohesion: 0.20
-Nodes (17): close(), revert(), save(), Appearance, appearanceCss(), applyAppearance(), asMap(), asRules() (+9 more)
+### Community 150 - "Numbering.tsx"
+Cohesion: 0.25
+Nodes (7): NumberingResponse, Period, PERIOD_LABEL, renderPreview(), Scope, SequenceEditor(), SequenceRow
 
 ### Community 151 - "SalesOrders.tsx"
-Cohesion: 0.09
-Nodes (22): PrDetail, OrderSpend, nextKey(), QuotationBuyingData, AppendQuotePanel(), fromItem(), ApprovalRoute, DirectOpen (+14 more)
+Cohesion: 0.12
+Nodes (16): ContactRef, TickChoice, ApprovalRoute, DirectOpen, LinkLine, LinkQuotationLine, LinkView, QuotationPick (+8 more)
 
-### Community 152 - "ManpowerRequestPage"
-Cohesion: 0.33
-Nodes (6): CandidateTable(), HiringFlow(), ManpowerRequestPage(), submit(), salaryRange(), typeLabel()
-
-### Community 153 - "registry.ts"
-Cohesion: 0.13
-Nodes (14): Action, ACTION_LABELS, ACTIONS, findSubmodule(), ModuleDef, OWNED, OWNED_KEPT, PermissionDef (+6 more)
-
-### Community 154 - "G-CORE Access and Workflow (laptop data)_8783e7ce.md"
-Cohesion: 0.11
-Nodes (19): dependencies, bcryptjs@^2.4.3, cors@^2.8.5, dotenv@^16.4.7, express@^4.21.2, helmet@^8.0.0, jsonwebtoken@^9.0.2, multer@^2.0.0 (+11 more)
-
-### Community 155 - "officeBudget.ts"
-Cohesion: 0.05
-Nodes (69): requestCharging(), standInCategory(), claimCharges(), cents(), Db, num(), requestGroups(), requestPlaces() (+61 more)
-
-### Community 157 - "vite.config.mjs"
-Cohesion: 0.22
-Nodes (10): isBookkeeping(), main(), SNAPSHOT_VERSION, main(), same(), Snapshot, logoFile(), logoImage() (+2 more)
-
-### Community 158 - "BorrowSlips.tsx"
-Cohesion: 0.11
-Nodes (12): blank(), BORROW_TONES, BORROW_TYPE_OPTIONS, BorrowRow, BorrowSlipDetail(), BorrowSummary, CONDITIONS, Line (+4 more)
-
-### Community 159 - "salesReports.ts"
-Cohesion: 0.10
-Nodes (44): salesOrderListSummary(), canSetTarget(), filterWords(), flowsFor(), Line, MONTHS, namesLine(), Row (+36 more)
-
-### Community 160 - "PurchaseRequisitionEditor.tsx"
-Cohesion: 0.14
-Nodes (23): Meter(), BackTarget, NavigationApi, NavigationContext, useBackLink(), useUnsavedChanges(), amountOf(), blankLine() (+15 more)
-
-### Community 161 - "lib/commission.ts"
+### Community 152 - "activities.ts"
 Cohesion: 0.20
-Nodes (17): holidayRoutes, schema, setHolidayKeys(), clean(), easter(), Holiday, HolidayKind, holidays() (+9 more)
+Nodes (13): activityLink(), ActivityQuery, activityWhen(), addMonthsManila(), MAX_ACTIVITY_MINUTES, MAX_OCCURRENCES, REMINDER_MINUTES, REPEAT_EVERY (+5 more)
 
-### Community 162 - "stageLabelFor"
-Cohesion: 0.11
-Nodes (20): Challenge, CHALLENGE_LABEL, CHALLENGE_PROMPT, ChallengeKind, ClockState, Mode, ATTENDANCE_TONES, excelReport() (+12 more)
+### Community 153 - "routes/partners.ts"
+Cohesion: 0.07
+Nodes (53): apiReachable(), check(), cleanup(), http(), httpCases(), HttpResult, main(), makeRole() (+45 more)
+
+### Community 154 - "Memos.tsx"
+Cohesion: 0.21
+Nodes (10): Person, Audience, AUDIENCE_LABEL, MEMO_LABEL, MEMO_TONES, MemoDetail, MemoRow, Options (+2 more)
+
+### Community 155 - "FaceSamples.tsx"
+Cohesion: 0.24
+Nodes (9): open(), openAttachment(), InvoiceCopy(), asFile(), FaceEnrollments, FaceSample, FaceSampleQuality, FaceThumb() (+1 more)
+
+### Community 156 - "SessionDetail"
+Cohesion: 0.21
+Nodes (7): draftFrom(), SessionDetail(), askComplete(), complete(), enrolMe(), run(), saveResults()
+
+### Community 157 - "PersonnelOverview.tsx"
+Cohesion: 0.14
+Nodes (18): durationLabel(), Body(), DTR_LABEL, DTR_TONES, DtrDay, DtrStatus, FULL_ONLY, keyOf() (+10 more)
+
+### Community 158 - "shared/gops.ts"
+Cohesion: 0.23
+Nodes (17): gopsRoutes, canSee(), canSeeSales(), cents(), dayOf(), GopsOverview, gopsOverview(), GopsSales (+9 more)
+
+### Community 159 - "upperText"
+Cohesion: 0.27
+Nodes (11): upperText(), daysBetween(), groupProblem(), linePayload(), numberOk(), productSentence(), save(), save() (+3 more)
+
+### Community 160 - "receiptCost.ts"
+Cohesion: 0.13
+Nodes (28): BASE_CURRENCY, cents(), D(), issueOrderStock(), key(), num(), OrderMove, PO_OPEN (+20 more)
+
+### Community 161 - "humanise"
+Cohesion: 0.16
+Nodes (18): approvalsChanged(), useWaitingApprovals(), humanise(), DIVISIONS, MyWork, reasonLabel(), ApprovalRequest, Decision (+10 more)
+
+### Community 162 - "restore-deleted-quotation.ts"
+Cohesion: 0.10
+Nodes (22): isBookkeeping(), main(), SNAPSHOT_VERSION, main(), same(), Snapshot, apply, Fk (+14 more)
 
 ### Community 163 - "db / healthcheck / environment"
 Cohesion: 0.11
@@ -997,48 +1001,48 @@ Cohesion: 0.13
 Nodes (19): Declared and category scope values (valueSource), Remove This Month Forecast board column, Hold and Cancel on pipeline Move (Lost with a kind), Costing, pipeline, provider plan 2026-10-13, Project Costing paper rename, Quotation provider quick-add supplier, SCOPE_PRELOAD preloaded scope of work, spreadSections (schedule of values writer) (+11 more)
 
 ### Community 165 - "quotation.ts"
-Cohesion: 0.08
-Nodes (34): num(), presentLead(), presentRevision(), revisionsMargin(), toCents(), CostingForQuote, costingsForQuote(), costingSplit() (+26 more)
+Cohesion: 0.07
+Nodes (37): CostingForQuote, CostPanel, D(), DEFAULT_QUOTATION_CURRENCY, INSTALLATION_LINE, LINE_COST_KEYS, lineAmount(), lineKind() (+29 more)
 
-### Community 166 - "ProjectGantt.tsx"
-Cohesion: 0.13
-Nodes (12): GanttScopeItem, GanttTask, keyOf(), MONTHS, PhaseEditor(), ProjectGantt(), Bar(), Row (+4 more)
+### Community 166 - "charts.tsx"
+Cohesion: 0.08
+Nodes (45): 1. What to copy, BarGroup, BarList(), Brief(), Donut(), Empty(), Funnel(), GroupedBars() (+37 more)
 
 ### Community 167 - "FileViewer.tsx"
 Cohesion: 0.11
-Nodes (31): teamChoice(), send(), workbookToCsv(), columnName(), detectHeaderRow(), extensionOf(), isSpreadsheet(), looksNumeric() (+23 more)
+Nodes (30): send(), workbookToCsv(), columnName(), detectHeaderRow(), extensionOf(), isSpreadsheet(), looksNumeric(), matchingRows() (+22 more)
 
-### Community 168 - "itemGroupsByBrand.ts"
-Cohesion: 0.67
-Nodes (4): createLoginNow(), loginPayload(), save(), existingLoginIn()
+### Community 168 - "ErrorBox"
+Cohesion: 0.05
+Nodes (38): Attachments(), readableSize(), ErrorBox(), formatDateTime(), useToast(), LandedPanel(), PurchaseOrderDetail(), ReceivingRefsModal() (+30 more)
 
-### Community 169 - "initialForm"
-Cohesion: 0.50
-Nodes (4): payload(), save(), initialForm(), timeInput()
+### Community 169 - "links.ts"
+Cohesion: 0.29
+Nodes (6): DETAIL, DETAIL_LIST, QUERY, QUERY_LIST, SCREEN, settingLink()
 
-### Community 170 - "Customers.tsx"
-Cohesion: 0.33
-Nodes (8): CustomerBulkActions(), CustomerForm(), Customers(), CustomerSummary, SubIndustryLabel(), TeamLabel(), useSubIndustries(), useTeams()
+### Community 170 - "formatDate"
+Cohesion: 0.11
+Nodes (26): day(), HelpDesk(), Empty(), formatDate(), StatusBadge(), PickSource(), PulloutCard(), Deadline() (+18 more)
 
 ### Community 171 - "compilerOptions / web/tsconfig.json / allowImpor"
 Cohesion: 0.11
 Nodes (17): compilerOptions, allowImportingTsExtensions, esModuleInterop, forceConsistentCasingInFileNames, isolatedModules, jsx, lib, module (+9 more)
 
-### Community 172 - "reorder.ts"
-Cohesion: 0.14
-Nodes (24): today(), dayKey(), today(), availableOf(), belowReorder(), ChainOverview, chainOverview(), num() (+16 more)
+### Community 172 - "Navigation.tsx"
+Cohesion: 0.11
+Nodes (28): react, APPROVALS_CHANGED, ApprovalsButton(), ApprovalsDrawer(), KIND_LABELS, kindLabel(), WaitingApproval, Attachment (+20 more)
 
-### Community 173 - "Courses.tsx"
-Cohesion: 0.16
-Nodes (14): CourseRef, expiryText(), Line, LINE_LABEL, LINE_TONES, Passport(), PassportData, PassportView() (+6 more)
+### Community 173 - "Costings.tsx"
+Cohesion: 0.39
+Nodes (7): marginTone(), Costings(), CostingTemplates(), CostingTiles(), MarginBadge(), TemplateRow, KpiRow()
 
-### Community 174 - "SearchSelect.tsx"
-Cohesion: 0.27
-Nodes (11): upperText(), daysBetween(), groupProblem(), linePayload(), numberOk(), productSentence(), save(), save() (+3 more)
+### Community 174 - "QuotationBuying.tsx"
+Cohesion: 0.29
+Nodes (4): OrderSpendPanel(), JobOption, Reallocate(), PurchasingCard()
 
-### Community 175 - "Field"
-Cohesion: 0.06
-Nodes (31): 4. Files to copy or mirror, PersonSelect(), usePeople(), SearchSelect(), PersonView(), UserEditor(), BorrowRequestEditor(), OutgoingEditor() (+23 more)
+### Community 175 - "approvals.ts"
+Cohesion: 0.04
+Nodes (103): capped(), heading(), main(), TYPICAL_REQUESTER, settle(), settle(), settleBudgetRequest(), routeSignoffs() (+95 more)
 
 ### Community 176 - "compilerOptions / api/tsconfig.json / declaratio"
 Cohesion: 0.12
@@ -1048,165 +1052,177 @@ Nodes (16): compilerOptions, declaration, esModuleInterop, forceConsistentCasing
 Cohesion: 0.14
 Nodes (16): Day boundaries audit (UTC vs Manila), manilaDate / dayKey fix, Timestamp range edges (fromAt/toAt), Plan: sales order paper as owner's slide, Net-of-discount line figures (netAmount, netMargin), Totals block grid style, SCORO-style quotations (key Q), canSeeQuotationCost cost visibility (+8 more)
 
-### Community 178 - "JobOrderModal"
-Cohesion: 0.16
-Nodes (7): daysLabel(), InvoiceModal(), JobOrderDetail(), JobOrderModal(), pickQuotation(), pickSalesOrder(), NewReportModal()
+### Community 178 - "SearchSelect"
+Cohesion: 0.11
+Nodes (22): collect(), fold(), made, Opt, SearchSelect(), close(), onBlur(), onKeyDown() (+14 more)
 
 ### Community 179 - "Empty"
-Cohesion: 0.12
-Nodes (16): BEFORE_QUEUE, CAD_TONES, CadDetail, CadRow, CadSummary, Comment, FileRow, NO_OPTIONS (+8 more)
+Cohesion: 0.09
+Nodes (25): ListReportModal(), csv(), BEFORE_QUEUE, CAD_TONES, CadBulkActions(), apply(), CadDetail, CadJobOrders() (+17 more)
 
-### Community 180 - "Leads.tsx"
-Cohesion: 0.13
-Nodes (15): PersonRow, AssignMade, BULK_LEAD_TARGETS, LEAD_STAGE_TABS, LEAD_STATUSES, LeadDetail(), LeadDetailRow, LeadProgress() (+7 more)
+### Community 180 - "qs"
+Cohesion: 0.07
+Nodes (42): BriefLine, BriefPart, Tone, print(), printSelected(), downloadBlob(), qs(), todayLocal() (+34 more)
+
+### Community 181 - "usePeople"
+Cohesion: 0.25
+Nodes (9): usePeople(), ReceiversCard(), KINDS, listOf(), SalesFlows(), SalesOrderReports(), STATUSES, TargetBox() (+1 more)
 
 ### Community 182 - "Appearance.tsx"
-Cohesion: 0.17
-Nodes (17): isEmpty(), stylesheetDefaults(), FOLLOWERS, hexToTriple(), RGB_TWINS, Scope, splitLength(), toHexInput() (+9 more)
+Cohesion: 0.22
+Nodes (13): EMPTY_APPEARANCE, FOLLOWERS, RGB_TWINS, Scope, splitLength(), toHexInput(), TOKEN_GROUPS, TokenDef (+5 more)
 
 ### Community 183 - "scoro_convert.py / re / repair()"
 Cohesion: 0.17
 Nodes (5): addr(), classify(), notes(), repair(), write()
 
-### Community 184 - "jobOrders.ts"
-Cohesion: 0.04
-Nodes (69): asDate(), checkBelongs(), crewOf(), IN_PROGRESS_WHERE, isoDay(), JOB_ORDER_SORTS, jobOrderInclude, jobOrderRoutes (+61 more)
-
-### Community 185 - "App.tsx"
-Cohesion: 0.07
-Nodes (57): App(), Guard(), GuardAny(), MovedTo(), NotFound(), Routed(), SIGNED_OUT_PAGES, Stat() (+49 more)
-
-### Community 186 - "SearchSelect.tsx"
-Cohesion: 0.12
-Nodes (19): ConfirmApi, ConfirmBar(), go(), ConfirmSpec, messageOf(), MoreItem, RecordActionsProps, RecordHeaderProps (+11 more)
-
-### Community 187 - "NumberInput"
-Cohesion: 0.10
-Nodes (17): NumberInput(), todayLocal(), LandedPanel(), CorrectCostPanel(), TurnoverModal(), InvoiceRequestModal(), AmendPanel(), CounterPanel() (+9 more)
-
-### Community 188 - "shared/marketing.ts"
+### Community 184 - "lib/appearance.ts"
 Cohesion: 0.17
-Nodes (12): Badge, BadgeFormat, brandKey(), EXHIBITION_BRANDS, FIRST_EXHIBITION, MARKETING_COMMON, matchBrand(), QR_FIELDS (+4 more)
+Nodes (19): close(), revert(), save(), appearanceCss(), applyAppearance(), asMap(), asRules(), block() (+11 more)
 
-### Community 189 - "shared/canvassMath.ts"
+### Community 185 - "useAuth"
+Cohesion: 0.07
+Nodes (81): App(), Guard(), GuardAny(), MovedTo(), NotFound(), Routed(), SIGNED_OUT_PAGES, noTeamNote() (+73 more)
+
+### Community 186 - "shared/canvassMath.ts"
 Cohesion: 0.23
 Nodes (12): AwardSummary, awardSummary(), AwardWinner, canvassFigures(), ColumnFigures, lineAmountCents(), lowestPerLine(), MAX_SHEET_SUPPLIERS (+4 more)
 
+### Community 188 - "EvaluationRuns.tsx"
+Cohesion: 0.20
+Nodes (11): DraftTarget, EmployeeHit, EvaluationResultPage(), fmt(), Mine, PersonReport, Run, RunSummary (+3 more)
+
+### Community 189 - "Receivables.tsx"
+Cohesion: 0.05
+Nodes (43): BILL_STATUSES, BILL_TERMS, BillCurrencies, BillLine, daysFrom(), NewBillModal(), fillFromOrder(), pickOrder() (+35 more)
+
 ### Community 190 - "Rfq.tsx"
-Cohesion: 0.11
-Nodes (24): blankRow(), ChooseSuppliers(), Header, lineBody(), lineTitle(), newKey(), PickRequest(), QuotePanel() (+16 more)
+Cohesion: 0.13
+Nodes (16): SupplierRef, ChooseSuppliers(), Header, lineBody(), lineTitle(), QuotePanel(), QuoteTable(), RfqDetail() (+8 more)
 
 ### Community 191 - "G-FIN AR, AP, collections, EWT / G-CHAIN procure"
 Cohesion: 0.14
 Nodes (15): Aftermarket (service contracts, visits, Service JO), Budget requests, cash advances, liquidations, G-CHAIN/G-FIN reports (reportKit), Commission requests, Costing sheet and costingMath, G-FIN AR, AP, collections, EWT, Insights (no tables, reads documents), Inventory (weighted average, product cards, project/order stock) (+7 more)
 
-### Community 192 - "CreatePopup.tsx"
-Cohesion: 0.31
-Nodes (8): ContactModal, CREATE_LABEL, CREATE_RIGHT, CreatedItem, CreateKind, CreatePopup(), NewItemPopup, WarehouseModal
-
 ### Community 193 - "FaceHealthPanel.tsx"
-Cohesion: 0.19
-Nodes (12): Slice, FaceHealth, FaceHealthPanel(), IDENTITY_REASONS, PAIR_TONES, Person, PersonLink(), RECENT_TONES (+4 more)
+Cohesion: 0.21
+Nodes (11): FaceHealth, FaceHealthPanel(), IDENTITY_REASONS, PAIR_TONES, Person, PersonLink(), RECENT_TONES, RecentRefusal (+3 more)
 
-### Community 194 - "CadBulkActions"
-Cohesion: 1.00
-Nodes (3): CadBulkActions(), apply(), priorityLabel()
+### Community 194 - "InstalledBase.tsx"
+Cohesion: 0.21
+Nodes (10): Asset, AssetDetail, AssetDetailPage(), AssetModal(), AssetSummary, WARRANTY_LABEL, WARRANTY_TONE, WarrantyBadge() (+2 more)
 
-### Community 195 - "ProviderLookup"
-Cohesion: 0.67
-Nodes (4): close(), onBlur(), onKeyDown(), pick()
+### Community 195 - "Overtime.tsx"
+Cohesion: 0.13
+Nodes (14): ACTUAL_FILED_STAGES, ActualModal(), ActualPrefill, AllocatePanel(), OtDetail, OtRow, OvertimeDetail(), Preview (+6 more)
 
 ### Community 196 - "TextSettings"
 Cohesion: 0.27
-Nodes (11): fieldsIn(), pt(), unknownFieldsIn(), AlignChoice(), ColorField(), FieldOptions(), Inspector(), ItemsSettings() (+3 more)
+Nodes (11): emptyFieldsIn(), listOf(), pt(), AlignChoice(), ColorField(), FieldOptions(), Inspector(), ItemsSettings() (+3 more)
 
-### Community 197 - "Costings.tsx"
-Cohesion: 0.23
-Nodes (10): marginTone(), BudgetMonitoring(), JobStatus(), Projects(), Costings(), CostingTemplates(), CostingTiles(), MarginBadge() (+2 more)
+### Community 197 - "Passport.tsx"
+Cohesion: 0.15
+Nodes (11): CorrectModal(), CourseRef, ExternalCertModal(), Line, LINE_LABEL, LINE_TONES, PassportData, RECORD_LABEL (+3 more)
 
-### Community 198 - "MeetLink"
-Cohesion: 0.14
-Nodes (17): day(), EmployeeFlowTab(), FLOW_TONES, FlowItem, FlowItemRow(), FlowPath, FlowRow, FlowStages() (+9 more)
+### Community 198 - "MeetingDetail"
+Cohesion: 0.22
+Nodes (6): AddPeopleModal(), MeetingDetail(), respond(), run(), send(), useInvitable()
+
+### Community 199 - "ui.tsx"
+Cohesion: 0.08
+Nodes (26): HELP_KINDS, HELP_STATUS_TONES, MineRow, Picture, Avatar(), avatarUrl(), avatarUrls, initials() (+18 more)
 
 ### Community 200 - "stockCardHistory.ts"
-Cohesion: 0.22
-Nodes (13): OdooMoveKind, counterparties(), historyOf(), HistoryRow, join(), MoveLike, MovementDocument, num() (+5 more)
+Cohesion: 0.20
+Nodes (14): MOVE_KIND_LABELS, OdooMoveKind, counterparties(), historyOf(), HistoryRow, join(), MoveLike, MovementDocument (+6 more)
 
-### Community 201 - "QuotationDetailsEditor"
-Cohesion: 0.21
-Nodes (8): ContactPicker(), onKeyDown(), pick(), startAdding(), contactReach(), keyOf(), Static(), QuotationDetailsEditor()
+### Community 201 - "Items.tsx"
+Cohesion: 0.20
+Nodes (8): BulkContext, BrandRow, ItemBulkActions(), ItemForm(), ItemRow, NewItemPopup(), Ref, SavedItem
 
-### Community 202 - "PipelineStages.tsx"
-Cohesion: 0.31
-Nodes (8): Loaded, PipelineStages(), reset(), save(), Row, rowsOf(), StageDef, STEP_LABELS
+### Community 202 - "ActivityLog.tsx"
+Cohesion: 0.25
+Nodes (9): Activity, ActivityLog(), add(), blankForm(), BUILTIN_TYPES, iconOf(), nowTime(), TYPE_ICONS (+1 more)
 
-### Community 203 - "compression"
-Cohesion: 0.32
-Nodes (8): clean(), findSame(), interestRows(), presentExhibition(), recordVisitor(), dateOfDay(), exhibitionDays(), todaysDay()
+### Community 204 - "finAccess.ts"
+Cohesion: 0.20
+Nodes (8): FIN_ACCESS_MARK, FIN_COMMON, FIN_MANAGER_ROLE, FIN_SALES, FIN_SALES_ROLES, MONEY_IN_ACCESS_MARK, MONEY_IN_KEYS, MONEY_IN_ROLES
 
-### Community 205 - "G-CORE UI reference"
-Cohesion: 0.14
-Nodes (12): Advance, COMMISSION_TONES, CommissionDetail, CommissionPage(), Named, round2(), Row, ShareLine (+4 more)
-
-### Community 206 - "ErrorBox"
-Cohesion: 0.05
-Nodes (31): ErrorBox(), useToast(), Company(), openSpecimen(), ReceiversCard(), MailLine(), NewCanvassPanel(), FinanceLinesPanel() (+23 more)
+### Community 205 - "OfficeBudgets.tsx"
+Cohesion: 0.13
+Nodes (12): BudgetRow, BudgetView, Doc, Draft, DraftLine, KIND_WORDS, Line, NewBudgetModal() (+4 more)
 
 ### Community 207 - "G-CORE user interface style"
 Cohesion: 0.18
 Nodes (10): 2. Colours, 3. Type, 4. Sizes — always tokens, never a raw pixel in an inline style, 5. The list screen (every list looks like this), 6. The record page, 7. Forms and dialogs, 8. Charts, 9. Accessibility (+2 more)
 
-### Community 209 - "HelpDesk.tsx"
-Cohesion: 0.16
-Nodes (9): MeetLink(), durationText(), MeetingDetail(), respond(), run(), send(), MinutesCard(), run() (+1 more)
+### Community 208 - "NumberInput"
+Cohesion: 0.10
+Nodes (22): NumberChange, NumberInput(), Props, Cell(), SettingColumn, SettingListCard(), SettingRow, Answer (+14 more)
+
+### Community 209 - "Commissions.tsx"
+Cohesion: 0.11
+Nodes (22): Advance, COMMISSION_TONES, CommissionDetail, CommissionEditor(), addPerson(), change(), save(), setLine() (+14 more)
 
 ### Community 210 - "lib/canvassMath.ts / awardSummary() / lowestPerL"
 Cohesion: 0.23
 Nodes (12): AwardSummary, awardSummary(), AwardWinner, canvassFigures(), ColumnFigures, lineAmountCents(), lowestPerLine(), MAX_SHEET_SUPPLIERS (+4 more)
 
-### Community 211 - "Workflows.tsx"
-Cohesion: 0.10
-Nodes (16): ListReportModal(), TickPicker(), APPROVER_LABELS, DocType, Step, Workflow, WorkflowEditor(), Workflows() (+8 more)
+### Community 211 - "typedItemSplit.ts"
+Cohesion: 0.38
+Nodes (9): typedIdentity(), D(), fillTypedItemDescriptions(), num(), OrderLine, Skip, splitInside(), splitMergedTypedItems() (+1 more)
 
-### Community 212 - "FileChips"
-Cohesion: 0.29
-Nodes (5): readableSize(), FileChips(), RevisionsCard(), SubmitRevisionPanel(), ThreadCard()
+### Community 212 - "ErrorBox"
+Cohesion: 0.10
+Nodes (21): TickPicker(), Me, AuthContext, AuthValue, mayEdit(), rolesByLevel(), PermissionMatrix(), ApplyResult (+13 more)
 
 ### Community 213 - "Field"
 Cohesion: 0.05
-Nodes (45): Field(), Modal(), ModalFoot(), SequenceEditor(), ModifySlipModal(), AddSupplierModal(), CanvassNotesModal(), SupplierRowModal() (+37 more)
+Nodes (31): Field(), Modal(), ModalFoot(), ModifySlipModal(), AdjustStockPanel(), CorrectCostPanel(), DayModal(), blankAsset() (+23 more)
 
-### Community 214 - "CandidatePage"
-Cohesion: 0.17
-Nodes (14): remove(), upload(), CurveTick, curveTicks(), dayMs(), labelOf(), MONTHS, Job (+6 more)
+### Community 214 - "verify-delivery.ts"
+Cohesion: 0.07
+Nodes (52): pdf-lib@^1.17.1, adminToken(), holidaysAside(), holidaysBack(), putHolidays(), pdfPieces(), signedCount(), squash() (+44 more)
 
 ### Community 215 - "AccountLinks.tsx"
 Cohesion: 0.11
-Nodes (25): HrFact(), HrFacts, setToken(), ForgotPassword(), Frame(), LinkInfo, NewPassword(), Personal (+17 more)
+Nodes (26): HrFact(), HrFacts, PasswordInput(), setToken(), ForgotPassword(), Frame(), LinkInfo, NewPassword() (+18 more)
 
-### Community 216 - "Numbering.tsx"
-Cohesion: 0.29
-Nodes (6): NumberingResponse, Period, PERIOD_LABEL, renderPreview(), Scope, SequenceRow
+### Community 216 - "RfqEditor"
+Cohesion: 0.33
+Nodes (9): blankRow(), newKey(), PickRequest(), RfqEditor(), body(), pickSupplier(), save(), setRow() (+1 more)
 
-### Community 217 - "useAuth"
-Cohesion: 0.12
-Nodes (27): noTeamNote(), teamCards(), ImportModal(), loadImportSpec(), useAuth(), yearStartKey(), Receivables(), Assets() (+19 more)
+### Community 217 - "Warehouse.tsx"
+Cohesion: 0.15
+Nodes (17): BrandTile, CategoryTile, ChainOverview, HeldLines(), heldOnly(), HeldStock, Inventory(), InventoryCards() (+9 more)
 
-### Community 219 - "extractText"
-Cohesion: 0.67
-Nodes (4): csvCell(), exportCsv(), exportSelected(), extractText()
+### Community 218 - "api/package.json"
+Cohesion: 0.17
+Nodes (11): morgan@^1.10.0, description, @types/compression@^1.7.5, main, name, prisma, seed, private (+3 more)
+
+### Community 219 - "Leave.tsx"
+Cohesion: 0.11
+Nodes (25): APPROVER_FILTERS, AttendanceCorrections(), clock(), CorrectionList(), CorrectionModal(), save(), CorrectionRecord(), submit() (+17 more)
 
 ### Community 220 - "pdfThumb.ts"
 Cohesion: 0.67
 Nodes (3): pdfFirstPage(), PdfJs, pdfjs()
 
-### Community 221 - "JobOrderDetail"
-Cohesion: 0.33
-Nodes (3): reportListFor(), reportPermission(), ServiceReportDetail()
+### Community 221 - "scripts"
+Cohesion: 0.18
+Nodes (11): scripts, build, dev, prisma:deploy, prisma:generate, prisma:migrate, prisma:push, prisma:studio (+3 more)
 
-### Community 225 - "activities.ts"
-Cohesion: 0.13
-Nodes (18): start(), connectDb(), mayChangeActivity(), activityLink(), ActivityQuery, activityWhen(), activityWhere(), addMonthsManila() (+10 more)
+### Community 223 - "StockMovements.tsx"
+Cohesion: 0.15
+Nodes (14): label, FromTo(), OdooHistoryCard(), qty(), StockMovement, StockMovements(), DIRECTION, ItemRef (+6 more)
+
+### Community 224 - "SessionModal"
+Cohesion: 0.32
+Nodes (6): toLocalInput(), courseHint(), SessionModal(), setStart(), MeetingModal(), setStart()
+
+### Community 225 - "Company.tsx"
+Cohesion: 0.27
+Nodes (6): dropHolidays(), Company(), openSpecimen(), CompanyData, HolidaysCard(), save()
 
 ### Community 227 - "qrCode.ts"
 Cohesion: 0.38
@@ -1220,25 +1236,29 @@ Nodes (10): Plan: attachments on quotation and sales order, Attachments card and
 Cohesion: 0.14
 Nodes (21): CENTRE_FRACTION, frameSharpness(), laplacianVariance(), SCORING_WIDTH, scoringSize(), sharpestIndex(), toGrey(), addPosition() (+13 more)
 
+### Community 230 - "PurchaseRequests.tsx"
+Cohesion: 0.33
+Nodes (6): PR_STATUSES, PrDetail, PrItem, PrRow, OrderSpend, RFQ_TONES
+
 ### Community 231 - "ServiceDocuments.tsx"
-Cohesion: 0.15
-Nodes (14): AGAINST, DocumentCategory, DocumentDetail, DocumentSummary, Lookup(), MachineHit, machineLabel(), ModelHit (+6 more)
+Cohesion: 0.18
+Nodes (13): AGAINST, DocumentCategory, DocumentDetail, DocumentSummary, Lookup(), MachineHit, machineLabel(), ModelHit (+5 more)
 
 ### Community 232 - "Odoo moves after opening balance - for counting_ce951fcf.md"
 Cohesion: 0.50
 Nodes (3): Sheet: Not in Inventory, Sheet: Odoo moves, Sheet: To count
 
-### Community 233 - "ImportModal.tsx"
-Cohesion: 0.17
-Nodes (11): ColumnDef, GroupQuestion, IMPORT_TONES, ImportReport, OwnerQuestion, ReportTable, RowResult, shownRows() (+3 more)
+### Community 233 - "PassportView"
+Cohesion: 0.47
+Nodes (5): expiryText(), PassportView(), askReject(), decide(), verify()
 
-### Community 234 - "Canvass.tsx"
-Cohesion: 0.12
-Nodes (12): AwardData, bodyOf(), CANVASS_TONES, CanvassableRfq, CanvassDetail(), CanvassDetailData, CanvassRow, CanvassSummary (+4 more)
+### Community 234 - "Customer360Page"
+Cohesion: 0.40
+Nodes (3): formatWholeMoney(), Customer360Page(), MergePanel()
 
-### Community 235 - "App.tsx"
-Cohesion: 0.11
-Nodes (30): print(), printSelected(), Loading(), qs(), Clause, clockOf(), CompanyOverview(), composeLines() (+22 more)
+### Community 236 - "PublicExam.tsx"
+Cohesion: 0.27
+Nodes (8): Answer, call(), clock(), Paper, PublicExam(), Question, tokenFromHash(), View
 
 ### Community 237 - "Purchase order full page editor (built) / Purcha"
 Cohesion: 0.25
@@ -1248,45 +1268,33 @@ Nodes (9): Approval route preview (submit sends it to), Live budget panel beside
 Cohesion: 0.22
 Nodes (8): credentials-file, ingress, hostname, originRequest, service, connectTimeout, httpHostHeader, tunnel
 
-### Community 239 - "Items.tsx"
-Cohesion: 0.22
-Nodes (7): BulkContext, BrandRow, ItemBulkActions(), ItemRow, NewItemPopup(), Ref, SavedItem
-
-### Community 240 - "ActivityModal"
-Cohesion: 0.11
-Nodes (20): HELP_KINDS, HELP_STATUS_TONES, MineRow, Picture, Avatar(), avatarUrl(), avatarUrls, initials() (+12 more)
-
-### Community 242 - "Attachments"
+### Community 239 - "Payroll — plan (2026-12-03)"
 Cohesion: 0.12
-Nodes (16): Attachment, AttachmentPreview(), Attachments(), extensionOf(), previewKind(), CadOption, CUSTOMER_DECISIONS, CustomerAnswerCard() (+8 more)
+Nodes (13): Payroll and payslips — plan (2026-11-23), Size, Still to decide before building, What it adds, What it reads (already in G-HR), Data, Defaults taken (say if any is wrong), Payroll — plan (2026-12-03) (+5 more)
 
-### Community 243 - "extractText"
-Cohesion: 0.18
-Nodes (5): PR_STATUSES, PrItem, PrRow, PurchaseRequestDetail(), usePrBase()
+### Community 241 - "PipelineStages.tsx"
+Cohesion: 0.31
+Nodes (8): Loaded, PipelineStages(), reset(), save(), Row, rowsOf(), StageDef, STEP_LABELS
 
-### Community 246 - "ContractDetail"
-Cohesion: 0.22
-Nodes (8): SalesReportSpec, layoutSankey(), SankeyInput, SankeyLayout, SankeyLink, SankeyNode, share(), topOfFlow()
+### Community 242 - "lib/commission.ts"
+Cohesion: 0.33
+Nodes (8): CommissionFigures, commissionFigures(), CommissionInput, CommissionShareInput, mulRate(), pesos(), toCents(), toMicro()
+
+### Community 243 - "verify-cad.ts"
+Cohesion: 0.11
+Nodes (29): pendingCount(), signoffSlots(), slotsSaid(), CHART_KEYS, rolesLike(), apiReachable(), bells(), check() (+21 more)
 
 ### Community 249 - "FlowPicture.tsx"
-Cohesion: 0.17
-Nodes (18): Sankey(), compact(), cut(), Down(), FlowPicture(), savePng(), Side(), TONES (+10 more)
+Cohesion: 0.20
+Nodes (16): compact(), cut(), Down(), FlowPicture(), savePng(), Side(), TONES, tones() (+8 more)
 
-### Community 255 - "links.ts / settingLink() / DETAIL"
-Cohesion: 0.29
-Nodes (6): DETAIL, DETAIL_LIST, QUERY, QUERY_LIST, SCREEN, settingLink()
+### Community 259 - "costing.ts"
+Cohesion: 0.03
+Nodes (95): budgetSections(), approvalConfigured(), asDay(), assertCostingVisible(), assignSchema, categoryRanks(), checkReferences(), checkVatRate() (+87 more)
 
-### Community 257 - "formatMoney"
-Cohesion: 0.09
-Nodes (29): formatMoney(), StatusBadge(), PurchaseOrderDetail(), PurchaseOrders(), PulloutCard(), PurchaseRequests(), CadJobOrders(), PriorityBadge() (+21 more)
-
-### Community 260 - "scopePreload.ts"
-Cohesion: 0.40
-Nodes (3): PreloadPhase, SCOPE_PRELOAD, ScopeKind
-
-### Community 267 - "LeadBulkActions"
-Cohesion: 0.83
-Nodes (4): LeadBulkActions(), apply(), leadStatusLabel(), planLeadMove()
+### Community 264 - "DataList.tsx"
+Cohesion: 0.15
+Nodes (16): Column, csvCell(), exportCsv(), exportSelected(), extractText(), forgetLocalViews(), LookupFilter(), movingViews (+8 more)
 
 ### Community 269 - "Admin PDF Templates (quotation, sales order, cos"
 Cohesion: 0.40
@@ -1329,24 +1337,24 @@ Cohesion: 0.67
 Nodes (3): Employee number list, ROLE sheet people-to-roles, ROLE REV1 role hierarchy
 
 ## Knowledge Gaps
-- **121 isolated node(s):** `RFC-5545`, `RFC-6266`, `RFC-2047`, `RFC-4180`, `RFC-4180` (+116 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 3000 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **41 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **121 isolated node(s):** `RFC-2047`, `RFC-5545`, `RFC-5545`, `RFC-4180`, `RFC-4180` (+116 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 3173 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **39 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `day()` connect `formatDate` to `warehouse.ts`, `Leave.tsx`, `parseDay`, `App.tsx`?**
-  _High betweenness centrality (0.059) - this node is a cross-community bridge._
-- **What connects `RFC-5545`, `RFC-6266`, `RFC-2047` to the rest of the system?**
+- **Why does `prisma` connect `prisma.ts` to `routes/aftermarket.ts`, `sales.ts`, `jobOrders.ts`, `routes/hr.ts`, `copyAttachments`, `scoroInvoices.ts`, `shared/insights.ts`, `pdfDesign.ts`, `routes/budgetRequests.ts`, `routes/academy.ts`, `env.ts`, `resolve.ts`, `procurement.ts`, `paper.ts`, `kit.ts`, `routes/hiring.ts`, `progress.ts`, `routes/finance.ts`, `budgetRequestSources.ts`, `pipelineStages.ts`, `verify-chain.ts`, `verify-workspace.ts`, `idsFilter`, `salesOrders.ts`, `attendanceCorrections.ts`, `verify-calendar.ts`, `num`, `verify-foundation.ts`, `verify-finance.ts`, `can`, `builkImport.ts`, `verify-numbering.ts`, `pullouts.ts`, `verify-aftermarket.ts`, `jobs.ts`, `officeBudget.ts`, `odoo.ts`, `warehouse.ts`, `routes/meetings.ts`, `imports.ts`, `lineCharges.ts`, `myRecords.ts`, `statusLabel`, `verify-insights.ts`, `employmentExams.ts`, `verify-evaluations.ts`, `routes/insights.ts`, `quotationBuying.ts`, `verify-sales.ts`, `shared/peopleFlow.ts`, `clearance.ts`, `renderSchedule`, `index.ts`, `projectStock.ts`, `stockCount.ts`, `cadJobOrders.ts`, `salesFigures.ts`, `shared/payroll.ts`, `masters.ts`, `shared/recycleBin.ts`, `verify-hr.ts`, `verify-insights-brief.ts`, `routes/assets.ts`, `exhibitionVisitors.ts`, `badRequest`, `projectBudget.ts`, `activities.ts`, `routes/partners.ts`, `shared/gops.ts`, `receiptCost.ts`, `restore-deleted-quotation.ts`, `quotation.ts`, `approvals.ts`, `stockCardHistory.ts`, `finAccess.ts`, `typedItemSplit.ts`, `verify-delivery.ts`, `verify-cad.ts`, `costing.ts`?**
+  _High betweenness centrality (0.051) - this node is a cross-community bridge._
+- **What connects `RFC-2047`, `RFC-5545`, `RFC-5545` to the rest of the system?**
   _121 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `badRequest` be split into smaller, more focused modules?**
-  _Cohesion score 0.04623824451410658 - nodes in this community are weakly interconnected._
-- **Why does `prisma` connect `prisma.ts` to `badRequest`, `sales.ts`, `invoiceRequests.ts`, `routes/hr.ts`, `exhibitionVisitors.ts`, `verify-sales.ts`, `routes/hiring.ts`, `seed-sample-quotation.ts`, `shared/insights.ts`, `pdfDesign.ts`, `masters.ts`, `pullouts.ts`, `routes/meetings.ts`, `procurement.ts`, `progress.ts`, `routes/academy.ts`, `odooMigration.ts`, `salesOrderBooking.ts`, `routes/finance.ts`, `pipelineStages.ts`, `approvals.ts`, `verify-aftermarket.ts`, `idsFilter`, `vite.config.mjs`, `verify-academy.ts`, `salesReports.ts`, `officeBudget.ts`, `verify-foundation.ts`, `lib/commission.ts`, `costing.ts`, `builkImport.ts`, `nextNumber`, `quotation.ts`, `quotationMovers.ts`, `celebrations.ts`, `routes/budgetRequests.ts`, `reorder.ts`, `verify-marketing.ts`, `jobOrders.ts`, `warehouse.ts`, `budgetRequestSources.ts`, `imports.ts`, `shared/marketing.ts`, `statusLabel`, `activityTypes.ts`, `humanise`, `stockCardHistory.ts`, `parseDay`, `env.ts`, `verify-aftermarket.ts`, `shared/peopleFlow.ts`, `can`, `index.ts`, `activities.ts`, `shared/approvalHealth.ts`, `clearances.ts`, `Overview.tsx`, `quotationBuying.ts`, `shared/commission.ts`?**
-  _High betweenness centrality (0.052) - this node is a cross-community bridge._
+- **Should `routes/aftermarket.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.024056767047421254 - nodes in this community are weakly interconnected._
+- **Why does `badRequest()` connect `badRequest` to `routes/aftermarket.ts`, `prisma.ts`, `sales.ts`, `costing.ts`, `routes/hr.ts`, `jobOrders.ts`, `scoroInvoices.ts`, `face.ts`, `pdfDesign.ts`, `shared/insights.ts`, `routes/budgetRequests.ts`, `routes/academy.ts`, `resolve.ts`, `procurement.ts`, `exhibitionVisitors.ts`, `kit.ts`, `routes/hiring.ts`, `progress.ts`, `paper.ts`, `routes/finance.ts`, `budgetRequestSources.ts`, `activities.ts`, `verify-chain.ts`, `routes/partners.ts`, `pipelineStages.ts`, `idsFilter`, `salesOrders.ts`, `attendanceCorrections.ts`, `verify-calendar.ts`, `num`, `receiptCost.ts`, `verify-finance.ts`, `can`, `verify-numbering.ts`, `pullouts.ts`, `verify-aftermarket.ts`, `jobs.ts`, `approvals.ts`, `officeBudget.ts`, `odoo.ts`, `warehouse.ts`, `routes/meetings.ts`, `imports.ts`, `lineCharges.ts`, `myRecords.ts`, `statusLabel`, `employmentExams.ts`, `verify-evaluations.ts`, `routes/insights.ts`, `quotationBuying.ts`, `verify-sales.ts`, `verify-delivery.ts`, `liveness.ts`, `shared/peopleFlow.ts`, `index.ts`, `projectStock.ts`, `cadJobOrders.ts`, `shared/payroll.ts`, `masters.ts`, `shared/recycleBin.ts`, `routes/assets.ts`?**
+  _High betweenness centrality (0.046) - this node is a cross-community bridge._
 - **Should `prisma.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.02269861286254729 - nodes in this community are weakly interconnected._
-- **Why does `badRequest()` connect `badRequest` to `sales.ts`, `invoiceRequests.ts`, `routes/hr.ts`, `exhibitionVisitors.ts`, `verify-sales.ts`, `routes/hiring.ts`, `shared/insights.ts`, `pdfDesign.ts`, `masters.ts`, `pullouts.ts`, `routes/meetings.ts`, `procurement.ts`, `progress.ts`, `routes/academy.ts`, `odooMigration.ts`, `routes/finance.ts`, `pipelineStages.ts`, `approvals.ts`, `verify-aftermarket.ts`, `officeBudget.ts`, `idsFilter`, `verify-academy.ts`, `salesReports.ts`, `costing.ts`, `nextNumber`, `FileViewer.tsx`, `routes/budgetRequests.ts`, `jobOrders.ts`, `warehouse.ts`, `budgetRequestSources.ts`, `imports.ts`, `statusLabel`, `humanise`, `compression`, `can`, `index.ts`, `activities.ts`, `clearances.ts`, `Overview.tsx`, `quotationBuying.ts`?**
-  _High betweenness centrality (0.052) - this node is a cross-community bridge._
+  _Cohesion score 0.024315705554079192 - nodes in this community are weakly interconnected._
+- **Why does `main()` connect `verify-foundation.ts` to `prisma.ts`, `costing.ts`, `pdfDesign.ts`, `Renderer`, `PurchaseOrderEditor.tsx`, `resolve.ts`, `RecycleBin.tsx`, `kit.ts`, `badRequest`, `activities.ts`, `verify-workspace.ts`, `idsFilter`, `salesOrders.ts`, `can`, `verify-numbering.ts`, `FileViewer.tsx`, `approvals.ts`, `routes/meetings.ts`, `imports.ts`, `TextSettings`, `verify-delivery.ts`, `PdfTemplates.tsx`, `renderSchedule`, `masters.ts`, `verify-hr.ts`, `verify-insights-brief.ts`, `verify-cad.ts`, `routes/assets.ts`, `FlowPicture.tsx`?**
+  _High betweenness centrality (0.041) - this node is a cross-community bridge._
 - **Should `sales.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.027170868347338936 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.030061892130857647 - nodes in this community are weakly interconnected._
