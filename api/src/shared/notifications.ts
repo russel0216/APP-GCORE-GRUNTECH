@@ -125,7 +125,7 @@ export async function clearApprovalBells(
     where: {
       link,
       isRead: false,
-      type: { in: ['approval.required', 'approval.follow_up'] },
+      type: { in: APPROVAL_ASK_TYPES },
       createdAt: { lte: before },
       ...(userIds ? { userId: { in: userIds } } : {}),
     },
@@ -134,6 +134,19 @@ export async function clearApprovalBells(
   return done.count;
 }
 
+/**
+ * The "please decide" bells (2026-12-11, the owner's call: "a notification
+ * bell separate for all approvals, that also removes it from the list once I
+ * already approve"). They are still written — the email, the trail and the
+ * verify scripts read them — but the bell neither lists nor counts them: what
+ * waits on a person is the Approvals icon's list, read live off the engine's
+ * own queue (`pendingFor`), so a decided document is gone by itself.
+ */
+export const APPROVAL_ASK_TYPES = ['approval.required', 'approval.follow_up'];
+
+/** What the bell shows: everything but the asks to decide. */
+export const BELL_WHERE = { type: { notIn: APPROVAL_ASK_TYPES } };
+
 export async function unreadCount(userId: string): Promise<number> {
-  return prisma.notification.count({ where: { userId, isRead: false } });
+  return prisma.notification.count({ where: { userId, isRead: false, ...BELL_WHERE } });
 }

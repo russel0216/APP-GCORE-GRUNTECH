@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useConfirm } from '../components/Confirm';
+import { approvalsChanged } from '../components/ApprovalsBell';
 import {
   ErrorBox,
   Loading,
@@ -217,6 +218,8 @@ export function MyWork() {
       onConfirm: async (comment) => {
         await api.post(`/approvals/${r.id}/act`, { action, comment: comment || undefined });
         toast('ok', `${r.subject} — ${DECISION_DONE[action]}`);
+        // The Approvals icon in the top bar counts the same queue.
+        approvalsChanged();
         await load();
       },
     });

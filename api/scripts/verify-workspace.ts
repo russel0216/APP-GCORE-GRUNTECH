@@ -643,6 +643,49 @@ async function main() {
   check('GET /approvals/pending rows carry requester.name', row?.requester?.name === 'ZZ Worker', JSON.stringify(row));
   check('the amount is a number and the link is the record', row?.amount === 1234.5 && row?.link === `/g-ops/leads/${myLead.id}`);
 
+  {
+  // The Approvals icon (2026-12-11): the ask to decide is the queue's, never
+  // the bell's — written (the trail and the email read it), not listed and
+  // not counted there — and a decided document leaves the queue by itself.
+  const queueRow = row as unknown as { id: string; stepName?: string | null } | undefined;
+  check('the queue row names the step it waits on', queueRow?.stepName === 'Supervisor', JSON.stringify(queueRow?.stepName));
+  const askWritten = await prisma.notification.count({
+    where: { userId: supervisor.id, type: 'approval.required', link: `/g-ops/leads/${myLead.id}`, isRead: false },
+  });
+  const supBell = (await api(supervisorToken, 'GET', '/notifications?pageSize=200')).body as unknown as {
+    rows: { type: string }[];
+    unread: number;
+  };
+  const supBellUnread = await prisma.notification.count({
+    where: { userId: supervisor.id, isRead: false, type: { notIn: ['approval.required', 'approval.follow_up'] } },
+  });
+  check(
+    'the ask to decide is written, and the bell neither lists nor counts it',
+    askWritten === 1 && !supBell.rows.some((n) => n.type === 'approval.required') && supBell.unread === supBellUnread,
+    `written ${askWritten}, bell unread ${supBell.unread} vs ${supBellUnread}`,
+  );
+  const second = await submitForApproval({
+    documentType: `${TAG}_doc`,
+    documentId: `${myLead.id}-b`,
+    documentNumber: `${TAG}-DOC-2`,
+    subject: `${TAG} Something else to decide`,
+    link: `/g-ops/leads/${myLead.id}?b=1`,
+    requesterId: worker.id,
+  });
+  const before = (await api(supervisorToken, 'GET', '/approvals/pending')).body as unknown as { id: string; documentNumber: string }[];
+  const decided = await api(supervisorToken, 'POST', `/approvals/${second.id}/act`, { action: 'APPROVED' });
+  const after = (await api(supervisorToken, 'GET', '/approvals/pending')).body as unknown as { id: string; documentNumber: string }[];
+  check(
+    'once approved it leaves the approver\'s queue, the other still waiting',
+    decided.status === 200 &&
+      before.some((r) => r.documentNumber === `${TAG}-DOC-2`) &&
+      !after.some((r) => r.documentNumber === `${TAG}-DOC-2`) &&
+      after.some((r) => r.documentNumber === `${TAG}-DOC-1`) &&
+      after.length === before.length - 1,
+    `status ${decided.status}, ${before.length} → ${after.length}`,
+  );
+  }
+
   const supWork = (await api(supervisorToken, 'GET', '/my-work')).body as unknown as MyWork;
   const supRow = supWork.awaitingMyApproval.find((a) => a.link === `/g-ops/leads/${myLead.id}`);
   check('/my-work awaitingMyApproval names the requester too', supRow?.requester?.name === 'ZZ Worker');

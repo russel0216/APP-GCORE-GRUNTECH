@@ -5451,6 +5451,37 @@ The minute's poll refreshes as many rows as were loaded (up to the API's
 200; past that only the counts), so it never discards pages someone opened.
 No API change: the route already paged and filtered.
 
+## The Approvals icon (2026-12-11)
+
+The owner's call: "a notification bell separate for all approvals, that also
+removes it from the list once I already approve" (his answers: open the
+document to decide, the asks move out of the bell, stand-ins as before).
+
+- **A second icon beside the bell** (`components/ApprovalsBell.tsx`:
+  `useWaitingApprovals`, `ApprovalsButton`, `ApprovalsDrawer`, mounted in
+  `Shell.tsx`; not for an outside login). It is the LIVE QUEUE, never a list
+  of messages: `GET /approvals/pending` (`pendingFor`, My Work's own queue),
+  read on mount, every minute, on opening the drawer, and on the
+  `gcore:approvals-changed` event (`approvalsChanged()`, fired by My Work's
+  and the passport's decisions; the document's Approval panel reloads the
+  page). Decided, pulled back, cancelled or taken by another holder, a
+  document is simply no longer waiting on the viewer — nothing is marked
+  read. The count is the queue's length.
+- **The drawer** groups by document kind (`KIND_LABELS`, else `humanise`),
+  oldest first: number, amount, subject, requester, the step
+  (`stepName` on the pending rows) and when raised, "Followed up to you by …".
+  A row OPENS THE DOCUMENT; nothing is decided from the drawer (a return or
+  rejection owes a reason, money wants its budget card and receipts read).
+- **The bell no longer lists or counts the asks to decide**:
+  `APPROVAL_ASK_TYPES` (`approval.required`, `approval.follow_up`) and
+  `BELL_WHERE` in `shared/notifications.ts`, read by `GET /notifications`
+  and `unreadCount()`. The rows are still written (the trail, the email and
+  the verify scripts read them) and still cleared by `clearApprovalBells`.
+  Every other approval bell (approved, returned, rejected, withdrawn) stays.
+- A stand-in is still never queued until the requester follows up.
+- verify-workspace pins the step name, the bell's exclusion and a decided
+  document leaving the queue (85).
+
 ## The Help box: help tickets (2026-10-11)
 
 The owner's call: "a help chat box so every user can raise a ticket for

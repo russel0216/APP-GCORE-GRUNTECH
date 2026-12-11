@@ -217,6 +217,7 @@ export function PassportView({
     if (!rec.approvalRequestId) return;
     await api.post(`/approvals/${rec.approvalRequestId}/act`, { action, comment });
     toast('ok', action === 'APPROVED' ? 'Verified' : 'Rejected');
+    window.dispatchEvent(new Event('gcore:approvals-changed'));
     await reload();
   }
 

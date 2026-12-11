@@ -13,6 +13,7 @@ import { handler, parseBody, listQuery, listResult, notFound, badRequest, forbid
 import { env } from '../env';
 import { authenticate, currentUser } from '../auth/middleware';
 import { globalSearch, searchProviders, canSearch } from '../shared/search';
+import { BELL_WHERE } from '../shared/notifications';
 import { act, contactOf, deciderFor, followUp, historyFor, mayReopen, pendingFor, reopenApproved } from '../shared/approvals';
 import { audit } from '../shared/audit';
 import {
@@ -45,8 +46,11 @@ notificationRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const q = listQuery(req);
+    // The asks to decide are the Approvals icon's (GET /approvals/pending),
+    // never the bell's: listed and counted there, live, and nowhere twice.
     const where = {
       userId: me.id,
+      ...BELL_WHERE,
       ...(q.filters.unread === 'true' ? { isRead: false } : {}),
     };
     const [rows, total, unread] = await Promise.all([
@@ -57,7 +61,7 @@ notificationRoutes.get(
         take: q.pageSize,
       }),
       prisma.notification.count({ where }),
-      prisma.notification.count({ where: { userId: me.id, isRead: false } }),
+      prisma.notification.count({ where: { userId: me.id, isRead: false, ...BELL_WHERE } }),
     ]);
     res.json({ ...listResult(rows, total, q), unread });
   }),
@@ -118,6 +122,12 @@ searchRoutes.get(
 export const approvalRoutes = Router();
 approvalRoutes.use(authenticate);
 
+/** pendingFor() reads each request with its route; the open step's name is on it. */
+function stepNameOf(r: { currentSequence: number }): string | null {
+  const steps = (r as { workflow?: { steps?: { sequence: number; name: string }[] } | null }).workflow?.steps;
+  return steps?.find((s) => s.sequence === r.currentSequence)?.name ?? null;
+}
+
 approvalRoutes.get(
   '/pending',
   handler(async (req, res) => {
@@ -126,6 +136,8 @@ approvalRoutes.get(
       rows.map((r) => ({
         ...r,
         amount: r.amount ? Number(r.amount) : null,
+        // The step it waits on, by name — the Approvals icon's list says it.
+        stepName: stepNameOf(r),
         // Who raised it, so the approver decides on more than a subject line.
         requester: { name: r.requester.name },
         // The requester followed it up to the viewer (2026-10-17), who is

@@ -7,6 +7,7 @@ import { Avatar, relativeTime } from './ui';
 import { Icon, sectionIcon, screenIcon } from './Icon';
 import { LayoutEditor } from './LayoutEditor';
 import { HelpDesk } from './HelpDesk';
+import { ApprovalsButton, ApprovalsDrawer, useWaitingApprovals } from './ApprovalsBell';
 import { NavigationProvider, type BackTarget, type NavigationApi } from './Navigation';
 
 interface Notification {
@@ -55,6 +56,10 @@ export function Shell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(me?.unread ?? 0);
+  // What waits on the viewer's decision: its own icon beside the bell, read
+  // live off the approval queue (an outside login has no queue to read).
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const waiting = useWaitingApprovals(!outsider);
 
   /*
     Collapsed to an icon rail, remembered per viewer.
@@ -93,13 +98,17 @@ export function Shell() {
 
   /** Escape closes the notification drawer, as it does every other overlay. */
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (!drawerOpen && !approvalsOpen) return;
+    const close = () => {
+      setDrawerOpen(false);
+      setApprovalsOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawerOpen(false);
+      if (e.key === 'Escape') close();
     };
     const onClick = (e: MouseEvent) => {
       const el = e.target as HTMLElement;
-      if (!el.closest('.drawer') && !el.closest('.bell')) setDrawerOpen(false);
+      if (!el.closest('.drawer') && !el.closest('.bell')) close();
     };
     window.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onClick);
@@ -107,7 +116,7 @@ export function Shell() {
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onClick);
     };
-  }, [drawerOpen]);
+  }, [drawerOpen, approvalsOpen]);
 
   /*
     The drawer pages through every notification, not only the newest 20
@@ -427,9 +436,27 @@ export function Shell() {
 
         <span id="layout-launch" className="layout-launch" />
 
+        {!outsider && (
+          <ApprovalsButton
+            count={waiting.rows.length}
+            open={approvalsOpen}
+            onToggle={() => {
+              setDrawerOpen(false);
+              setApprovalsOpen((o) => {
+                // Opening it reads the queue again: the list is never a minute old.
+                if (!o) waiting.reload();
+                return !o;
+              });
+            }}
+          />
+        )}
+
         <button
           className="bell"
-          onClick={() => setDrawerOpen((d) => !d)}
+          onClick={() => {
+            setApprovalsOpen(false);
+            setDrawerOpen((d) => !d);
+          }}
           aria-expanded={drawerOpen}
           aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         >
@@ -451,6 +478,21 @@ export function Shell() {
           Sign out
         </button>
       </header>
+
+      {approvalsOpen && (
+        <ApprovalsDrawer
+          rows={waiting.rows}
+          loaded={waiting.loaded}
+          onOpen={(row) => {
+            setApprovalsOpen(false);
+            navigate(row.link ?? '/my-work');
+          }}
+          onSeeAll={() => {
+            setApprovalsOpen(false);
+            navigate('/my-work');
+          }}
+        />
+      )}
 
       {drawerOpen && (
         <div className="drawer">

@@ -2243,6 +2243,36 @@ table.data .mono {
   padding: var(--s-3);
 }
 
+/* The Approvals drawer (2026-12-11): the live queue, grouped by kind. */
+.approvals-kind {
+  padding: var(--s-2) var(--s-4);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.approvals-drawer .notif .title {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  font-weight: 600;
+}
+
+.approvals-amount {
+  white-space: nowrap;
+}
+
+.approvals-subject {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  margin-top: var(--s-1);
+  overflow-wrap: anywhere;
+}
+
 /* ─────────────────────────────── Messages ──────────────────────────────── */
 
 .alert {
