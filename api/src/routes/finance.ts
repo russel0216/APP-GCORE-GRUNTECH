@@ -5590,6 +5590,7 @@ paymentRoutes.get(
     res.json({
       ...present,
       ewtCertificateBy: certifiedBy,
+      canModify: mayModifyPayment(me, row) === null,
       canRecordEwt: mayRecord && present.ewt.status === 'UNCOLLECTED',
       canClearEwt: can(me, 'gfin.ar.edit_all') && present.ewt.status === 'PAID',
     });
@@ -6147,6 +6148,226 @@ paymentRoutes.post(
     });
     await audit(
       { entityType: 'payment', entityId: payment.id, action: 'UPDATED', summary: `${payment.number} cleared` },
+      req,
+    );
+    res.json(presentPayment(updated));
+  }),
+);
+
+/**
+ * Who may correct a recorded payment (2026-12-11, Princess's ask: "edit
+ * payment details in case they need a change"): money in by A/R's Edit All,
+ * money out by A/P's. Never a commission's payout or its advance deduction —
+ * those are one decision, written together by the commission's Pay. Null is
+ * yes; otherwise the reason.
+ */
+function mayModifyPayment(
+  me: ResolvedUser,
+  row: { kind: PaymentKind; method: PaymentMethod; allocations: { commissionShareId: string | null }[] },
+): string | null {
+  const key = row.kind === 'RECEIPT' ? 'gfin.ar.edit_all' : 'gfin.ap.edit_all';
+  if (!me.isSuperAdmin && !me.permissions.has(key)) return `Changing a ${row.kind === 'RECEIPT' ? 'collection' : 'payment out'} needs "${key}"`;
+  if (row.method === 'COMMISSION_DEDUCTION' || row.allocations.some((a) => a.commissionShareId)) {
+    return 'This payment is a commission payout or its cash advance deduction — it is not changed on its own';
+  }
+  return null;
+}
+
+const paymentEditSchema = z.object({
+  method: z.enum(['CASH', 'CHECK', 'BANK_TRANSFER', 'ONLINE', 'CREDIT_CARD', 'OFFSET', 'SALARY_DEDUCTION']).optional(),
+  paymentDate: z.string().optional(),
+  reference: z.string().trim().max(200).optional().nullable(),
+  bank: z.string().trim().max(200).optional().nullable(),
+  /** null puts a cheque back to uncleared. */
+  clearedAt: z.string().optional().nullable(),
+  notes: z.string().max(4000).optional().nullable(),
+  orNumber: z.string().trim().max(60).optional(),
+  /** What a collection applied to each invoice, and the EWT it withheld there. */
+  allocations: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        amount: z.number().positive('What is applied to an invoice must be more than zero'),
+        /** null: as billed; left out: as it is. */
+        ewtWithheld: z.number().min(0).optional().nullable(),
+      }),
+    )
+    .default([]),
+  /** Why — kept on the audit row. */
+  reason: z.string().trim().max(500).optional(),
+});
+
+/**
+ * Correcting a recorded payment (2026-12-11, Princess's ask). Its details —
+ * the method, the date, the cheque no. / reference, the bank, the cleared
+ * date, the OR no. and the notes — and, on a customer's collection, what it
+ * applied to each invoice and the EWT withheld there. The invoices are
+ * re-derived from their allocations in the same transaction, so what they owe
+ * follows; one that would end up collected past what it is owed is refused
+ * and nothing is written. A disbursement's documents (an advance, a budget
+ * request — released in one voucher) keep their amounts: reverse and record
+ * again. A SCORO history collection keeps its money.
+ */
+paymentRoutes.patch(
+  '/:id',
+  requireAny('gfin.ar.edit_all', 'gfin.ap.edit_all'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const body = parseBody(paymentEditSchema, req.body);
+    const payment = await prisma.payment.findUnique({
+      where: { id: req.params.id },
+      include: { allocations: true, lines: true },
+    });
+    if (!payment || !mayReadPayment(me, payment)) throw notFound('Payment not found');
+    const refusal = mayModifyPayment(me, payment);
+    if (refusal) throw forbidden(refusal);
+
+    const today = dayKey(new Date());
+    const data: Prisma.PaymentUpdateInput = {};
+    const changes: string[] = [];
+    const before: Record<string, unknown> = {};
+    const after: Record<string, unknown> = {};
+    const note = (field: string, was: unknown, now: unknown, words: string) => {
+      before[field] = was;
+      after[field] = now;
+      changes.push(words);
+    };
+    const dayText = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : 'none');
+
+    // The method. A salary deduction repays a cash advance and nothing else, so
+    // nothing moves into or out of it.
+    const method = body.method ?? payment.method;
+    if (method !== payment.method) {
+      if (method === 'SALARY_DEDUCTION' || payment.method === 'SALARY_DEDUCTION') {
+        throw badRequest('A salary deduction stays a salary deduction — reverse it and record it again');
+      }
+      data.method = method;
+      note('method', payment.method, method, `method ${payment.method} → ${method}`);
+    }
+
+    // The day it was received or paid: never a day to come, never after the
+    // BIR 2307 recorded on it.
+    const paymentDate = body.paymentDate ? asDate(body.paymentDate, 'Payment date') : payment.paymentDate;
+    if (paymentDate > today) throw badRequest('The payment date cannot be a day to come');
+    if (payment.ewtCertificateAt && paymentDate > payment.ewtCertificateAt) {
+      throw badRequest('Its EWT certificate was received before that day — take the certificate off first');
+    }
+    if (+paymentDate !== +payment.paymentDate) {
+      data.paymentDate = paymentDate;
+      note('paymentDate', dayText(payment.paymentDate), dayText(paymentDate), `date ${dayText(payment.paymentDate)} → ${dayText(paymentDate)}`);
+    }
+
+    // Cleared: a cheque may go back to uncleared; anything else is cash on the
+    // day it was received.
+    let clearedAt = body.clearedAt === undefined ? payment.clearedAt : body.clearedAt ? asDate(body.clearedAt, 'Cleared date') : null;
+    if (!clearedAt && method !== 'CHECK') clearedAt = paymentDate;
+    if (clearedAt && clearedAt > today) throw badRequest('The cleared date cannot be a day to come');
+    if (clearedAt && clearedAt < paymentDate) throw badRequest('It cannot clear before the day it was received');
+    if (+(clearedAt ?? 0) !== +(payment.clearedAt ?? 0)) {
+      data.clearedAt = clearedAt;
+      note('clearedAt', dayText(payment.clearedAt), dayText(clearedAt), `cleared ${dayText(payment.clearedAt)} → ${dayText(clearedAt)}`);
+    }
+
+    for (const field of ['reference', 'bank', 'notes'] as const) {
+      if (body[field] === undefined) continue;
+      const now = body[field]?.trim() || null;
+      if (now !== payment[field]) {
+        data[field] = now;
+        note(field, payment[field], now, `${field === 'reference' ? 'cheque no. / reference' : field} changed`);
+      }
+    }
+
+    // The OR no.: a collection's only, and never one another payment carries.
+    if (body.orNumber !== undefined && body.orNumber !== (payment.orNumber ?? '')) {
+      if (!payment.orNumber) throw badRequest('Only a customer’s collection carries an OR no.');
+      if (!body.orNumber) throw badRequest('A collection keeps its OR no. — type the right one');
+      const taken = await prisma.payment.findFirst({
+        where: { id: { not: payment.id }, orNumber: { equals: body.orNumber, mode: 'insensitive' } },
+        select: { number: true },
+      });
+      if (taken) throw conflict(`OR no. ${body.orNumber} is already on ${taken.number}`);
+      data.orNumber = body.orNumber;
+      note('orNumber', payment.orNumber, body.orNumber, `OR no. ${payment.orNumber} → ${body.orNumber}`);
+    }
+
+    // What it applied to each invoice.
+    const moved: { allocationId: string; invoiceId: string; amount: number; ewtWithheld: number | null | undefined }[] = [];
+    for (const a of body.allocations) {
+      const row = payment.allocations.find((x) => x.id === a.id);
+      if (!row) throw badRequest('That line is not on this payment');
+      const amountMoves = Math.abs(cents(a.amount) - num(row.amount)) > 0.004;
+      const ewtNow = a.ewtWithheld === undefined ? undefined : a.ewtWithheld == null ? null : cents(a.ewtWithheld);
+      const ewtWas = row.ewtWithheld == null ? null : num(row.ewtWithheld);
+      const ewtMoves =
+        ewtNow !== undefined &&
+        (ewtNow == null || ewtWas == null ? ewtNow !== ewtWas : Math.abs(ewtNow - ewtWas) > 0.004);
+      if (!amountMoves && !ewtMoves) continue;
+      if (!row.invoiceId || payment.kind !== 'RECEIPT') {
+        throw badRequest('Only what a collection applied to an invoice is changed here — reverse this payment and record it again');
+      }
+      if (payment.importedFrom) throw badRequest('A SCORO history collection keeps its amounts');
+      if (ewtMoves && payment.ewtCertificateAt) {
+        throw badRequest('Its EWT certificate is recorded — take the certificate off before changing the EWT');
+      }
+      moved.push({ allocationId: row.id, invoiceId: row.invoiceId, amount: cents(a.amount), ewtWithheld: ewtMoves ? ewtNow : undefined });
+    }
+
+    if (!changes.length && !moved.length) throw badRequest('Nothing was changed');
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const invoices = new Set<string>();
+      for (const m of moved) {
+        const inv = await tx.invoice.findUniqueOrThrow({ where: { id: m.invoiceId }, select: { number: true, grossAmount: true } });
+        if (m.ewtWithheld != null && m.ewtWithheld > cents(num(inv.grossAmount) * 0.15) + 0.005) {
+          throw badRequest(`${inv.number}: an EWT of ${m.ewtWithheld} is more than 15% of its amount before VAT`);
+        }
+        const was = payment.allocations.find((x) => x.id === m.allocationId)!;
+        await tx.paymentAllocation.update({
+          where: { id: m.allocationId },
+          data: { amount: D(m.amount), ...(m.ewtWithheld !== undefined ? { ewtWithheld: m.ewtWithheld == null ? null : D(m.ewtWithheld) } : {}) },
+        });
+        invoices.add(m.invoiceId);
+        const wasEwt = was.ewtWithheld == null ? 'as billed' : String(num(was.ewtWithheld));
+        const nowEwt = m.ewtWithheld === undefined ? wasEwt : m.ewtWithheld == null ? 'as billed' : String(m.ewtWithheld);
+        changes.push(`${inv.number}: applied ${num(was.amount)} → ${m.amount}${nowEwt !== wasEwt ? `, EWT ${wasEwt} → ${nowEwt}` : ''}`);
+        before.allocations ??= [];
+        after.allocations ??= [];
+        (before.allocations as unknown[]).push({ invoice: inv.number, amount: num(was.amount), ewtWithheld: was.ewtWithheld == null ? null : num(was.ewtWithheld) });
+        (after.allocations as unknown[]).push({ invoice: inv.number, amount: m.amount, ewtWithheld: m.ewtWithheld === undefined ? (was.ewtWithheld == null ? null : num(was.ewtWithheld)) : m.ewtWithheld });
+      }
+      if (moved.length) {
+        const total = cents(
+          payment.allocations.reduce((s, a) => s + (moved.find((m) => m.allocationId === a.id)?.amount ?? num(a.amount)), 0) +
+            payment.lines.reduce((s, l) => s + num(l.amount), 0),
+        );
+        data.amount = D(total);
+        before.amount = num(payment.amount);
+        after.amount = total;
+        if (Math.abs(total - num(payment.amount)) > 0.004) changes.push(`amount ${num(payment.amount)} → ${total}`);
+      }
+      const row = await tx.payment.update({ where: { id: payment.id }, data, include: paymentInclude });
+      // What each invoice owes follows its allocations; one collected past it is refused.
+      for (const invoiceId of invoices) {
+        await refreshSettlement(tx, 'invoice', invoiceId);
+        const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { number: true, amountCollected: true, netCollectible: true } });
+        if (num(inv.amountCollected) > num(inv.netCollectible) + 0.005) {
+          throw badRequest(
+            `${inv.number} would be collected ${num(inv.amountCollected)} against ${num(inv.netCollectible)} owed — apply less, or state the EWT the customer withheld`,
+          );
+        }
+      }
+      return row;
+    }, { maxWait: 15_000, timeout: 60_000 });
+
+    await audit(
+      {
+        entityType: 'payment',
+        entityId: payment.id,
+        action: 'UPDATED',
+        summary: `${payment.number} corrected — ${changes.join('; ')}${body.reason ? ` (${body.reason})` : ''}`,
+        before,
+        after,
+      },
       req,
     );
     res.json(presentPayment(updated));

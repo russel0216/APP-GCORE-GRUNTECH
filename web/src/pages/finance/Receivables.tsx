@@ -2430,6 +2430,8 @@ interface PaymentRow {
   ewtCertificateBy?: { id: string; name: string } | null;
   canRecordEwt?: boolean;
   canClearEwt?: boolean;
+  /** Whoever may correct it (2026-12-11): money in by A/R's Edit All, money out by A/P's. */
+  canModify?: boolean;
 }
 
 /** The one pill for a collection's EWT. */
@@ -2911,6 +2913,7 @@ export function PaymentDetail() {
   const confirm = useConfirm();
   const [row, setRow] = useState<PaymentRow | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [modifying, setModifying] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -2983,6 +2986,7 @@ export function PaymentDetail() {
           </>
         }
         print={`/api/payments/${row.id}/pdf`}
+        modify={row.canModify ? () => setModifying(true) : undefined}
         actions={
           canClear && (
             <button
@@ -3135,6 +3139,18 @@ export function PaymentDetail() {
 
       {row.ewt?.status && <EwtCertificateCard row={row} onChanged={load} />}
 
+      {modifying && (
+        <ModifyPaymentModal
+          row={row}
+          onClose={() => setModifying(false)}
+          onSaved={async () => {
+            setModifying(false);
+            toast('ok', `${row.number} saved`);
+            await load();
+          }}
+        />
+      )}
+
       {/* Every paper of the money (2026-12-02, the owner's call: "OR/CR, cheque or deposit slip … attached for traceability"). */}
       <Attachments
         entityType="payment"
@@ -3148,6 +3164,177 @@ export function PaymentDetail() {
         canEdit={row.kind === 'RECEIPT' ? can('gfin.ar.create') || can('gfin.ar.edit_all') : can('gfin.ap.create') || can('gfin.ap.edit_all') || can('gfin.ar.create')}
       />
     </div>
+  );
+}
+
+/**
+ * Correcting a recorded payment (2026-12-11, Princess's ask: "edit payment
+ * details in case they need a change"): its date, method, cheque no. /
+ * reference, bank, cleared date, OR no. and notes, and on a customer's
+ * collection what it applied to each invoice and the EWT withheld there.
+ * `PATCH /payments/:id`; what each invoice owes follows.
+ */
+function ModifyPaymentModal({ row, onClose, onSaved }: { row: PaymentRow; onClose: () => void; onSaved: () => Promise<void> | void }) {
+  const collection = row.kind === 'RECEIPT' && !!row.customer;
+  const moneyEditable = collection && !row.importedFrom;
+  const [form, setForm] = useState({
+    paymentDate: row.paymentDate.slice(0, 10),
+    method: row.method,
+    reference: row.reference ?? '',
+    bank: row.bank ?? '',
+    clearedAt: row.clearedAt ? row.clearedAt.slice(0, 10) : '',
+    orNumber: row.orNumber ?? '',
+    notes: row.notes ?? '',
+    reason: '',
+  });
+  const [lines, setLines] = useState(
+    row.allocations
+      .filter((a) => a.invoice)
+      .map((a) => ({ id: a.id, number: a.invoice!.number, amount: a.amount, ewt: a.ewtWithheld == null ? '' : String(a.ewtWithheld) })),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const salary = row.method === 'SALARY_DEDUCTION';
+  const total =
+    row.allocations.reduce((s, a) => s + (lines.find((l) => l.id === a.id)?.amount ?? a.amount), 0) +
+    (row.lines ?? []).reduce((s, l) => s + l.amount, 0);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patch(`/payments/${row.id}`, {
+        paymentDate: form.paymentDate,
+        method: form.method,
+        reference: form.reference,
+        bank: form.bank,
+        clearedAt: form.clearedAt || null,
+        notes: form.notes,
+        ...(row.orNumber ? { orNumber: form.orNumber.trim() } : {}),
+        ...(form.reason.trim() ? { reason: form.reason.trim() } : {}),
+        allocations: moneyEditable
+          ? lines.map((l) => ({ id: l.id, amount: l.amount, ewtWithheld: l.ewt === '' ? null : Number(l.ewt) }))
+          : [],
+      });
+      await onSaved();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={`Modify payment ${row.number}`}
+      onClose={onClose}
+      wide={moneyEditable && lines.length > 0}
+      footer={
+        <ModalFoot onCancel={onClose} busy={busy}>
+          <button className="btn btn-primary" onClick={save} disabled={busy || !form.paymentDate || lines.some((l) => !(l.amount > 0))}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+        </ModalFoot>
+      }
+    >
+      <ErrorBox error={error} />
+      <div className="grid grid-2">
+        <Field label="Date">
+          <input type="date" required value={form.paymentDate} onChange={(e) => setForm({ ...form, paymentDate: e.target.value })} />
+        </Field>
+        <Field label="Method">
+          <select value={form.method} disabled={salary} onChange={(e) => setForm({ ...form, method: e.target.value })}>
+            <option value="BANK_TRANSFER">Bank transfer</option>
+            <option value="CHECK">Cheque</option>
+            <option value="CASH">Cash</option>
+            <option value="ONLINE">Online</option>
+            <option value="CREDIT_CARD">Credit card</option>
+            <option value="OFFSET">Offset</option>
+            {salary && <option value="SALARY_DEDUCTION">Salary deduction</option>}
+          </select>
+        </Field>
+      </div>
+      <div className="grid grid-2">
+        <Field label={collection ? 'Cheque no. / reference' : 'Reference'}>
+          <input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
+        </Field>
+        <Field label="Bank">
+          <input value={form.bank} onChange={(e) => setForm({ ...form, bank: e.target.value })} />
+        </Field>
+      </div>
+      <div className="grid grid-2">
+        <Field
+          label="Cleared on"
+          hint={form.method === 'CHECK' ? 'Leave empty while the cheque has not cleared' : 'Anything but a cheque is cash on the day it was received'}
+        >
+          <input type="date" value={form.clearedAt} onChange={(e) => setForm({ ...form, clearedAt: e.target.value })} />
+        </Field>
+        {row.orNumber && (
+          <Field label="OR No.">
+            <input required value={form.orNumber} onChange={(e) => setForm({ ...form, orNumber: e.target.value })} />
+          </Field>
+        )}
+      </div>
+
+      {moneyEditable && lines.length > 0 && (
+        <>
+          <h4 className="fin-section-title">What it applied</h4>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th className="right">Applied</th>
+                  <th className="right">EWT withheld</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((l, i) => (
+                  <tr key={l.id}>
+                    <td className="mono">{l.number}</td>
+                    <td>
+                      <NumberInput
+                        kind="money"
+                        step="0.01"
+                        className="fin-amount-input"
+                        aria-label={`${l.number} applied`}
+                        value={l.amount}
+                        onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, amount: Number(e.target.value) } : x)))}
+                      />
+                    </td>
+                    <td>
+                      <NumberInput
+                        kind="money"
+                        step="0.01"
+                        className="fin-amount-input"
+                        aria-label={`${l.number} EWT withheld`}
+                        placeholder="as billed"
+                        disabled={!!row.ewtCertificateAt}
+                        value={l.ewt}
+                        onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, ewt: e.target.value } : x)))}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="faint">
+            Payment total {formatMoney(total)}. What each invoice owes follows; one collected past what it is owed is refused.
+            {row.ewtCertificateAt && ' Its EWT certificate is recorded, so the EWT is fixed — take the certificate off first to change it.'}
+          </p>
+        </>
+      )}
+      {collection && row.importedFrom && <div className="alert info">A SCORO history collection keeps its amounts; its details may still be corrected.</div>}
+      {!collection && <div className="alert info">The amounts of money out stay as recorded — reverse the payment and record it again to change them.</div>}
+
+      <Field label="Notes">
+        <textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+      </Field>
+      <Field label="Why the change" hint="Kept in the audit trail">
+        <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+      </Field>
+    </Modal>
   );
 }
 

@@ -10909,3 +10909,25 @@ listed; the figures under the table count each peso once.
 (`splitDocuments()` in `shared/officeBudget.ts`): its header names no office
 line, so `officeDocuments()` left it out though `officeFigures()` counted it;
 it is listed once per office line at that line's share ("— this line's share").
+
+## A recorded payment is corrected, not reversed (2026-12-11)
+
+Princess's ask: "edit payment details in case they need a change". The
+payment page's **Modify** (`canModify` on `GET /payments/:id`) opens "Modify
+payment …", saved through `PATCH /payments/:id` (`mayModifyPayment()` in
+routes/finance.ts: money in by `gfin.ar.edit_all`, money out by
+`gfin.ap.edit_all`; never a commission payout or its CA deduction).
+
+- **Details on any payment**: date (never a day to come, never after a
+  recorded 2307), method (never into or out of a salary deduction), cheque
+  no. / reference, bank, cleared date (a cheque may go back to uncleared;
+  anything else is cash on the day), notes, and a collection's OR no. (a 409
+  when another payment carries it).
+- **Money on a customer's collection only**: what it applied to each
+  invoice and the EWT withheld there (null = as billed; fixed while a 2307 is
+  recorded). The payment's amount is re-summed, each invoice re-derived by
+  `refreshSettlement` in the same transaction, and one collected past what it
+  owes is refused with nothing written. Money out and SCORO history keep
+  their amounts — reverse and record again.
+- One UPDATED audit row with before / after and the reason typed.
+  verify-finance pins it (523).

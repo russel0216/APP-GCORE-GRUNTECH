@@ -1828,6 +1828,41 @@ async function main() {
         `${tooMuchEwt.status} ${paidWithEwt.status} ${JSON.stringify(paidWithEwt.body).slice(0, 120)} ${fifthAfter.ewtAmount} ${fifthAfter.netCollectible} ${fifthAfter.status} · ${undoEwt.status} ${fifthBack.ewtAmount} ${fifthBack.netCollectible}`,
       );
 
+      // A recorded collection corrected (2026-12-11, Princess's ask): its
+      // details, the amount it applied and the EWT there; the invoice follows,
+      // and one collected past what it owes, a day to come and an OR no.
+      // another collection carries are refused.
+      {
+        const sixth = await api('POST', '/invoices', { customerId: customer.id, ewtRate: 0.02, lines: [{ description: `${TAG} corrected collection`, amount: 10_000 }] });
+        await api('POST', `/invoices/${sixth.body.id}/issue`);
+        const paid = await api('POST', '/payments', {
+          kind: 'RECEIPT', method: 'CHECK', reference: `${TAG}-CHK-OLD`, customerId: customer.id,
+          allocations: [{ kind: 'invoice', id: sixth.body.id, amount: 5_000 }],
+        });
+        const other = await api('POST', '/payments', { kind: 'RECEIPT', customerId: customer.id, allocations: [{ kind: 'invoice', id: sixth.body.id, amount: 100 }] });
+        const allocationId = String(paid.body.allocations[0].id);
+        const view = await api('GET', `/payments/${paid.body.id}`);
+        const fixed = await api('PATCH', `/payments/${paid.body.id}`, {
+          reference: `${TAG}-CHK-NEW`, bank: 'BDO', reason: 'wrong cheque typed',
+          allocations: [{ id: allocationId, amount: 6_000, ewtWithheld: 150 }],
+        });
+        const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: String(sixth.body.id) } });
+        const over = await api('PATCH', `/payments/${paid.body.id}`, { allocations: [{ id: allocationId, amount: 12_000 }] });
+        const future = await api('PATCH', `/payments/${paid.body.id}`, { paymentDate: '2999-01-01' });
+        const takenOr = await api('PATCH', `/payments/${paid.body.id}`, { orNumber: String(other.body.orNumber) });
+        const trail = await prisma.auditLog.findFirst({ where: { entityType: 'payment', entityId: String(paid.body.id), action: 'UPDATED' }, orderBy: { at: 'desc' } });
+        await api('DELETE', `/payments/${other.body.id}`);
+        await api('DELETE', `/payments/${paid.body.id}`);
+        check(
+          'a recorded collection is corrected — the cheque no., the bank, 5,000 applied made 6,000 with 150 EWT; the invoice owes what follows; past what it owes, a day to come and another collection’s OR no. are refused; the trail says why',
+          view.body.canModify === true && fixed.status === 200 && fixed.body.reference === `${TAG}-CHK-NEW` && fixed.body.bank === 'BDO' &&
+            money(fixed.body.amount, 6_000) && money(num(inv.amountCollected), 6_100) && money(num(inv.ewtAmount), 150) &&
+            over.status === 400 && future.status === 400 && takenOr.status === 409 &&
+            !!trail && !!trail.summary?.includes('wrong cheque typed'),
+          `${view.body.canModify} ${fixed.status} ${JSON.stringify(fixed.body).slice(0, 160)} ${inv.amountCollected} ${inv.ewtAmount} · ${over.status} ${future.status} ${takenOr.status} ${trail?.summary}`,
+        );
+      }
+
       // The statement of account (2026-10-20): the customer's open invoices as
       // of a day, the last ninety days' collections, the total due.
       const paper = async (path: string) => {
