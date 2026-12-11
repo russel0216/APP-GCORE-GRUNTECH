@@ -28,6 +28,24 @@ export const STOCK_LOCAL_OPTION = 'Warehouse stock — local purchase';
 export const STOCK_IMPORT_OPTION = 'Warehouse stock — imported brand';
 /** A purchase for the office budget (2026-11-27): the superior, then the Finance Manager. */
 export const OFFICE_PURCHASE_OPTION = 'Office budget purchase';
+/** A supplier bill charged to an office budget line (2026-12-11): the superior, then the Finance Manager. */
+export const OFFICE_BILL_OPTION = 'Office budget bill';
+
+/**
+ * The route a supplier bill takes: the office route for a bill naming an
+ * office budget line (a utility, rent, a subscription — no order, no project),
+ * else the standard banded route (null). Switched off or relabelled, an office
+ * bill falls back to the standard route rather than stalling.
+ */
+export async function billRouteOption(bill: { officeBudgetLineId: string | null }): Promise<string | null> {
+  if (!bill.officeBudgetLineId) return null;
+  const office = await prisma.approvalWorkflow.findFirst({
+    where: { documentType: 'supplier_bill', isActive: true, optionLabel: OFFICE_BILL_OPTION },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true },
+  });
+  return office?.id ?? null;
+}
 
 /** Does any of these items sit under a product group marked imported? */
 export async function hasImportedItem(itemIds: (string | null | undefined)[]): Promise<boolean> {

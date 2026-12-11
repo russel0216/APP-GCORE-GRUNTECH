@@ -565,6 +565,22 @@ export const WORKFLOWS: WorkflowSeed[] = [
     ],
   },
   {
+    // A SUPPLIER BILL CHARGED TO AN OFFICE BUDGET LINE (2026-12-11, the
+    // owner's call on Filipina's Meralco and water bills, paid by finance's
+    // card): the preparer's superior, then the Finance Manager who keeps the
+    // office budgets — never the Technical Manager, who checks a project's
+    // goods. Any amount. Marked by its option label: `billRouteOption()`
+    // asks for it for every bill naming an office budget line.
+    documentType: 'supplier_bill',
+    name: 'Supplier bill — office budget (superior, finance manager)',
+    optionLabel: 'Office budget bill',
+    standIns: true,
+    steps: [
+      { sequence: 1, name: 'Superior', approverType: 'SUPERVISOR', roleKey: 'finance_manager' },
+      { sequence: 2, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+    ],
+  },
+  {
     // REIMBURSEMENT. Since 2026-11-26: the Team Leader, the project budget
     // agreed (passed over for an office-only or overheads claim), the Cost
     // Controller (Ayessa), the Finance Checker (Erwen), the Finance Manager

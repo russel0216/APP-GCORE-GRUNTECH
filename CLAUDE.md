@@ -9608,6 +9608,20 @@ module 3, on the supplier bill G-FIN already had.
   naming an order never posts. **"Apply VAT"** on the form (on by default; a
   bill on an order follows the order's VAT, so an import order gives 0%)
   sends `vatRate` 0 when unticked; the form now always sends `vatRate`.
+- **A bill charged to an office budget line has its own route** (2026-12-11,
+  the owner's call on the HR Officer's monthly Meralco and water bills, which
+  finance pays online by card): seeded "Supplier bill — office budget
+  (superior, finance manager)" (`optionLabel` `OFFICE_BILL_OPTION`, 'Office
+  budget bill'; SUPERVISOR falling back to `finance_manager`, then ROLE
+  `finance_manager`; `standIns`; any amount). `billRouteOption(bill)` in
+  `shared/stockRequestRoute.ts` picks it for every bill naming an
+  `officeBudgetLineId` — the submit and the draft paper's slots — and the
+  banded Technical Manager / CEO routes stay for every other bill. Switched
+  off or relabelled, an office bill takes the standard route. Who ENTERS one
+  is still Accounts Payable's right: give the person's role View Own and
+  Manage Own (they list and change only the bills they entered); finance
+  pays it as any bill, `CREDIT_CARD` with the online reference.
+  verify-finance pins it (525).
 
 ## Files filed one at a time, and receipts added while pending (2026-12-09)
 

@@ -1,5 +1,6 @@
 import { distinctTexts, memoryTerm, MEMORY_SCAN } from '../shared/memory';
 import { claimRouteOption } from '../shared/moneyRoutes';
+import { billRouteOption } from '../shared/stockRequestRoute';
 import { Router } from 'express';
 import { z } from 'zod';
 import {
@@ -2763,7 +2764,9 @@ billRoutes.get(
     const slots = await approvalSlots(
       'supplier_bill',
       row.id,
-      row.status === 'DRAFT' ? { amount: bill.total, requesterId: preparer.id, jobId: row.jobId ?? undefined } : undefined,
+      row.status === 'DRAFT'
+        ? { amount: bill.total, requesterId: preparer.id, jobId: row.jobId ?? undefined, optionId: await billRouteOption(row) }
+        : undefined,
     );
     const bare = await renderDocument({
       title: 'Request for Payment',
@@ -3377,6 +3380,9 @@ billRoutes.post(
         amount: num(bill.total),
         link: `/g-fin/ap/${bill.id}`,
         requesterId: me.id,
+        // A bill charged to an office budget line takes the office route
+        // (the superior, then the Finance Manager), never the project one.
+        optionId: await billRouteOption(bill),
       });
     } catch (err) {
       // The engine refused (no workflow, nobody to approve). The bill goes

@@ -4995,6 +4995,42 @@ async function main() {
           subtotal: D(2_000), vatAmount: D(240), total: D(2_240), ewtRate: D(0), ewtAmount: D(0), netPayable: D(2_240), createdById: finance.id,
         },
       });
+
+      // A bill charged to an office budget line takes the office route
+      // (2026-12-11, Filipina's Meralco bill): the preparer's superior, then
+      // the Finance Manager — never the Technical Manager. Pulled back after,
+      // so the line's figures below never count it.
+      {
+        await throwaway('zzfin_offbill', ['gfin.ap.create', 'gfin.ap.view_own', 'gfin.ap.edit_own']);
+        const offAdmin = await makeUser('ZZ Office Admin', 'offadmin@verifyf.local', ['zzfin_offbill'], engineer.id);
+        const offBill = await prisma.supplierBill.create({
+          data: {
+            number: await nextNumber('supplier_bill'), supplierId: supplier.id, officeBudgetLineId: lineB.id, status: 'DRAFT', billDate: dayKey(new Date()), dueDate: dayKey(new Date()),
+            subtotal: D(60_000), vatAmount: D(7_200), total: D(67_200), ewtRate: D(0), ewtAmount: D(0), netPayable: D(67_200), createdById: offAdmin.id,
+          },
+        });
+        const offSubmit = await as(offAdmin)('POST', `/supplier-bills/${offBill.id}/submit`);
+        const offReq = await prisma.approvalRequest.findFirst({
+          where: { documentType: 'supplier_bill', documentId: offBill.id, status: 'PENDING' },
+          include: { workflow: { include: { steps: { orderBy: { sequence: 'asc' } } } } },
+        });
+        const offSteps = offReq?.workflow?.steps ?? [];
+        const offFirst = offReq && offSteps[0] ? await approversForStep(offSteps[0], offAdmin.id, prisma, ctxOf(offReq)) : [];
+        const offSecond = offReq && offSteps[1] ? await approversForStep(offSteps[1], offAdmin.id, prisma, ctxOf(offReq)) : [];
+        check(
+          'a bill charged to an office budget line goes to the superior, then the Finance Manager — at any amount, no Technical Manager',
+          offSubmit.status === 200 &&
+            offReq?.workflow?.optionLabel === 'Office budget bill' &&
+            offSteps.length === 2 &&
+            offFirst.includes(engineer.id) &&
+            offSecond.includes(finMgr.id),
+          `${offSubmit.status} ${JSON.stringify(offSubmit.body).slice(0, 120)} · ${offReq?.workflow?.name} · ${offFirst.length}/${offSecond.length}`,
+        );
+        const offPaper = await as(offAdmin)('GET', `/supplier-bills/${offBill.id}/pdf?attachments=0`);
+        const offBack = await as(offAdmin)('POST', `/supplier-bills/${offBill.id}/withdraw`);
+        check('…and is pulled back to draft by whoever sent it', offPaper.status === 200 && offBack.status === 200, `${offPaper.status} ${offBack.status}`);
+        await prisma.supplierBill.delete({ where: { id: offBill.id } });
+      }
       const obRequest = await prisma.budgetRequest.create({
         data: {
           number: await nextNumber('budget_request'), officeBudgetLineId: lineB.id, costCategoryId: materials.id, amount: D(4_000), amountReleased: D(4_000),
