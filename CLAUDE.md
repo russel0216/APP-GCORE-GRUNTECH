@@ -10819,7 +10819,13 @@ Importation unticks VAT, choosing Local leaves VAT alone), `importation` on
 `POST`, the PATCH and `PUT /:id/sheet`. `isImportationOrder()`
 (`shared/importation.ts`) is the one reading — the flag, else (an order saved
 before) no VAT — for the submit, the draft paper's slots, `GET /:id`, the
-route preview and the Incoming's route (`isImportation` in warehouse.ts).
+route preview. **Not the Incoming** (2026-12-18, the owner's call: "on
+incoming of importation, don't include CEO or Carter to approve it"): every
+Incoming Report — an importation order's too — goes Back Support › the LOCAL
+Purchasing Manager; warehouse.ts hands the engine no `importation` flag (the
+order read still sends it, for the page), and the seed, every deploy, moves
+a receiving request still pending with the flag to the local manager.
+verify-chain reads the source for it.
 
 ## Applying a warehouse count (2026-12-01)
 

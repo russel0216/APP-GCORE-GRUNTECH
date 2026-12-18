@@ -524,6 +524,17 @@ async function main() {
     if (moved) console.log(`  · A purchase request's Technical Manager step goes to the project's Technical Manager (${moved} step(s))`);
   }
 
+  // An importation's Incoming goes to the LOCAL Purchasing Manager, never the
+  // CEO (2026-12-18, the owner's call): a report already waiting with the
+  // importation flag moves to the local manager's queue. Every deploy, idempotent.
+  {
+    const { count } = await prisma.approvalRequest.updateMany({
+      where: { documentType: 'receiving', status: 'PENDING', importation: true },
+      data: { importation: false },
+    });
+    if (count) console.log(`  · ${count} importation Incoming report(s) moved to the local Purchasing Manager`);
+  }
+
   // The job order's route takes the preparer's signature and stand-ins once
   // (2026-10-16), after the general mark above had already run on live.
   {

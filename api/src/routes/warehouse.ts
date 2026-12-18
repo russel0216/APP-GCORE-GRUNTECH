@@ -309,9 +309,8 @@ receivingRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const amount = Number(req.query.amount ?? 0) || 0;
-    // Goods of an importation order (no VAT) go to the Purchasing Manager (Importation).
-    const importation = String(req.query.importation ?? '') === '1';
-    const route = (await pickWorkflow(RECEIVING_DOC, amount, { requesterId: me.id })) ? await routeBrief(RECEIVING_DOC, amount, me.id, null, { importation }) : null;
+    // An importation's goods take the local route too (2026-12-18).
+    const route = (await pickWorkflow(RECEIVING_DOC, amount, { requesterId: me.id })) ? await routeBrief(RECEIVING_DOC, amount, me.id, null) : null;
     res.json({ route });
   }),
 );
@@ -402,7 +401,7 @@ receivingRoutes.get(
       batch: order.batch,
       warehouse: order.warehouse,
       receivable: order.status === 'ISSUED' || order.status === 'PARTIALLY_RECEIVED',
-      // An importation order (no VAT): its goods go to the Purchasing Manager (Importation).
+      // Whether the order is an importation (said on the page; it no longer changes the route).
       importation: isImportationOrder(order),
       // The order's currency and rate (2026-10-23): goods are valued in pesos.
       currency: order.currency,
@@ -596,8 +595,6 @@ function lineFacts(i: LoadedReceiving['items'][number]) {
   };
 }
 
-/** Goods of an importation order (no VAT, 2026-10-16) — the Purchasing Manager (Importation) signs them (the owner's chart of 2026-10-17). */
-const isImportation = (r: { order: { vatRate: Prisma.Decimal; importation?: boolean | null } | null }) => !!r.order && isImportationOrder(r.order);
 
 /** Who may move a report on — submit, modify, pull back, cancel: whoever received it, or edit_all. */
 function mayHandleReceiving(me: ResolvedUser, r: { receivedById: string }) {
@@ -628,7 +625,7 @@ async function presentReceiving(receiving: LoadedReceiving, me: ResolvedUser) {
     canDelete: (draft || receiving.status === 'CANCELLED') && mayDeleteDocument(me, receiving.receivedById) && can(me, 'gchain.receiving.delete'),
     // A received report's peso costs are corrected by Edit All (2026-10-23).
     canCorrectCost: receiving.status === 'RECEIVED' && can(me, 'gchain.receiving.edit_all'),
-    approvalRoute: draft && route ? await routeBrief(RECEIVING_DOC, value, receiving.receivedById, null, { importation: isImportation(receiving) }) : null,
+    approvalRoute: draft && route ? await routeBrief(RECEIVING_DOC, value, receiving.receivedById, null) : null,
     exchangeRate: receiving.exchangeRate === null ? null : num(receiving.exchangeRate),
     order: receiving.order
       ? { ...receiving.order, total: num(receiving.order.total), exchangeRate: receiving.order.exchangeRate === null ? null : num(receiving.order.exchangeRate) }
@@ -1549,9 +1546,8 @@ receivingRoutes.post(
         amount: value,
         link: `/g-chain/incoming/${receiving.id}`,
         requesterId: receiving.receivedById,
-        // Goods of an importation order (no VAT) go to the Purchasing Manager
-        // (Importation), the owner's chart of 2026-10-17.
-        importation: isImportation(receiving),
+        // Every Incoming goes to the LOCAL Purchasing Manager, an importation's
+        // too — never the CEO (2026-12-18, the owner's call).
       });
     } catch (err) {
       await prisma.receiving.updateMany({ where: { id: receiving.id, status: 'PENDING_APPROVAL' }, data: { status: 'DRAFT' } });
@@ -1909,7 +1905,7 @@ receivingRoutes.get(
     const view = await presentReceiving(receiving, me);
     const slots =
       receiving.status === 'DRAFT'
-        ? await approvalSlots(RECEIVING_DOC, receiving.id, { amount: view.value, requesterId: receiving.receivedById, importation: isImportation(receiving) })
+        ? await approvalSlots(RECEIVING_DOC, receiving.id, { amount: view.value, requesterId: receiving.receivedById })
         : await approvalSlots(RECEIVING_DOC, receiving.id);
     const signatories: Signatory[] = [
       { role: 'Prepared by', name: receiving.receivedBy.name, ...(await contactOf(receiving.receivedById)), at: preparedAt(slots) ?? receiving.createdAt },

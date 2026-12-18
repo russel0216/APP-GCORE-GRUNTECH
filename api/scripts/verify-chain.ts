@@ -2156,7 +2156,17 @@ async function main() {
         `${plain[0].step} / ${open[0].step}`,
       );
     }
-    const stalePo = await api(buyerToken, 'PUT', `/purchase-orders/${pageOrderId}/sheet`, {
+    {
+      // An importation's Incoming goes to the LOCAL Purchasing Manager, never
+      // the CEO (2026-12-18, the owner's call): the warehouse routes never
+      // hand the engine the importation flag.
+      const src = (await import('node:fs')).readFileSync(require('node:path').join(__dirname, '../src/routes/warehouse.ts'), 'utf8');
+      check(
+        'an importation Incoming takes the local Purchasing Manager — the receiving routes pass no importation flag',
+        !/importation:\s*isImportation\(receiving|\{\s*importation\s*\}/.test(src),
+      );
+    }
+    const stalePo =await api(buyerToken, 'PUT', `/purchase-orders/${pageOrderId}/sheet`, {
       supplierId: supplier.id, notes: `${TAG} stale`, version: String(pageOrderRead.body.version), lines: [],
     });
     check('a save on what changed since it was read is refused', stalePo.status === 400, String(stalePo.status));

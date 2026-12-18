@@ -90,7 +90,7 @@ interface OrderData {
   supplier: { id: string; name: string };
   job: { id: string; number: string; name: string } | null;
   warehouse: { id: string; name: string } | null;
-  /** An importation order (no VAT): the route goes to the Purchasing Manager (Importation). */
+  /** An importation order. Its Incoming takes the local route all the same (2026-12-18). */
   importation?: boolean;
   /** The order's own currency and rate to PHP; goods are valued in pesos. */
   currency?: string;
