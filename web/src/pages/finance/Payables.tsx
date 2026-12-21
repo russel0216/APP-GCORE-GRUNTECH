@@ -1270,6 +1270,26 @@ export function BillDetail() {
     load();
   }, [load]);
 
+  // An APPROVED bill is pulled back through the engine (2026-12-21, finance
+  // could not find the Approval panel's button): offered in ⋯ too, read off
+  // the same history the panel reads (`canReopen`).
+  const [canReopen, setCanReopen] = useState(false);
+  const status = row?.status;
+  useEffect(() => {
+    let live = true;
+    if (status !== 'APPROVED') {
+      setCanReopen(false);
+      return;
+    }
+    api
+      .get<{ status: string; canReopen?: boolean }[]>(`/approvals/history/supplier_bill/${id}`)
+      .then((rows) => live && setCanReopen(rows[0]?.status === 'APPROVED' && !!rows[0]?.canReopen))
+      .catch(() => live && setCanReopen(false));
+    return () => {
+      live = false;
+    };
+  }, [id, status, reload]);
+
   if (error && !row) return <ErrorBox error={error} />;
   if (!row) return <Loading />;
 
@@ -1294,6 +1314,14 @@ export function BillDetail() {
   async function withdraw() {
     await api.post(`/supplier-bills/${id}/withdraw`);
     toast('ok', 'Pulled back to draft');
+    setReload((r) => r + 1);
+    await load();
+  }
+
+  // Thrown, not caught: the confirm bar shows the refusal (paid, …) and stays open.
+  async function reopen(reason: string) {
+    await api.post(`/approvals/reopen/supplier_bill/${id}`, { reason });
+    toast('ok', 'Pulled back to draft — modify it and submit it again');
     setReload((r) => r + 1);
     await load();
   }
@@ -1352,6 +1380,18 @@ export function BillDetail() {
               body: 'Its approval is withdrawn and the approvers are told. You can change it and submit it again.',
               confirmLabel: 'Pull back to draft',
               onConfirm: withdraw,
+            },
+          },
+          canReopen && {
+            label: 'Pull back to draft',
+            confirm: {
+              title: `Pull ${row.number} back to draft?`,
+              body: 'Its approval is withdrawn and the approvers are told. Modify it (the EWT, the lines…) and submit it again — it goes through the same approvals. A bill with a payment recorded is not pulled back.',
+              confirmLabel: 'Pull back to draft',
+              reason: 'required',
+              reasonLabel: 'Why?',
+              minReason: 3,
+              onConfirm: reopen,
             },
           },
           canCancel && {
