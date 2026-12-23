@@ -10963,8 +10963,9 @@ The rates live ONCE in `shared/commission.ts` (`SALES_ROLE_RATES`,
 equal by verify-finance).
 
 - **Sales**: each beneficiary may be given a role on the form; with a role on
-  every line the rate is their sum and each share their part of it (all
-  three: 10%, split 55 / 20 / 25). A figure typed by hand is allowed and said
+  every line the rate is the roles' sum and each share their part of it (all
+  three: 10%, split 55 / 20 / 25). People in one role SHARE its rate (two
+  sales personnel 2.75% each), the job order's rule. A figure typed by hand is allowed and said
   ("Changed by hand"). `CommissionShare.role` keeps it. "+ x% left" gives a
   line what is unassigned, to four decimals. The API does not enforce the
   sales rates; `salesRateNote()` says each one that is not the list's (or has

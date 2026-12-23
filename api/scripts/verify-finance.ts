@@ -1714,10 +1714,10 @@ async function main() {
   check('three people in one role share its rate, to the centavo', crew.shares.map((x) => x.share).join() === '2100,700,233.34,233.33,233.33' && money(crew.grossCommission, 3_500), JSON.stringify(crew.shares));
   const custom = jobCommissionFigures(100_000, [{ ...jobLine('SERVICE_SUPPORT'), customRatePct: 0.007 }, jobLine('SERVICE_SUPPORT'), { ...jobLine('SERVICE_ENGINEER'), customRatePct: 0.04 }]);
   check('a custom rate is paid as typed, and the others in that role share what it leaves', custom.shares.map((x) => x.share).join() === '490,210,2800' && money(custom.grossCommission, 3_500) && custom.ratePct === 0.05, JSON.stringify(custom));
-  const notes = (fn: typeof salesRateNote) => [fn('SALES', 0.1, 0.55), fn('SALES', 0.075, 0.733333), fn('MANAGER', 0.1, 0.3), fn(null, 0.1, 0.4)];
+  const notes = (fn: typeof salesRateNote) => [fn('SALES', 0.1, 0.55), fn('SALES', 0.075, 0.733333), fn('MANAGER', 0.1, 0.3), fn(null, 0.1, 0.4), fn('SALES', 0.055, 0.5, 2), fn('SALES', 0.11, 0.5, 2)];
   check(
-    'a sales rate off the list is said against it, one with no role too; the list rate says nothing, however its share rounds',
-    JSON.stringify(notes(salesRateNote)) === JSON.stringify([null, null, 'custom rate 3% (Sales manager, list 2%)', '4%, no listed role']) && JSON.stringify(notes(salesRateNote)) === JSON.stringify(notes(webSalesRateNote)),
+    'a sales rate off the list is said against it, one with no role too; the list rate says nothing, however its share rounds, nor do two people sharing it',
+    JSON.stringify(notes(salesRateNote)) === JSON.stringify([null, null, 'custom rate 3% (Sales manager, list 2%)', '4%, no listed role', null, 'custom rate 5.5% (Sales personnel, list 5.5% shared by 2)']) && JSON.stringify(notes(salesRateNote)) === JSON.stringify(notes(webSalesRateNote)),
     JSON.stringify(notes(salesRateNote)),
   );
   let jobMirror = JSON.stringify([JOB_ROLE_RATES, SALES_ROLE_RATES]) === JSON.stringify([WEB_JOB_ROLE_RATES, WEB_SALES_ROLE_RATES]);

@@ -347,7 +347,7 @@ const pct6 = (n: number) => Math.round(n * 10000) / 1_000_000;
 /**
  * The fixed rates of the margin (after EWT) each sales role is paid — the
  * owner's list of 2026-12-14. A request whose people all carry a role is the
- * sum of their rates, each share their rate over that sum.
+ * sum of the roles' rates, people in one role sharing its rate.
  */
 const percentOf = (k: SalesRole) => ({ label: SALES_ROLE_RATES[k].label, rate: Math.round(SALES_ROLE_RATES[k].rate * 10_000) / 100 });
 const ROLE_RATES = { SALES: percentOf('SALES'), MANAGER: percentOf('MANAGER'), ADMIN: percentOf('ADMIN') };
@@ -355,7 +355,8 @@ type RoleKey = SalesRole;
 
 function applyRoles(ls: ShareLine[]): { rate: number; lines: ShareLine[] } | null {
   if (!ls.length || !ls.every((l) => l.role && l.role in ROLE_RATES)) return null;
-  const rates = ls.map((l) => ROLE_RATES[l.role as RoleKey].rate);
+  // People in one role share its rate (the owner's call), as on a job order.
+  const rates = ls.map((l) => ROLE_RATES[l.role as RoleKey].rate / ls.filter((x) => x.role === l.role).length);
   const total = rates.reduce((a, b) => a + b, 0);
   return { rate: Math.round(total * 10000) / 10000, lines: ls.map((l, i) => ({ ...l, sharePct: Math.round((rates[i] / total) * 1_000_000) / 10_000 })) };
 }
@@ -556,7 +557,7 @@ function SalesCommissionEditor({ basisSwitch }: { basisSwitch: React.ReactNode }
   }
 
   const customNotes = lines
-    .map((l, i) => ({ name: l.name, note: salesRateNote(l.role, pct6(rate), fitted[i]) }))
+    .map((l, i) => ({ name: l.name, note: salesRateNote(l.role, pct6(rate), fitted[i], lines.filter((x) => x.role === l.role).length) }))
     .filter((x) => x.note)
     .map((x) => `${x.name} ${x.note}`);
 

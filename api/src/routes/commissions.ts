@@ -110,7 +110,7 @@ type RequestRow = Prisma.CommissionRequestGetPayload<{ include: typeof requestIn
 
 /** How a beneficiary's rate departs from the list, in words — on the record, the paper and to the approvers. */
 function rateNote(row: RequestRow, s: RequestRow['shares'][number]): string | null {
-  if (row.basis === 'SALES_ORDER') return salesRateNote(s.role, num(row.ratePct), num(s.sharePct));
+  if (row.basis === 'SALES_ORDER') return salesRateNote(s.role, num(row.ratePct), num(s.sharePct), row.shares.filter((x) => x.role === s.role).length);
   if (s.customRatePct == null || !s.role) return null;
   const listed = JOB_ROLE_RATES[s.role as JobRole];
   return `custom rate ${ratePctText(num(s.customRatePct))} (${listed.label}, list ${ratePctText(listed.rate)})`;

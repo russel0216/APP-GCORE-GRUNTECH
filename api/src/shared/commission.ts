@@ -142,14 +142,16 @@ export const ratePctText = (fraction: number): string => `${Math.round(fraction 
 /**
  * What the approvers are told of a sales beneficiary's rate — the whole rate ×
  * their share — when it is not the list's: a custom one against the role's, or
- * one with no role behind it. Null where it is the list rate (within what a
- * share rounded to the millionth can move it).
+ * one with no role behind it. People in one role SHARE its rate, as on a job
+ * order (`inRole`, how many hold it). Null where it is the list rate (within
+ * what a share rounded to the millionth can move it).
  */
-export function salesRateNote(role: string | null | undefined, ratePct: number, sharePct: number): string | null {
+export function salesRateNote(role: string | null | undefined, ratePct: number, sharePct: number, inRole = 1): string | null {
   const rate = ratePct * sharePct;
   const listed = role && role in SALES_ROLE_RATES ? SALES_ROLE_RATES[role as SalesRole] : null;
   if (!listed) return `${ratePctText(rate)}, no listed role`;
-  return Math.abs(rate - listed.rate) > 0.00001 ? `custom rate ${ratePctText(rate)} (${listed.label}, list ${ratePctText(listed.rate)})` : null;
+  const shared = inRole > 1 ? ` shared by ${inRole}` : '';
+  return Math.abs(rate - listed.rate / Math.max(1, inRole)) > 0.00002 ? `custom rate ${ratePctText(rate)} (${listed.label}, list ${ratePctText(listed.rate)}${shared})` : null;
 }
 
 export interface JobCommissionFigures {
