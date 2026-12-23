@@ -1712,12 +1712,14 @@ async function main() {
   );
   const crew = jobCommissionFigures(100_000, ['SERVICE_ENGINEER', 'SERVICE_LEAD', 'SERVICE_SUPPORT', 'SERVICE_SUPPORT', 'SERVICE_SUPPORT'].map((r) => jobLine(r as JobRole)));
   check('three people in one role share its rate, to the centavo', crew.shares.map((x) => x.share).join() === '2100,700,233.34,233.33,233.33' && money(crew.grossCommission, 3_500), JSON.stringify(crew.shares));
+  const custom = jobCommissionFigures(100_000, [{ ...jobLine('SERVICE_SUPPORT'), customRatePct: 0.007 }, jobLine('SERVICE_SUPPORT'), { ...jobLine('SERVICE_ENGINEER'), customRatePct: 0.04 }]);
+  check('a custom rate is paid as typed, and the others in that role share what it leaves', custom.shares.map((x) => x.share).join() === '490,210,2800' && money(custom.grossCommission, 3_500) && custom.ratePct === 0.05, JSON.stringify(custom));
   let jobMirror = JSON.stringify([JOB_ROLE_RATES, SALES_ROLE_RATES]) === JSON.stringify([WEB_JOB_ROLE_RATES, WEB_SALES_ROLE_RATES]);
   let jobAddsUp = true;
   const jobRoles = Object.keys(JOB_ROLE_RATES) as JobRole[];
   for (let i = 0; i < 300; i++) {
     const cost = Math.round(Math.random() * 5_000_000_00) / 100;
-    const people = Array.from({ length: 1 + Math.floor(Math.random() * 8) }, () => ({ role: jobRoles[Math.floor(Math.random() * jobRoles.length)], taxPct: 0.1, caDeduction: 0 }));
+    const people = Array.from({ length: 1 + Math.floor(Math.random() * 8) }, () => ({ role: jobRoles[Math.floor(Math.random() * jobRoles.length)], taxPct: 0.1, caDeduction: 0, customRatePct: Math.random() < 0.3 ? Math.round(Math.random() * 50_000) / 1e6 : null }));
     const a = jobCommissionFigures(cost, people);
     if (JSON.stringify(a) !== JSON.stringify(webJobCommissionFigures(cost, people))) jobMirror = false;
     if (Math.round(a.shares.reduce((t, x) => t + Math.round(x.share * 100), 0)) !== Math.round(a.grossCommission * 100)) jobAddsUp = false;
@@ -6334,7 +6336,16 @@ async function main() {
         `${made.status} ${made.body.error ?? ''} ${got} ${again.status}`,
       );
       const id = String(made.body.id);
+      const changed = await cmAs('PUT', `/commissions/${id}`, { jobOrderId: jo.id, shares: [lines[0], { ...lines[1], customRatePct: 0.007 }, lines[2]] });
+      const tooMuch = await cmAs('PUT', `/commissions/${id}`, { jobOrderId: jo.id, shares: [{ ...lines[0], customRatePct: 0.9 }, { ...lines[1], customRatePct: 0.9 }] });
+      const changedGot = ((changed.body.shares ?? []) as { share: number }[]).map((x) => x.share).join();
       const sent = await cmAs('POST', `/commissions/${id}/submit`);
+      const told = await prisma.approvalRequest.findFirst({ where: { documentType: 'commission', documentId: id }, select: { subject: true } });
+      check(
+        'a rate may be customized on the draft and the approvers are told; more than 100% in all is refused',
+        changed.status === 200 && changedGot === '2100,490,210' && tooMuch.status === 400 && /CUSTOM RATES: ZZ CM Support One 0\.7% \(Service Support, list 1%\)/.test(told?.subject ?? ''),
+        `${changed.status} ${changed.body.error ?? ''} ${changedGot} ${tooMuch.status} ${told?.subject}`,
+      );
       const reqRow = await prisma.approvalRequest.findFirst({ where: { documentType: 'commission', documentId: id, status: 'PENDING' } });
       if (reqRow) await settle(reqRow.id);
       const paidJob = await fin('POST', `/commissions/${id}/pay`, { method: 'BANK_TRANSFER' });

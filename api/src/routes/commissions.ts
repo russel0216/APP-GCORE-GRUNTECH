@@ -110,6 +110,7 @@ type RequestRow = Prisma.CommissionRequestGetPayload<{ include: typeof requestIn
 
 /** The number of what a request is on — its sales order or its job order. */
 const onNumber = (r: { salesOrder: { number: string } | null; jobOrder: { number: string } | null }) => r.salesOrder?.number ?? r.jobOrder?.number ?? '';
+const ratePctText = (v: number) => `${Math.round(v * 1e6) / 1e4}%`;
 const roleLabel = (role: string | null) => (role && role in JOB_ROLE_RATES ? JOB_ROLE_RATES[role as JobRole].label : null);
 
 // ── The sales order behind it ────────────────────────────────────────────────
@@ -470,6 +471,7 @@ async function present(me: ResolvedUser, row: RequestRow) {
       position: s.position,
       role: s.role,
       roleLabel: roleLabel(s.role),
+      customRatePct: s.customRatePct == null ? null : num(s.customRatePct),
       sharePct: num(s.sharePct),
       share: num(s.share),
       taxPct: num(s.taxPct),
@@ -1150,6 +1152,8 @@ const jobSheetSchema = z.object({
       z.object({
         userId: z.string().min(1, 'Who is it for?'),
         role: z.enum(Object.keys(JOB_ROLE_RATES) as [JobRole, ...JobRole[]], { errorMap: () => ({ message: 'Choose what each person did on the job' }) }),
+        /** A fraction of the pool, in place of the role's rate; null follows the list. */
+        customRatePct: z.number().min(0).max(1, 'A rate is at most 100%').optional().nullable(),
         taxPct: z.number().min(0).max(1).default(0.1),
         caDeduction: z.number().min(0).default(0),
         cashAdvanceId: z.string().optional().nullable(),
@@ -1164,7 +1168,7 @@ const jobSheetSchema = z.object({
  * with a cost; every person a login in a role of that order's team (the same
  * person may hold two, each paid once); each deduction within what is free on
  * the advance, two lines of one person counted together. The rates are the
- * list's — never sent. Returns the figures to store.
+ * list's unless a line sends a custom one, which the approvers are told. Returns the figures to store.
  */
 async function checkJobSheet(body: z.infer<typeof jobSheetSchema>, exceptRequestId?: string) {
   const src = await jobOrderSource(body.jobOrderId);
@@ -1192,6 +1196,8 @@ async function checkJobSheet(body: z.infer<typeof jobSheetSchema>, exceptRequest
     return { ...s, user, cashAdvanceId };
   });
   const figures = jobCommissionFigures(src.cost, shares);
+  if (!(figures.grossCommission > 0)) throw badRequest('Nobody is paid anything — check the rates');
+  if (figures.ratePct > 1) throw badRequest('The rates add up to more than 100%');
   figures.shares.forEach((f, i) => {
     if (f.net < -0.004) throw badRequest(`${shares[i].user.name}'s deductions are more than their share`);
   });
@@ -1201,6 +1207,8 @@ async function checkJobSheet(body: z.infer<typeof jobSheetSchema>, exceptRequest
     figures,
     /** People paid who are not named on the job order in that role — said to the approvers. */
     unnamed: shares.filter((s) => !src.people.some((p) => p.id === s.userId && p.role === s.role)).map((s) => s.user.name),
+    /** The rates typed by hand — said to the approvers. */
+    custom: shares.filter((s) => s.customRatePct != null).map((s) => `${s.user.name} ${ratePctText(s.customRatePct!)} (${JOB_ROLE_RATES[s.role].label}, list ${ratePctText(JOB_ROLE_RATES[s.role].rate)})`),
     header: {
       basis: 'JOB_ORDER' as const,
       jobOrderId: src.jo.id,
@@ -1221,6 +1229,7 @@ async function checkJobSheet(body: z.infer<typeof jobSheetSchema>, exceptRequest
       userId: s.userId,
       position: s.user.position,
       role: s.role as string,
+      customRatePct: s.customRatePct == null ? null : D(s.customRatePct),
       sharePct: D(figures.shares[i].sharePct),
       share: D(figures.shares[i].share),
       taxPct: D(s.taxPct),
@@ -1330,7 +1339,7 @@ commissionRoutes.post(
         {
           jobOrderId: row.jobOrderId,
           notes: row.notes,
-          shares: row.shares.map((s) => ({ userId: s.userId, role: s.role as JobRole, taxPct: num(s.taxPct), caDeduction: num(s.caDeduction), cashAdvanceId: s.cashAdvanceId })),
+          shares: row.shares.map((s) => ({ userId: s.userId, role: s.role as JobRole, customRatePct: s.customRatePct == null ? null : num(s.customRatePct), taxPct: num(s.taxPct), caDeduction: num(s.caDeduction), cashAdvanceId: s.cashAdvanceId })),
         },
         row.id,
       );
@@ -1338,7 +1347,7 @@ commissionRoutes.post(
       if (Math.abs(job.figures.grossCommission - num(row.grossCommission)) > 0.004) {
         throw badRequest(`${job.src.jo.number}'s amount has changed since this was saved — open Modify and save it again`);
       }
-      subject = `${row.customer.name} — ${job.src.service ? 'service' : 'project'} team commission on ${job.src.jo.number}${job.unnamed.length ? ` — NOT named on the job order: ${job.unnamed.join(', ')}` : ''}`;
+      subject = `${row.customer.name} — ${job.src.service ? 'service' : 'project'} team commission on ${job.src.jo.number}${job.unnamed.length ? ` — NOT named on the job order: ${job.unnamed.join(', ')}` : ''}${job.custom.length ? ` — CUSTOM RATES: ${job.custom.join('; ')}` : ''}`;
     } else {
       const so = row.salesOrder!;
       subject = `${row.customer.name} — commission on ${so.number}${row.shares.some((s) => s.userId === so.ownerId) ? '' : ` — NOT for its salesperson ${so.owner.name}`}`;
@@ -1608,7 +1617,7 @@ commissionRoutes.get(
               { label: 'Completed', value: jo.completedAt ? formatDate(jo.completedAt) : '' },
             ],
           },
-          { kind: 'text', title: 'How it is worked out', body: `${pctText(JOB_COMMISSION_POOL)} of the job order cost (${formatAmount(num(row.jobOrderCost))}) = ${formatAmount(num(row.margin))}. Each role is paid its fixed rate of that; people in the same role share its rate. Total net commission = commission share − tax deduction − cash advance.` },
+          { kind: 'text', title: 'How it is worked out', body: `${pctText(JOB_COMMISSION_POOL)} of the job order cost (${formatAmount(num(row.jobOrderCost))}) = ${formatAmount(num(row.margin))}. Each role is paid its listed rate of that, shared by the people in it, unless a custom rate is shown. Total net commission = commission share − tax deduction − cash advance.` },
         ]
       : [
       {
@@ -1647,7 +1656,7 @@ commissionRoutes.get(
         head: ['Beneficiary', 'Share %', `Comm. share (${currency})`, `Tax deduction (${currency})`, `CA deduction (${currency})`, `Total net (${currency})`],
         rows: [
           ...row.shares.map((s) => [
-            { title: s.user.name, body: [roleLabel(s.role) ?? s.position, s.cashAdvance ? `CA ${s.cashAdvance.number}` : null].filter(Boolean).join(' · ') },
+            { title: s.user.name, body: [roleLabel(s.role) ?? s.position, s.customRatePct != null ? `custom rate ${ratePctText(num(s.customRatePct))}` : null, s.cashAdvance ? `CA ${s.cashAdvance.number}` : null].filter(Boolean).join(' · ') },
             `${(num(s.sharePct) * 100).toFixed(2)}%`,
             formatAmount(num(s.share)),
             `${formatAmount(num(s.tax))} (${(num(s.taxPct) * 100).toFixed(0)}%)`,

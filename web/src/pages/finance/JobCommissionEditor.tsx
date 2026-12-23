@@ -14,8 +14,9 @@ import type { CommissionDetail } from './Commissions';
 /**
  * The service and project teams' commission (2026-12-23, the owner's rate
  * list): raised on a finished job order, each role paid its fixed rate of 70%
- * of the job order's cost, people in one role sharing its rate. Nobody types a
- * rate or a share: the form picks the job order and says who did what. The
+ * of the job order's cost, people in one role sharing its rate. A person's rate
+ * may be typed over (a custom rate, said to the approvers); the others in the
+ * role share what it leaves. The
  * arithmetic is `lib/commission.ts`, the API's own copy.
  */
 
@@ -38,12 +39,15 @@ interface Line {
   userId: string;
   name: string;
   role: JobRole | '';
+  /** Percent of the pool typed by hand; null follows the role's rate. */
+  customRate: number | null;
   taxPct: number;
   caDeduction: number;
   cashAdvanceId: string | null;
 }
 
 const pct = (fraction: number) => `${Math.round(fraction * 1_000_000) / 10_000}%`;
+const fractionOf = (percent: number | null) => (percent == null ? null : Math.round(percent * 10_000) / 1_000_000);
 const rolesOf = (category: string) => (Object.keys(JOB_ROLE_RATES) as JobRole[]).filter((k) => JOB_ROLE_RATES[k].team === category);
 
 export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.ReactNode }) {
@@ -82,6 +86,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
             userId: s.user.id,
             name: s.user.name,
             role: (s.role ?? '') as JobRole | '',
+            customRate: s.customRatePct == null ? null : Math.round(s.customRatePct * 1_000_000) / 10_000,
             taxPct: Math.round(s.taxPct * 10_000) / 100,
             caDeduction: s.caDeduction,
             cashAdvanceId: s.cashAdvance?.id ?? null,
@@ -101,7 +106,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
         if (!live) return;
         setSource(s);
         // A new request starts with everyone named on the job order, in the role they did.
-        setLines((cur) => cur ?? s.people.map((p) => ({ userId: p.id, name: p.name, role: p.role, taxPct: 10, caDeduction: 0, cashAdvanceId: null })));
+        setLines((cur) => cur ?? s.people.map((p) => ({ userId: p.id, name: p.name, role: p.role, customRate: null, taxPct: 10, caDeduction: 0, cashAdvanceId: null })));
       })
       .catch((e) => live && setError(e));
     return () => {
@@ -112,7 +117,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
   const rows = lines ?? [];
   const complete = rows.length > 0 && rows.every((l) => l.role);
   const figures = useMemo(
-    () => (source && complete ? jobCommissionFigures(source.cost, rows.map((l) => ({ role: l.role as JobRole, taxPct: l.taxPct / 100, caDeduction: l.caDeduction }))) : null),
+    () => (source && complete ? jobCommissionFigures(source.cost, rows.map((l) => ({ role: l.role as JobRole, customRatePct: fractionOf(l.customRate), taxPct: l.taxPct / 100, caDeduction: l.caDeduction }))) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [source, lines],
   );
@@ -149,6 +154,9 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
     if (rows.some((x, j) => j < i && x.userId === l.userId && x.role === l.role)) problems.push(`${l.name} is named twice in the same role`);
     if (figures && figures.shares[i]?.net < -0.004) problems.push(`${l.name}'s deductions are more than their share`);
   });
+  if (figures && !(figures.grossCommission > 0)) problems.push('nobody is paid anything — check the rates');
+  if (figures && figures.ratePct > 1) problems.push('the rates add up to more than 100%');
+  const custom = rows.filter((l) => l.customRate != null);
   const unnamed = source ? rows.filter((l) => l.role && !source.people.some((p) => p.id === l.userId && p.role === l.role)) : [];
 
   async function save(andSubmit: boolean) {
@@ -163,6 +171,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
         shares: rows.map((l) => ({
           userId: l.userId,
           role: l.role,
+          customRatePct: fractionOf(l.customRate),
           taxPct: Math.round(l.taxPct * 10_000) / 1_000_000,
           caDeduction: l.caDeduction,
           cashAdvanceId: l.caDeduction > 0 ? (l.cashAdvanceId ?? source?.advances[l.userId]?.[0]?.id ?? null) : null,
@@ -211,7 +220,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
         <div className="qe-head">
           <div>
             <h1 className="qe-heading">{existing ? `Modify commission request ${existing.number}` : 'New commission request'}</h1>
-            <p className="muted qe-lead">Service and project teams. Each role is paid its fixed rate of {pct(JOB_COMMISSION_POOL)} of the job order cost.</p>
+            <p className="muted qe-lead">Service and project teams. Each role is paid its listed rate of {pct(JOB_COMMISSION_POOL)} of the job order cost.</p>
           </div>
           <div className="row qe-actions">{actions}</div>
         </div>
@@ -219,6 +228,9 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
         {source?.problem && <div className="alert warn">{source.problem}</div>}
         {unnamed.length > 0 && (
           <div className="alert warn">Not named on {source!.jobOrder.number} in that role: {[...new Set(unnamed.map((l) => l.name))].join(', ')}. The approvers are told so.</div>
+        )}
+        {custom.length > 0 && (
+          <div className="alert warn">Custom rate for {custom.map((l) => l.name).join(', ')}. The approvers are told so.</div>
         )}
         <div className="qe-rows">
           {!existing && basisSwitch}
@@ -286,7 +298,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
       {source && (
         <section className="card">
           <h2 className="card-title">Who did the work</h2>
-          <p className="muted">People in the same role share its rate. A role with nobody in it is not paid.</p>
+          <p className="muted">People in the same role share its rate. A role with nobody in it is not paid. Type over a rate to customize it; the others in that role share what is left.</p>
           <div className="table-wrap">
             <table className="data">
               <thead>
@@ -313,7 +325,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
                         <b>{l.name}</b>
                       </td>
                       <td>
-                        <select value={l.role} onChange={(e) => setLine(i, { role: e.target.value as JobRole })} aria-label={`${l.name} role`}>
+                        <select value={l.role} onChange={(e) => setLine(i, { role: e.target.value as JobRole, customRate: null })} aria-label={`${l.name} role`}>
                           <option value="">— choose —</option>
                           {rolesOf(source.jobOrder.category).map((k) => (
                             <option key={k} value={k}>
@@ -322,7 +334,27 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
                           ))}
                         </select>
                       </td>
-                      <td className="num">{f ? pct(f.ratePct) : '—'}</td>
+                      <td className="num">
+                        {l.role ? (
+                          <>
+                            <NumberInput
+                              kind="percent"
+                              min={0}
+                              max={100}
+                              value={l.customRate ?? (f ? Math.round(f.ratePct * 1_000_000) / 10_000 : 0)}
+                              onChange={(e) => setLine(i, { customRate: e.target.value === '' ? null : Number(e.target.value) })}
+                              aria-label={`${l.name} rate percent`}
+                            />
+                            {l.customRate != null && (
+                              <button type="button" className="btn btn-sm" onClick={() => setLine(i, { customRate: null })}>
+                                Use list rate
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
                       <td className="num">{f ? formatMoney(f.share) : '—'}</td>
                       <td className="num">
                         <NumberInput kind="percent" min={0} max={100} value={l.taxPct} onChange={(e) => setLine(i, { taxPct: Number(e.target.value) })} aria-label={`${l.name} tax percent`} />
@@ -399,7 +431,7 @@ export function JobCommissionEditor({ basisSwitch }: { basisSwitch?: React.React
                 onChange={(userId) => {
                   const p = people.find((x) => x.id === userId);
                   setPick('');
-                  if (p) change([...rows, { userId: p.id, name: p.name, role: '', taxPct: 10, caDeduction: 0, cashAdvanceId: null }]);
+                  if (p) change([...rows, { userId: p.id, name: p.name, role: '', customRate: null, taxPct: 10, caDeduction: 0, cashAdvanceId: null }]);
                 }}
                 people={people}
                 self={me?.user.id}

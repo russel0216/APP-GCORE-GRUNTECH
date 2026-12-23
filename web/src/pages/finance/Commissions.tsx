@@ -309,6 +309,7 @@ export interface CommissionDetail {
     position: string | null;
     role: string | null;
     roleLabel: string | null;
+    customRatePct: number | null;
     sharePct: number;
     share: number;
     taxPct: number;
@@ -1446,6 +1447,7 @@ export function CommissionPage() {
                     <td>
                       <b>{s.user.name}</b>
                       <div className="faint">{s.roleLabel ?? s.position ?? '—'}</div>
+                      {s.customRatePct != null && <div className="warn">Custom rate: {Math.round(s.customRatePct * 1_000_000) / 10_000}%</div>}
                     </td>
                     <td className="num">{round2(s.sharePct * 100)}%</td>
                     <td className="num">{formatMoney(s.share)}</td>

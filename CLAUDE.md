@@ -10973,8 +10973,13 @@ equal by verify-finance).
   holds the pool): the same route, payout, CA deduction, register and paper.
   `jobCommissionFigures()`: a rate belongs to the ROLE, so people in one role
   SHARE it, odd centavos to the first named (each team's list adds up to 5%);
-  an empty role is not paid. The server takes who and which role, never a rate
-  or a share. One person may hold two roles, a line each.
+  an empty role is not paid. **A person's rate may be CUSTOMIZED** (the
+  owner's call: "sometimes they want it customized"):
+  `CommissionShare.customRatePct`, a rate of the pool typed over the role's;
+  the others in that role share what it leaves, "Use list rate" puts it back,
+  the rates may not pass 100% in all, and the approvers' subject, the record
+  and the paper say who and against which list rate. With none sent the list
+  decides. One person may hold two roles, a line each.
 - **When and on what** (`jobOrderSource()` in routes/commissions.ts): a job
   order DONE — COMPLETED, or a project work order whose project is COMPLETED or
   TURNED_OVER — at its Amount before VAT, else its issued invoice's gross. One
@@ -10992,4 +10997,4 @@ equal by verify-finance).
 - The form is `JobCommissionEditor.tsx` ("Commission on: A job order",
   `/g-fin/commissions/new?basis=job` or `?jobOrder=`); the Commissions card
   sits on a finished job order's page; the register filters `?basis=`.
-- verify-finance pins it (532), verify-aftermarket the crew (308).
+- verify-finance pins it (534), verify-aftermarket the crew (308).

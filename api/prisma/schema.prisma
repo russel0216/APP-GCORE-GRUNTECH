@@ -6494,6 +6494,8 @@ model CommissionShare {
   position  String?
   /// The role whose fixed rate they are paid (shared/commission.ts); null when typed by hand.
   role      String?
+  /// JOB_ORDER only: a rate of the pool typed by hand in place of the role's (a fraction).
+  customRatePct Decimal? @db.Decimal(9, 6)
 
   sharePct      Decimal      @default(1) @db.Decimal(9, 6)
   share         Decimal      @default(0) @db.Decimal(18, 2)

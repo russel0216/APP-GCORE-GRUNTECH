@@ -113,7 +113,10 @@ export function commissionFigures(input: CommissionInput): CommissionFigures {
 /**
  * A job order's commission: each role's fixed rate of 70% OF THE JOB ORDER'S
  * COST. A rate belongs to the ROLE — each team's list adds up to 5% — so two
- * people in one role share its rate equally, to the centavo.
+ * people in one role share its rate equally, to the centavo. A person may be
+ * given a CUSTOM rate instead (the owner's call: "sometimes they want it
+ * customized"): the others in the role then share what it leaves of the
+ * role's rate, and never less than nothing.
  */
 export const JOB_COMMISSION_POOL = 0.7;
 
@@ -138,7 +141,7 @@ export type SalesRole = keyof typeof SALES_ROLE_RATES;
 export interface JobCommissionFigures {
   /** 70% of the job order's cost. */
   pool: number;
-  /** The rates of the roles filled, added up — a fraction. */
+  /** Everybody's rates added up — a fraction. */
   ratePct: number;
   grossCommission: number;
   /** `ratePct`: this person's part of their role's rate; `sharePct`: of the whole commission. */
@@ -148,30 +151,44 @@ export interface JobCommissionFigures {
   totalNet: number;
 }
 
-export function jobCommissionFigures(cost: number, lines: { role: JobRole; taxPct: number; caDeduction: number }[]): JobCommissionFigures {
+export function jobCommissionFigures(cost: number, lines: { role: JobRole; taxPct: number; caDeduction: number; customRatePct?: number | null }[]): JobCommissionFigures {
   const pool = mulRate(toCents(Math.max(0, cost)), toMicro(JOB_COMMISSION_POOL));
   const roles = [...new Set(lines.map((l) => l.role))];
-  const split = new Map<JobRole, { each: bigint; left: bigint; people: number }>();
+  const split = new Map<JobRole, { each: bigint; left: bigint; rate: number }>();
   let gross = 0n;
   for (const role of roles) {
-    const people = lines.filter((l) => l.role === role).length;
-    const amount = mulRate(pool, toMicro(JOB_ROLE_RATES[role].rate));
+    const custom = lines.filter((l) => l.role === role && l.customRatePct != null);
+    const people = lines.filter((l) => l.role === role).length - custom.length;
+    const taken = custom.reduce((a, l) => a + mulRate(pool, toMicro(l.customRatePct!)), 0n);
+    gross += taken;
+    if (!people) continue;
+    const open = mulRate(pool, toMicro(JOB_ROLE_RATES[role].rate)) - taken;
+    const amount = open > 0n ? open : 0n;
     gross += amount;
     // The odd centavos go one each to the first people named in the role.
-    split.set(role, { each: amount / BigInt(people), left: amount % BigInt(people), people });
+    const rate = Math.max(0, JOB_ROLE_RATES[role].rate - custom.reduce((a, l) => a + l.customRatePct!, 0)) / people;
+    split.set(role, { each: amount / BigInt(people), left: amount % BigInt(people), rate });
   }
   let tax = 0n;
   let ca = 0n;
   const shares = lines.map((l) => {
-    const s = split.get(l.role)!;
-    const share = s.each + (s.left > 0n ? 1n : 0n);
-    if (s.left > 0n) s.left -= 1n;
+    const s = split.get(l.role);
+    let share: bigint;
+    let ratePct: number;
+    if (l.customRatePct != null || !s) {
+      ratePct = l.customRatePct ?? 0;
+      share = mulRate(pool, toMicro(ratePct));
+    } else {
+      ratePct = s.rate;
+      share = s.each + (s.left > 0n ? 1n : 0n);
+      if (s.left > 0n) s.left -= 1n;
+    }
     const t = mulRate(share, toMicro(l.taxPct));
     const c = toCents(l.caDeduction);
     tax += t;
     ca += c;
     return {
-      ratePct: JOB_ROLE_RATES[l.role].rate / s.people,
+      ratePct,
       sharePct: gross > 0n ? Math.round((Number(share) / Number(gross)) * 1e6) / 1e6 : 0,
       share: pesos(share),
       tax: pesos(t),
@@ -181,7 +198,7 @@ export function jobCommissionFigures(cost: number, lines: { role: JobRole; taxPc
   });
   return {
     pool: pesos(pool),
-    ratePct: Math.round(roles.reduce((a, r) => a + JOB_ROLE_RATES[r].rate, 0) * 1e6) / 1e6,
+    ratePct: Math.round(shares.reduce((a, x) => a + x.ratePct, 0) * 1e6) / 1e6,
     grossCommission: pesos(gross),
     shares,
     totalTax: pesos(tax),
