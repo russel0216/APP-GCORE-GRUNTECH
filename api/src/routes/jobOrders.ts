@@ -7,6 +7,7 @@ import { deleteAttachmentsOf } from '../shared/attachments';
 import { authenticate, require_, requireAny, currentUser } from '../auth/middleware';
 import { can, canEditRecord, type ResolvedUser } from '../permissions/resolve';
 import { audit } from '../shared/audit';
+import { refuseWhileCommissioned } from '../shared/jobOrderCommission';
 import { nextNumber } from '../shared/numbering';
 import { notify } from '../shared/notifications';
 import {
@@ -1020,6 +1021,7 @@ jobOrderRoutes.post(
     if (row.status === 'CANCELLED') throw badRequest('This job order is already cancelled');
 
     await prisma.$transaction(async (tx) => {
+      await refuseWhileCommissioned(tx, row.id, row.number);
       // An order raised as a service call before 2026-10-09 may still carry a visit.
       if (row.visit && (row.visit.status === 'SCHEDULED' || row.visit.status === 'CONFIRMED')) {
         await tx.serviceVisit.update({ where: { id: row.visit.id }, data: { status: 'CANCELLED' } });
@@ -1395,6 +1397,7 @@ onApprovalReopened('job_order', {
     if (jo.status !== 'APPROVED') {
       throw badRequest(`${jo.number} is ${statusLabel(jo.status).toLowerCase()} — only an approved job order goes back to draft`);
     }
+    await refuseWhileCommissioned(tx, jo.id, jo.number);
     if (jo.visit) throw badRequest(`${jo.number} scheduled a service visit — cancel the visit first`);
     const invoices = await tx.invoice.count({ where: { jobOrderId: jo.id, status: { not: 'CANCELLED' } } });
     if (invoices) throw badRequest(`${jo.number} has been invoiced — cancel the invoice first`);

@@ -105,3 +105,85 @@ export function commissionFigures(input: CommissionInput): CommissionFigures {
     sharesComplete: sumMicro === MICRO,
   };
 }
+
+// ── The service and project teams (2026-12-23, the owner's rate list) ────────
+
+/**
+ * A job order's commission: each role's fixed rate of 70% OF THE JOB ORDER'S
+ * COST. A rate belongs to the ROLE — each team's list adds up to 5% — so two
+ * people in one role share its rate equally, to the centavo.
+ */
+export const JOB_COMMISSION_POOL = 0.7;
+
+export const JOB_ROLE_RATES = {
+  PROJECT_ENGINEER: { label: 'Project Engineer', rate: 0.02, team: 'PROJECT' },
+  PROJECT_LEAD: { label: 'Project Lead', rate: 0.01, team: 'PROJECT' },
+  PROJECT_SUPPORT: { label: 'Project Support', rate: 0.02, team: 'PROJECT' },
+  SERVICE_ENGINEER: { label: 'Service Engineer', rate: 0.03, team: 'SERVICE' },
+  SERVICE_LEAD: { label: 'Service Lead', rate: 0.01, team: 'SERVICE' },
+  SERVICE_SUPPORT: { label: 'Service Support', rate: 0.01, team: 'SERVICE' },
+} as const;
+export type JobRole = keyof typeof JOB_ROLE_RATES;
+
+/** The sales roles, of the margin after EWT — the form works its rate and shares out from them. */
+export const SALES_ROLE_RATES = {
+  SALES: { label: 'Sales personnel', rate: 0.055 },
+  MANAGER: { label: 'Sales manager', rate: 0.02 },
+  ADMIN: { label: 'Admin', rate: 0.025 },
+} as const;
+export type SalesRole = keyof typeof SALES_ROLE_RATES;
+
+export interface JobCommissionFigures {
+  /** 70% of the job order's cost. */
+  pool: number;
+  /** The rates of the roles filled, added up — a fraction. */
+  ratePct: number;
+  grossCommission: number;
+  /** `ratePct`: this person's part of their role's rate; `sharePct`: of the whole commission. */
+  shares: { ratePct: number; sharePct: number; share: number; tax: number; caDeduction: number; net: number }[];
+  totalTax: number;
+  totalCa: number;
+  totalNet: number;
+}
+
+export function jobCommissionFigures(cost: number, lines: { role: JobRole; taxPct: number; caDeduction: number }[]): JobCommissionFigures {
+  const pool = mulRate(toCents(Math.max(0, cost)), toMicro(JOB_COMMISSION_POOL));
+  const roles = [...new Set(lines.map((l) => l.role))];
+  const split = new Map<JobRole, { each: bigint; left: bigint; people: number }>();
+  let gross = 0n;
+  for (const role of roles) {
+    const people = lines.filter((l) => l.role === role).length;
+    const amount = mulRate(pool, toMicro(JOB_ROLE_RATES[role].rate));
+    gross += amount;
+    // The odd centavos go one each to the first people named in the role.
+    split.set(role, { each: amount / BigInt(people), left: amount % BigInt(people), people });
+  }
+  let tax = 0n;
+  let ca = 0n;
+  const shares = lines.map((l) => {
+    const s = split.get(l.role)!;
+    const share = s.each + (s.left > 0n ? 1n : 0n);
+    if (s.left > 0n) s.left -= 1n;
+    const t = mulRate(share, toMicro(l.taxPct));
+    const c = toCents(l.caDeduction);
+    tax += t;
+    ca += c;
+    return {
+      ratePct: JOB_ROLE_RATES[l.role].rate / s.people,
+      sharePct: gross > 0n ? Math.round((Number(share) / Number(gross)) * 1e6) / 1e6 : 0,
+      share: pesos(share),
+      tax: pesos(t),
+      caDeduction: pesos(c),
+      net: pesos(share - t - c),
+    };
+  });
+  return {
+    pool: pesos(pool),
+    ratePct: Math.round(roles.reduce((a, r) => a + JOB_ROLE_RATES[r].rate, 0) * 1e6) / 1e6,
+    grossCommission: pesos(gross),
+    shares,
+    totalTax: pesos(tax),
+    totalCa: pesos(ca),
+    totalNet: pesos(gross - tax - ca),
+  };
+}

@@ -77,6 +77,10 @@ const include = {
   job: { select: { id: true, number: true, name: true, status: true } },
   requestedBy: person,
   assignedTo: { select: { id: true, name: true, position: true, employee: { select: { industry: { select: { id: true, code: true, name: true } } } } } },
+  // The service lead and support sent with the engineer (2026-12-23) — the
+  // project work order's own columns, read here as the service crew.
+  projectLead: person,
+  support: { select: { user: person } },
   team: { select: { id: true, code: true, name: true } },
   visit: {
     select: {
@@ -119,9 +123,11 @@ function stageOf(row: Row, today: Date, openStep?: string): string {
 }
 
 function present(row: Row, today: Date, openStep?: string) {
-  const { assignedTo, ...rest } = row;
+  const { assignedTo, projectLead, support, ...rest } = row;
   return {
     ...rest,
+    serviceLead: projectLead,
+    support: support.map((s) => s.user),
     stageLabel: stageOf(row, today, openStep),
     neededBy: row.requestedFor,
     amount: num(row.amount),
@@ -136,17 +142,19 @@ function onlyOwn(me: ResolvedUser): boolean {
 }
 
 /** "Mine": raised by, or sent on, the viewer. */
-const peopleWhere = (ids: string[]): Prisma.JobOrderWhereInput => ({ OR: [{ requestedById: { in: ids } }, { assignedToId: { in: ids } }] });
+const peopleWhere = (ids: string[]): Prisma.JobOrderWhereInput => ({
+  OR: [{ requestedById: { in: ids } }, { assignedToId: { in: ids } }, { projectLeadId: { in: ids } }, { support: { some: { userId: { in: ids } } } }],
+});
 
 function onIt(me: ResolvedUser, row: Row): boolean {
-  return row.requestedById === me.id || row.assignedToId === me.id;
+  return row.requestedById === me.id || row.assignedToId === me.id || row.projectLeadId === me.id || row.support.some((s) => s.user.id === me.id);
 }
 
 /** View Team: an order of the viewer's team, or one raised by or sending somebody on it. */
 function onTeam(me: ResolvedUser, row: Row): boolean {
   if (viewScope(me, 'gops', 'service_job_orders') !== 'team') return false;
   if (me.teamId && row.teamId === me.teamId) return true;
-  return [row.requestedById, row.assignedToId].some((id) => !!id && me.teamMemberIds.includes(id));
+  return [row.requestedById, row.assignedToId, row.projectLeadId, ...row.support.map((s) => s.user.id)].some((id) => !!id && me.teamMemberIds.includes(id));
 }
 
 function mayOpen(me: ResolvedUser, row: Row): boolean {
@@ -409,6 +417,8 @@ const schema = z.object({
   urgent: z.boolean().optional(),
   neededBy: z.string().regex(DAY, 'Use a date'),
   assignedToId: z.string().optional().nullable(),
+  serviceLeadId: z.string().optional().nullable(),
+  supportIds: z.array(z.string()).max(50).optional(),
   teamId: z.string().optional().nullable(),
   chargeBasis: z.nativeEnum(ChargeBasis).optional().nullable(),
   customerPoNumber: z.string().trim().max(120).optional().nullable(),
@@ -417,7 +427,7 @@ const schema = z.object({
 });
 
 /** Everything a body names belongs to the order's customer, and the engineer is an active login. */
-async function checkBelongs(customerId: string, body: { assetId?: string | null; contractId?: string | null; siteId?: string | null; contactId?: string | null; assignedToId?: string | null; teamId?: string | null }) {
+async function checkBelongs(customerId: string, body: { assetId?: string | null; contractId?: string | null; siteId?: string | null; contactId?: string | null; assignedToId?: string | null; serviceLeadId?: string | null; supportIds?: string[]; teamId?: string | null }) {
   if (body.teamId) {
     const team = await prisma.industry.findUnique({ where: { id: body.teamId }, select: { isActive: true } });
     if (!team?.isActive) throw badRequest('That team is not offered');
@@ -437,6 +447,10 @@ async function checkBelongs(customerId: string, body: { assetId?: string | null;
   if (body.assignedToId) {
     const found = await prisma.user.count({ where: { id: body.assignedToId, isActive: true } });
     if (!found) throw badRequest('The engineer named is not an active login');
+  }
+  const crew = [...new Set([body.serviceLeadId, ...(body.supportIds ?? [])].filter((x): x is string => !!x))];
+  if (crew.length && (await prisma.user.count({ where: { id: { in: crew }, isActive: true } })) !== crew.length) {
+    throw badRequest('One of the service crew named is not an active login');
   }
   return { asset };
 }
@@ -482,6 +496,8 @@ serviceJobOrderRoutes.post(
           amount: body.amount == null ? null : new Prisma.Decimal(body.amount),
           requestedById: me.id,
           assignedToId: body.assignedToId || null,
+          projectLeadId: body.serviceLeadId || null,
+          support: { create: [...new Set(body.supportIds ?? [])].map((userId) => ({ userId })) },
           teamId,
           notes: body.notes || null,
         },
@@ -558,6 +574,8 @@ serviceJobOrderRoutes.patch(
         requestedFor: neededBy,
         ...cover,
         ...(body.assignedToId !== undefined ? { assignedToId: body.assignedToId || null } : {}),
+        ...(body.serviceLeadId !== undefined ? { projectLeadId: body.serviceLeadId || null } : {}),
+        ...(body.supportIds !== undefined ? { support: { deleteMany: {}, create: [...new Set(body.supportIds)].map((userId) => ({ userId })) } } : {}),
         ...(body.teamId !== undefined ? { teamId: body.teamId || (await teamOf(existing.requestedById))?.id || null } : {}),
         ...(body.customerPoNumber !== undefined ? { customerPoNumber: body.customerPoNumber || null } : {}),
         ...(body.amount !== undefined ? { amount: body.amount == null ? null : new Prisma.Decimal(body.amount) } : {}),
@@ -733,6 +751,8 @@ serviceJobOrderRoutes.get(
           { label: 'Needed by', value: formatDate(row.requestedFor) },
           { label: 'Requested by', value: row.requestedBy.name },
           { label: 'Assigned engineer', value: row.assignedTo?.name ?? 'To be assigned' },
+          { label: 'Service lead', value: row.projectLead?.name ?? '—' },
+          { label: 'Service support', value: row.support.map((s) => s.user.name).join(', ') || '—' },
           { label: 'Covered by', value: `${statusLabel(row.chargeBasis)}${row.contract ? ` — contract ${row.contract.number}` : row.underWarranty ? ' — under warranty' : ''}` },
           { label: 'Customer PO', value: row.customerPoNumber ?? '—' },
           { label: 'Amount (before VAT)', value: row.amount != null ? formatMoney(Number(row.amount), currency) : row.chargeBasis === 'CHARGEABLE' ? 'To be billed on completion' : '—' },

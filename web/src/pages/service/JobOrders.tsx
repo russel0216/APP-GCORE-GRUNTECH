@@ -8,6 +8,7 @@ import { useConfirm } from '../../components/Confirm';
 import { DocumentApproval, DecisionNote } from '../../components/ApprovalStepper';
 import { Attachments } from '../../components/Attachments';
 import { PeoplePicker } from '../../components/PeoplePicker';
+import { CommissionsCard } from '../finance/Commissions';
 import { PersonSelect, toPerson, usePeople } from '../../components/People';
 import { CustomerPicker, type CustomerRef } from '../../components/CustomerPicker';
 import {
@@ -1160,6 +1161,8 @@ export function JobOrderDetail() {
           <dd>{r.support.length ? r.support.map((p) => p.name).join(', ') : <span className="faint">—</span>}</dd>
         </dl>
       </section>
+
+      {(r.status === 'COMPLETED' || (r.status === 'APPROVED' && !!r.job && ['COMPLETED', 'TURNED_OVER'].includes(r.job.status))) && <CommissionsCard jobOrderId={r.id} />}
 
       {r.visit && (
         <section className="card">

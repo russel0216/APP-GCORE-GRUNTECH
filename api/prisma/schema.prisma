@@ -202,10 +202,10 @@ model User {
   examSittingsIssued          ExamSitting[]             @relation("ExamSittingIssuer")
   evaluationRunsCreated       EvaluationRun[]           @relation("EvaluationRunCreator")
   evaluationRunAssignments    EvaluationRunAssignment[] @relation("EvaluationRunEvaluator")
+  payrollRunsCreated          PayrollRun[]              @relation("PayrollRunCreatedBy")
 
   @@index([isActive])
   @@index([supervisorId])
-  payrollRunsCreated PayrollRun[] @relation("PayrollRunCreatedBy")
 }
 
 enum AccountTokenPurpose {
@@ -5906,9 +5906,10 @@ model JobOrder {
   cancelReason String?
   notes        String?
 
-  visit        ServiceVisit?
-  invoice      Invoice?
-  cadJobOrders CadJobOrder[]
+  visit              ServiceVisit?
+  invoice            Invoice?
+  cadJobOrders       CadJobOrder[]
+  commissionRequests CommissionRequest[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -6409,6 +6410,13 @@ enum CommissionStatus {
   CANCELLED
 }
 
+/// What a commission is worked out on (2026-12-23): a sales order's margin, or
+/// 70% of a finished job order's cost (the service and project teams).
+enum CommissionBasis {
+  SALES_ORDER
+  JOB_ORDER
+}
+
 enum CommissionType {
   INDIVIDUAL
   GROUP
@@ -6419,18 +6427,25 @@ model CommissionRequest {
   number String
   status CommissionStatus @default(DRAFT)
 
-  salesOrderId  String
-  salesOrder    SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  basis         CommissionBasis @default(SALES_ORDER)
+  /// Exactly one of the two, by `basis`.
+  salesOrderId  String?
+  salesOrder    SalesOrder?     @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  jobOrderId    String?
+  jobOrder      JobOrder?       @relation(fields: [jobOrderId], references: [id], onDelete: Restrict)
+  /// JOB_ORDER only: the job order's cost when saved; `margin` then holds the
+  /// pool the role rates are taken of (70% of it).
+  jobOrderCost  Decimal?        @db.Decimal(18, 2)
   customerId    String
-  customer      Customer   @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer      Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
   jobId         String?
-  job           Job?       @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  job           Job?            @relation(fields: [jobId], references: [id], onDelete: SetNull)
   requestedById String
-  requestedBy   User       @relation("CommissionRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  requestedBy   User            @relation("CommissionRequester", fields: [requestedById], references: [id], onDelete: Restrict)
   salespersonId String?
-  salesperson   User?      @relation("CommissionSalesperson", fields: [salespersonId], references: [id], onDelete: SetNull)
+  salesperson   User?           @relation("CommissionSalesperson", fields: [salespersonId], references: [id], onDelete: SetNull)
   teamId        String?
-  team          Industry?  @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  team          Industry?       @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   commissionType CommissionType @default(INDIVIDUAL)
   /// The total commission rate, a fraction (0.10 = 10%).
@@ -6465,6 +6480,7 @@ model CommissionRequest {
 
   @@index([number])
   @@index([salesOrderId])
+  @@index([jobOrderId])
   @@index([requestedById])
   @@index([status])
 }
@@ -6476,6 +6492,8 @@ model CommissionShare {
   userId    String
   user      User              @relation("CommissionBeneficiary", fields: [userId], references: [id], onDelete: Restrict)
   position  String?
+  /// The role whose fixed rate they are paid (shared/commission.ts); null when typed by hand.
+  role      String?
 
   sharePct      Decimal      @default(1) @db.Decimal(9, 6)
   share         Decimal      @default(0) @db.Decimal(18, 2)

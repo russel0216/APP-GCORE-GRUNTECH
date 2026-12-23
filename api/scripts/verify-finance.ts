@@ -67,8 +67,8 @@ import '../src/routes/procurement';
 import { settleInvoiceRequest } from '../src/routes/invoiceRequests';
 // Side-effect import: registers the commission approval subscriber (2026-10-16).
 import '../src/routes/commissions';
-import { commissionFigures } from '../src/shared/commission';
-import { commissionFigures as webCommissionFigures } from '../../web/src/lib/commission';
+import { commissionFigures, jobCommissionFigures, JOB_ROLE_RATES, SALES_ROLE_RATES, type JobRole } from '../src/shared/commission';
+import { commissionFigures as webCommissionFigures, jobCommissionFigures as webJobCommissionFigures, JOB_ROLE_RATES as WEB_JOB_ROLE_RATES, SALES_ROLE_RATES as WEB_SALES_ROLE_RATES } from '../../web/src/lib/commission';
 import {
   flat,
   hasLine,
@@ -1701,6 +1701,28 @@ async function main() {
     if (JSON.stringify(commissionFigures(input)) !== JSON.stringify(webCommissionFigures(input))) mirrorSame = false;
   }
   check('the web copy (lib/commission.ts) gives the same figures on 300 random requests', mirrorSame);
+
+  // The service and project teams (2026-12-23): fixed rates of 70% of the job order's cost.
+  const jobLine = (role: JobRole) => ({ role, taxPct: 0.1, caDeduction: 0 });
+  const project = jobCommissionFigures(100_000, ['PROJECT_ENGINEER', 'PROJECT_LEAD', 'PROJECT_SUPPORT'].map((r) => jobLine(r as JobRole)));
+  check(
+    'a ₱100,000 job order: 70% is ₱70,000 — Project Engineer ₱1,400, Lead ₱700, Support ₱1,400',
+    money(project.pool, 70_000) && project.shares.map((x) => x.share).join() === '1400,700,1400' && money(project.grossCommission, 3_500) && money(project.totalNet, 3_150),
+    JSON.stringify(project),
+  );
+  const crew = jobCommissionFigures(100_000, ['SERVICE_ENGINEER', 'SERVICE_LEAD', 'SERVICE_SUPPORT', 'SERVICE_SUPPORT', 'SERVICE_SUPPORT'].map((r) => jobLine(r as JobRole)));
+  check('three people in one role share its rate, to the centavo', crew.shares.map((x) => x.share).join() === '2100,700,233.34,233.33,233.33' && money(crew.grossCommission, 3_500), JSON.stringify(crew.shares));
+  let jobMirror = JSON.stringify([JOB_ROLE_RATES, SALES_ROLE_RATES]) === JSON.stringify([WEB_JOB_ROLE_RATES, WEB_SALES_ROLE_RATES]);
+  let jobAddsUp = true;
+  const jobRoles = Object.keys(JOB_ROLE_RATES) as JobRole[];
+  for (let i = 0; i < 300; i++) {
+    const cost = Math.round(Math.random() * 5_000_000_00) / 100;
+    const people = Array.from({ length: 1 + Math.floor(Math.random() * 8) }, () => ({ role: jobRoles[Math.floor(Math.random() * jobRoles.length)], taxPct: 0.1, caDeduction: 0 }));
+    const a = jobCommissionFigures(cost, people);
+    if (JSON.stringify(a) !== JSON.stringify(webJobCommissionFigures(cost, people))) jobMirror = false;
+    if (Math.round(a.shares.reduce((t, x) => t + Math.round(x.share * 100), 0)) !== Math.round(a.grossCommission * 100)) jobAddsUp = false;
+  }
+  check('its web copy has the same rates and figures, and the shares always add up to the gross', jobMirror && jobAddsUp, `${jobMirror} ${jobAddsUp}`);
 
   console.log('\nRoute guards (over HTTP)');
 
@@ -6262,6 +6284,72 @@ async function main() {
         cmPaper.status === 200 && !!cmPaper.bytes && cmRep.status === 200,
       `${cmList.status} ${JSON.stringify(cmList.body.summary)} ${cmPaper.status} ${cmRep.status}`,
     );
+
+    // ══ The service and project teams' commission (2026-12-23) ════════════
+    console.log('\nCommission on a job order — done first, fixed role rates of 70% of its cost, the same route and payout');
+    {
+      const s1 = await makeUser('ZZ CM Support One', 'cmsupport1@verifyf.local', []);
+      const s2 = await makeUser('ZZ CM Support Two', 'cmsupport2@verifyf.local', []);
+      const order = (suffix: string, category: 'SERVICE' | 'PROJECT', status: 'APPROVED' | 'COMPLETED', amount: number | null) =>
+        prisma.jobOrder.create({
+          data: {
+            number: `${TAG}-JO-${suffix}`, category, status, customerId: customer.id, title: `${TAG} CREW`, description: 'crew commission', requestedFor: dayKey(new Date()),
+            amount: amount == null ? null : D(amount), requestedById: cmSeller.id, completedAt: status === 'COMPLETED' ? dayKey(new Date()) : null,
+            ...(category === 'SERVICE' ? { assignedToId: engineer.id } : { projectEngineerId: engineer.id }),
+            support: { create: [{ userId: s1.id }, { userId: s2.id }] },
+          },
+        });
+      const jo = await order('CM1', 'SERVICE', 'COMPLETED', 100_000);
+      const notDone = await order('CM2', 'SERVICE', 'APPROVED', 100_000);
+      const noAmount = await order('CM3', 'SERVICE', 'COMPLETED', null);
+      const src = await cmAs('GET', `/commissions/job-source?jobOrderId=${jo.id}`);
+      const roles = ((src.body.people ?? []) as { id: string; role: string }[]).map((p) => p.role).sort().join();
+      const eligible = await cmAs('GET', '/commissions/eligible-job-orders');
+      const listed = (eligible.body as unknown as { id: string }[]).map((o) => o.id);
+      check(
+        'a finished job order is offered with its people in their roles; one not done or with no amount is not',
+        src.status === 200 && money(src.body.cost, 100_000) && !src.body.problem && roles === 'SERVICE_ENGINEER,SERVICE_SUPPORT,SERVICE_SUPPORT' &&
+          listed.includes(jo.id) && !listed.includes(notDone.id) && !listed.includes(noAmount.id),
+        `${src.status} ${src.body.error ?? ''} ${roles} ${eligible.status}`,
+      );
+      const line = (userId: string, role: string) => ({ userId, role, taxPct: 0.1, caDeduction: 0 });
+      const lines = [line(engineer.id, 'SERVICE_ENGINEER'), line(s1.id, 'SERVICE_SUPPORT'), line(s2.id, 'SERVICE_SUPPORT')];
+      const early = await cmAs('POST', '/commissions', { jobOrderId: notDone.id, shares: lines });
+      const bare = await cmAs('POST', '/commissions', { jobOrderId: noAmount.id, shares: lines });
+      const wrongTeam = await cmAs('POST', '/commissions', { jobOrderId: jo.id, shares: [line(engineer.id, 'PROJECT_ENGINEER')] });
+      const other = await makeUser('ZZ CM Other Seller', 'cmother@verifyf.local', ['sales']);
+      const stranger = await as(other)('POST', '/commissions', { jobOrderId: jo.id, shares: lines });
+      check(
+        'refused: work not done, no amount, a project role on a service JO, and anybody not on the job order',
+        early.status === 400 && /not done/.test(String(early.body.error)) && bare.status === 400 && wrongTeam.status === 400 && stranger.status === 403,
+        `${early.status} ${bare.status} ${wrongTeam.status} ${stranger.status}`,
+      );
+      // A rate or share sent by hand is never read: the list's rates decide.
+      const made = await cmAs('POST', '/commissions', { jobOrderId: jo.id, ratePct: 0.9, shares: lines.map((l) => ({ ...l, sharePct: 1 })) });
+      const again = await cmAs('POST', '/commissions', { jobOrderId: jo.id, shares: lines });
+      const got = ((made.body.shares ?? []) as { share: number }[]).map((x) => x.share).join();
+      check(
+        'raised at the fixed rates — ₱2,100 and ₱350 each for two support — whatever rate is sent, once per job order',
+        made.status === 201 && got === '2100,350,350' && money(made.body.grossCommission, 2_800) && money(made.body.margin, 70_000) && made.body.salesOrder === null && again.status === 400,
+        `${made.status} ${made.body.error ?? ''} ${got} ${again.status}`,
+      );
+      const id = String(made.body.id);
+      const sent = await cmAs('POST', `/commissions/${id}/submit`);
+      const reqRow = await prisma.approvalRequest.findFirst({ where: { documentType: 'commission', documentId: id, status: 'PENDING' } });
+      if (reqRow) await settle(reqRow.id);
+      const paidJob = await fin('POST', `/commissions/${id}/pay`, { method: 'BANK_TRANSFER' });
+      const out = await prisma.paymentAllocation.findMany({ where: { commissionShare: { requestId: id } }, select: { amount: true } });
+      const paper = await fin('GET', `/commissions/${id}/pdf`);
+      const reg = await fin('GET', '/commissions?basis=JOB_ORDER&pageSize=200');
+      const regPaper = await fin('GET', '/commissions/pdf?basis=JOB_ORDER');
+      check(
+        'the same route approves it, finance pays a voucher each, and it prints and lists under its job order',
+        sent.status === 200 && (reqRow?.payeeIds.length ?? 0) === 3 && paidJob.status === 200 && paidJob.body.status === 'PAID' && out.length === 3 &&
+          money(out.reduce((t, a) => t + num(a.amount), 0), 2_520) && paper.status === 200 && !!paper.bytes && regPaper.status === 200 &&
+          (reg.body.rows as { id: string; jobOrder: { number: string } | null }[]).some((r) => r.id === id && r.jobOrder?.number === jo.number),
+        `${sent.status} ${sent.body.error ?? ''} ${paidJob.status} ${paidJob.body.error ?? ''} ${out.length} ${paper.status} ${reg.status}`,
+      );
+    }
 
     // ── A sample sales order deleted with everything on it (2026-10-21) ──
     console.log('\nA sample sales order deleted with its invoice, collection and commission');

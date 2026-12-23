@@ -10951,3 +10951,45 @@ routes/finance.ts: money in by `gfin.ar.edit_all`, money out by
   their amounts — reverse and record again.
 - One UPDATED audit row with before / after and the reason typed.
   verify-finance pins it (523).
+
+## Commission rates, and the service and project teams (2026-12-23)
+
+The owner's rate list: "Sales Personnel 5.5%, Sales Manager 2%, Admin 2.5% of
+Margin less EWT; SERVICE AND PROJECT TEAM commission in 70% Cost Job Order —
+Project Engineer 2%, P Lead 1%, P Support 2%, Service Engineer 3%, S Lead 1%,
+S Support 1%"; his answer: each % is taken of 70% of the job order's cost.
+The rates live ONCE in `shared/commission.ts` (`SALES_ROLE_RATES`,
+`JOB_ROLE_RATES`, `JOB_COMMISSION_POOL`; web copy `lib/commission.ts`, pinned
+equal by verify-finance).
+
+- **Sales**: each beneficiary may be given a role on the form; with a role on
+  every line the rate is their sum and each share their part of it (all
+  three: 10%, split 55 / 20 / 25). A figure typed by hand is allowed and said
+  ("Changed by hand"). `CommissionShare.role` keeps it. "+ x% left" gives a
+  line what is unassigned, to four decimals. The API does not enforce the
+  sales rates.
+- **A job order's commission is the same `CommissionRequest`** (`basis`
+  JOB_ORDER, `jobOrderId`, `jobOrderCost`; `salesOrderId` null; `margin`
+  holds the pool): the same route, payout, CA deduction, register and paper.
+  `jobCommissionFigures()`: a rate belongs to the ROLE, so people in one role
+  SHARE it, odd centavos to the first named (each team's list adds up to 5%);
+  an empty role is not paid. The server takes who and which role, never a rate
+  or a share. One person may hold two roles, a line each.
+- **When and on what** (`jobOrderSource()` in routes/commissions.ts): a job
+  order DONE — COMPLETED, or a project work order whose project is COMPLETED or
+  TURNED_OVER — at its Amount before VAT, else its issued invoice's gross. One
+  standing request per job order, under a lock. The customer's payment is not
+  waited for. A cost that moved since the save refuses the submit.
+- **Who raises it** (`mayRaiseJobCommission`): the create right AND whoever
+  raised the order, their "Reports to", its Technical Manager, a Team Leader /
+  Technical Manager / Aftermarket Manager on its team, or Edit All. Somebody
+  paid in a role the job order does not name them in is said in the subject.
+- **A Service JO names its service lead and support** (`serviceLeadId`,
+  `supportIds`) on the columns the project work order already had
+  (`projectLeadId`, `JobOrderSupport`); they see the order as the engineer does.
+- A job order with a commission not cancelled is neither pulled back nor
+  cancelled (`shared/jobOrderCommission.ts`).
+- The form is `JobCommissionEditor.tsx` ("Commission on: A job order",
+  `/g-fin/commissions/new?basis=job` or `?jobOrder=`); the Commissions card
+  sits on a finished job order's page; the register filters `?basis=`.
+- verify-finance pins it (532), verify-aftermarket the crew (308).

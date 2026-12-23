@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Prisma, CommissionStatus, type ApprovalRequest } from '@prisma/client';
+import { Prisma, CommissionBasis, CommissionStatus, type ApprovalRequest } from '@prisma/client';
 import { prisma } from '../prisma';
 import { handler, parseBody, listQuery, listResult, orderBy, idsFilter, notFound, badRequest, forbidden, deleteOrRefuse, assertMayDelete, mayDeleteDocument } from '../http/kit';
 import { authenticate, require_, requireAny, requireAnyOrDecider, currentUser } from '../auth/middleware';
@@ -36,7 +36,7 @@ import { quotationTeamOf, reportsTo, visibleOwners } from '../shared/team';
 import { usersHolding } from '../shared/clearance';
 import { orderNet, orderInvoices } from '../shared/billingInvoice';
 import { quotationTotals } from '../shared/quotation';
-import { commissionFigures } from '../shared/commission';
+import { commissionFigures, jobCommissionFigures, JOB_COMMISSION_POOL, JOB_ROLE_RATES, SALES_ROLE_RATES, type JobRole } from '../shared/commission';
 
 /**
  * COMMISSIONS (2026-10-16, the owner's "Commission Request System"): a sales
@@ -56,6 +56,12 @@ import { commissionFigures } from '../shared/commission';
  * and every cash advance deduction recorded as a repayment of that advance —
  * a RECEIPT allocation of kind `advance_refund`, method COMMISSION_DEDUCTION
  * — all in one transaction, `refreshAdvance()` deciding the advance's status.
+ *
+ * THE SERVICE AND PROJECT TEAMS (2026-12-23, the owner's rate list): the same
+ * request raised on a finished JOB ORDER (`basis` JOB_ORDER) — each role's
+ * fixed rate of 70% of the job order's cost (`jobCommissionFigures`), people
+ * sharing a role sharing its rate. The route, the payout, the deductions and
+ * the register are the ones above.
  */
 
 export const commissionRoutes = Router();
@@ -84,6 +90,7 @@ const requestInclude = {
       quotation: { select: { id: true, number: true, subject: true } },
     },
   },
+  jobOrder: { select: { id: true, number: true, title: true, category: true, amount: true, completedAt: true } },
   customer: { select: { id: true, name: true } },
   job: { select: { id: true, number: true, name: true } },
   requestedBy: userSelect,
@@ -100,6 +107,10 @@ const requestInclude = {
 } satisfies Prisma.CommissionRequestInclude;
 
 type RequestRow = Prisma.CommissionRequestGetPayload<{ include: typeof requestInclude }>;
+
+/** The number of what a request is on — its sales order or its job order. */
+const onNumber = (r: { salesOrder: { number: string } | null; jobOrder: { number: string } | null }) => r.salesOrder?.number ?? r.jobOrder?.number ?? '';
+const roleLabel = (role: string | null) => (role && role in JOB_ROLE_RATES ? JOB_ROLE_RATES[role as JobRole].label : null);
 
 // ── The sales order behind it ────────────────────────────────────────────────
 
@@ -295,6 +306,73 @@ async function openAdvances(userIds: string[], exceptRequestId?: string) {
   return out;
 }
 
+// ── The job order behind it (2026-12-23) ─────────────────────────────────────
+
+/** Done: completed, or a project work order whose project is completed or turned over. */
+const JOB_ORDER_DONE: Prisma.JobOrderWhereInput = {
+  OR: [{ status: 'COMPLETED' }, { status: 'APPROVED', job: { is: { status: { in: ['COMPLETED', 'TURNED_OVER'] } } } }],
+};
+
+/**
+ * What a service or project commission reads off its job order: its COST (the
+ * Amount before VAT; on a call billed on completion, what its live invoice
+ * bills before VAT), whether it is done, and the people named on it with the
+ * role each did.
+ */
+async function jobOrderSource(jobOrderId: string) {
+  const person = { select: { id: true, name: true, position: true, isActive: true, supervisorId: true } } as const;
+  const jo = await prisma.jobOrder.findUnique({
+    where: { id: jobOrderId },
+    include: {
+      customer: { select: { id: true, name: true } },
+      job: { select: { id: true, number: true, name: true, status: true } },
+      team: { select: { id: true, code: true, name: true } },
+      requestedBy: { select: { id: true, name: true, supervisorId: true, employee: { select: { industry: { select: { id: true, code: true, name: true } } } } } },
+      assignedTo: person,
+      projectEngineer: person,
+      projectLead: person,
+      support: { select: { user: person } },
+      invoice: { select: { number: true, status: true, grossAmount: true } },
+    },
+  });
+  if (!jo) throw notFound('Job order not found');
+  const service = jo.category === 'SERVICE';
+  const billed = jo.invoice && jo.invoice.status !== 'CANCELLED' && jo.invoice.status !== 'DRAFT' ? num(jo.invoice.grossAmount) : 0;
+  const cost = cents(num(jo.amount) > 0 ? num(jo.amount) : billed);
+  const done = jo.status === 'COMPLETED' || (jo.status === 'APPROVED' && !!jo.job && ['COMPLETED', 'TURNED_OVER'].includes(jo.job.status));
+  const people: { id: string; name: string; position: string | null; isActive: boolean; role: JobRole }[] = [];
+  const add = (u: { id: string; name: string; position: string | null; isActive: boolean } | null, role: JobRole) => {
+    if (u && !people.some((p) => p.id === u.id && p.role === role)) people.push({ id: u.id, name: u.name, position: u.position, isActive: u.isActive, role });
+  };
+  add(service ? jo.assignedTo : jo.projectEngineer, service ? 'SERVICE_ENGINEER' : 'PROJECT_ENGINEER');
+  add(jo.projectLead, service ? 'SERVICE_LEAD' : 'PROJECT_LEAD');
+  for (const s of jo.support) add(s.user, service ? 'SERVICE_SUPPORT' : 'PROJECT_SUPPORT');
+  return {
+    jo,
+    service,
+    cost,
+    people,
+    team: jo.team ?? jo.requestedBy.employee?.industry ?? null,
+    problem: !done
+      ? `${jo.number} is not done yet — its commission is raised once the work is completed`
+      : cost <= 0
+        ? `${jo.number} has no amount, and no issued invoice to take it from — its commission is worked out on that`
+        : null,
+  };
+}
+
+/**
+ * Who may raise a job order's commission: the create right AND whoever raised
+ * the order or their "Reports to", its Technical Manager, a Team Leader,
+ * Technical Manager or Aftermarket Manager on its team — or Edit All.
+ */
+async function mayRaiseJobCommission(me: ResolvedUser, src: Awaited<ReturnType<typeof jobOrderSource>>): Promise<boolean> {
+  if (!(me.isSuperAdmin || can(me, 'gfin.commissions.create'))) return false;
+  if (me.isSuperAdmin || can(me, 'gfin.commissions.edit_all')) return true;
+  if ([src.jo.requestedById, src.jo.projectManagerId, src.jo.requestedBy.supervisorId].includes(me.id)) return true;
+  return !!src.team && me.teamId === src.team.id && ['team_leader', 'technical_manager', 'service_manager'].some((k) => me.roleKeys.includes(k));
+}
+
 // ── Who may ──────────────────────────────────────────────────────────────────
 
 /**
@@ -344,7 +422,7 @@ const mayPay = (me: ResolvedUser) => me.isSuperAdmin || (can(me, 'gfin.ap.create
 async function present(me: ResolvedUser, row: RequestRow) {
   const draft = row.status === 'DRAFT';
   const editor = mayEdit(me, row);
-  const src = await orderSource(row.salesOrderId);
+  const src = row.salesOrderId ? await orderSource(row.salesOrderId) : null;
   const advances = await openAdvances(row.shares.map((s) => s.userId), row.id);
   const steps = row.status === 'PENDING_APPROVAL' ? await openSteps(DOC, [row.id]) : new Map<string, string>();
   return {
@@ -352,15 +430,18 @@ async function present(me: ResolvedUser, row: RequestRow) {
     number: row.number,
     status: row.status,
     stage: stageWords(row.status, steps.get(row.id), false),
-    salesOrder: { id: row.salesOrder.id, number: row.salesOrder.number, orderDate: row.salesOrder.orderDate },
-    quotation: row.salesOrder.quotation,
+    basis: row.basis,
+    salesOrder: row.salesOrder && { id: row.salesOrder.id, number: row.salesOrder.number, orderDate: row.salesOrder.orderDate },
+    quotation: row.salesOrder?.quotation ?? null,
+    jobOrder: row.jobOrder && { id: row.jobOrder.id, number: row.jobOrder.number, title: row.jobOrder.title, category: row.jobOrder.category, completedAt: row.jobOrder.completedAt },
+    jobOrderCost: row.jobOrderCost == null ? null : num(row.jobOrderCost),
     customer: row.customer,
     job: row.job,
     requestedBy: row.requestedBy,
     // The order's salesperson as the order stands (a request filed before
     // 2026-12-11 stored the quotation's owner), and whether they are paid.
-    salesperson: row.salesOrder.owner,
-    salespersonNotPaid: !row.shares.some((s) => s.userId === row.salesOrder.ownerId),
+    salesperson: row.salesOrder?.owner ?? null,
+    salespersonNotPaid: !!row.salesOrder && !row.shares.some((s) => s.userId === row.salesOrder!.ownerId),
     team: row.team,
     commissionType: row.commissionType,
     ratePct: num(row.ratePct),
@@ -387,6 +468,8 @@ async function present(me: ResolvedUser, row: RequestRow) {
       id: s.id,
       user: s.user,
       position: s.position,
+      role: s.role,
+      roleLabel: roleLabel(s.role),
       sharePct: num(s.sharePct),
       share: num(s.share),
       taxPct: num(s.taxPct),
@@ -398,9 +481,9 @@ async function present(me: ResolvedUser, row: RequestRow) {
       openAdvances: advances.get(s.userId) ?? [],
     })),
     /** The links: the invoices and the collections behind it, as they stand now. */
-    invoices: src.order.invoices.map((i) => ({ id: i.id, number: i.number, siNumber: i.siNumber, status: i.status, invoiceDate: i.invoiceDate, netCollectible: num(i.netCollectible), amountCollected: num(i.amountCollected) })),
-    collections: src.collections.map((c) => ({ id: c.id, number: c.number, orNumber: c.orNumber, paymentDate: c.paymentDate, invoice: c.invoice, amount: c.amount })),
-    fullyCollected: src.fully,
+    invoices: (src?.order.invoices ?? []).map((i) => ({ id: i.id, number: i.number, siNumber: i.siNumber, status: i.status, invoiceDate: i.invoiceDate, netCollectible: num(i.netCollectible), amountCollected: num(i.amountCollected) })),
+    collections: (src?.collections ?? []).map((c) => ({ id: c.id, number: c.number, orNumber: c.orNumber, paymentDate: c.paymentDate, invoice: c.invoice, amount: c.amount })),
+    fullyCollected: src?.fully ?? false,
     canEdit: draft && editor,
     canSubmit: draft && editor,
     canWithdraw: row.status === 'PENDING_APPROVAL' && editor,
@@ -544,6 +627,9 @@ export function commissionListWhere(me: ResolvedUser, q: ReturnType<typeof listQ
   }
   else if (mine) base.push({ OR: own });
   if (q.filters.salesOrderId) base.push({ salesOrderId: q.filters.salesOrderId });
+  if (q.filters.jobOrderId) base.push({ jobOrderId: q.filters.jobOrderId });
+  const basis = choice(q.filters.basis, CommissionBasis, 'Raised on');
+  if (basis) base.push({ basis });
   if (q.filters.jobId) base.push({ jobId: q.filters.jobId });
   if (q.filters.requestedById) base.push({ requestedById: q.filters.requestedById });
   if (q.filters.teamId) base.push(q.filters.teamId === 'none' ? { teamId: null } : { teamId: q.filters.teamId });
@@ -556,6 +642,7 @@ export function commissionListWhere(me: ResolvedUser, q: ReturnType<typeof listQ
         { number: { contains: q.search, mode: 'insensitive' } },
         { requestedBy: { name: { contains: q.search, mode: 'insensitive' } } },
         { salesOrder: { number: { contains: q.search, mode: 'insensitive' } } },
+        { jobOrder: { number: { contains: q.search, mode: 'insensitive' } } },
         { customer: { name: { contains: q.search, mode: 'insensitive' } } },
         { orNumbers: { contains: q.search, mode: 'insensitive' } },
       ],
@@ -565,7 +652,7 @@ export function commissionListWhere(me: ResolvedUser, q: ReturnType<typeof listQ
   if (ids) base.push({ id: { in: ids } });
   const status = choice(q.filters.status, CommissionStatus, 'Status');
   const where: Prisma.CommissionRequestWhereInput = { AND: [...base, ...(status ? [{ status }] : [])] };
-  return { base: { AND: base } as Prisma.CommissionRequestWhereInput, where, mine, status, from, to };
+  return { base: { AND: base } as Prisma.CommissionRequestWhereInput, where, mine, status, basis, from, to };
 }
 
 const SORTS = ['number', 'status', 'createdAt', 'totalNet'];
@@ -577,7 +664,7 @@ async function commissionListSummary(base: Prisma.CommissionRequestWhereInput) {
     prisma.commissionRequest.aggregate({ where: { AND: [base, { status: 'PENDING_APPROVAL' }] }, _sum: { grossCommission: true }, _count: true }),
     prisma.commissionRequest.count({ where: { AND: [base, { status: { in: ['DRAFT', 'PENDING_APPROVAL', 'APPROVED'] } }] } }),
     prisma.commissionRequest.findMany({ where: { AND: [base, { status: { not: 'CANCELLED' } }, { teamId: { not: null } }] }, distinct: ['teamId'], select: { teamId: true } }),
-    prisma.commissionRequest.aggregate({ where: { AND: [base, { status: { not: 'CANCELLED' } }] }, _sum: { margin: true, netOfVat: true } }),
+    prisma.commissionRequest.aggregate({ where: { AND: [base, { status: { not: 'CANCELLED' }, basis: 'SALES_ORDER' }] }, _sum: { margin: true, netOfVat: true } }),
   ]);
   const margin = num(margins._sum.margin);
   const net = num(margins._sum.netOfVat);
@@ -615,7 +702,9 @@ commissionRoutes.get(
           stage: stageWords(r.status, steps.get(r.id), false),
           requestedBy: r.requestedBy,
           team: r.team,
-          salesOrder: { id: r.salesOrder.id, number: r.salesOrder.number },
+          basis: r.basis,
+          salesOrder: r.salesOrder && { id: r.salesOrder.id, number: r.salesOrder.number },
+          jobOrder: r.jobOrder && { id: r.jobOrder.id, number: r.jobOrder.number, category: r.jobOrder.category },
           customer: r.customer,
           commissionType: r.commissionType,
           people: r.shares.length,
@@ -638,7 +727,7 @@ commissionRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const q = listQuery(req);
-    const { where, mine, status, from, to } = commissionListWhere(me, q);
+    const { where, mine, status, basis, from, to } = commissionListWhere(me, q);
     const [rows, count, order] = await Promise.all([
       prisma.commissionRequest.findMany({ where, include: requestInclude, orderBy: orderBy(q, SORTS, { createdAt: 'desc' }), take: LIST_CAP }),
       prisma.commissionRequest.count({ where }),
@@ -648,6 +737,7 @@ commissionRoutes.get(
     const reference = listReference(count, rows.length, ['commission request', 'commission requests'], [
       q.search && `search "${q.search}"`,
       status && `status ${statusLabel(status)}`,
+      basis && `on a ${statusLabel(basis).toLowerCase()}`,
       order,
       rangeNamed('requested', from ?? undefined, to ?? undefined),
       mine && 'mine',
@@ -662,12 +752,12 @@ commissionRoutes.get(
       sections: [
         {
           kind: 'table',
-          head: ['RFC No.', 'Requester', 'Team', 'Sales order', 'Customer', 'Date requested', `Gross (${currency})`, `Net (${currency})`, 'Status'],
+          head: ['RFC No.', 'Requester', 'Team', 'Raised on', 'Customer', 'Date requested', `Gross (${currency})`, `Net (${currency})`, 'Status'],
           rows: rows.map((r) => [
             r.number,
             r.requestedBy.name,
             r.team?.code ?? '',
-            r.salesOrder.number,
+            onNumber(r),
             r.customer.name,
             formatShortDate(r.createdAt),
             r.status === 'CANCELLED' ? `(${formatAmount(num(r.grossCommission))})` : formatAmount(num(r.grossCommission)),
@@ -859,6 +949,60 @@ commissionRoutes.get(
   }),
 );
 
+/** Finished job orders the caller may raise a commission on, with none standing. Above `/:id`. */
+commissionRoutes.get(
+  '/eligible-job-orders',
+  require_('gfin.commissions.create'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const candidates = await prisma.jobOrder.findMany({
+      where: { AND: [JOB_ORDER_DONE, { commissionRequests: { none: { status: { in: STANDING } } } }] },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: { id: true },
+    });
+    const out = [];
+    for (const c of candidates) {
+      const src = await jobOrderSource(c.id);
+      if (src.problem || !(await mayRaiseJobCommission(me, src))) continue;
+      out.push({ id: src.jo.id, number: src.jo.number, title: src.jo.title, customer: src.jo.customer.name, category: src.jo.category, cost: src.cost });
+      if (out.length >= 50) break;
+    }
+    res.json(out);
+  }),
+);
+
+/** What a job order's request is raised FROM: its cost, its pool, its people in their roles and their open advances. Above `/:id`. */
+commissionRoutes.get(
+  '/job-source',
+  requireAny('gfin.commissions.create', 'gfin.commissions.edit_own', 'gfin.commissions.edit_all'),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const jobOrderId = String(req.query.jobOrderId ?? '');
+    if (!jobOrderId) throw badRequest('Which job order?');
+    const exceptId = req.query.requestId ? String(req.query.requestId) : undefined;
+    const src = await jobOrderSource(jobOrderId);
+    const mayRaise = await mayRaiseJobCommission(me, src);
+    // Its cost and people are for whoever may raise it, or is changing the request on it.
+    if (!mayRaise && !(exceptId && mayEdit(me, await loadVisible(me, exceptId)))) {
+      throw forbidden('Only whoever raised the job order, its Technical Manager or its team’s leader can raise its commission');
+    }
+    const standing = await prisma.commissionRequest.findFirst({ where: { jobOrderId, status: { in: STANDING }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { number: true } });
+    const extra = String(req.query.userIds ?? '').split(',').filter(Boolean);
+    const advances = await openAdvances([...new Set([...src.people.map((p) => p.id), ...extra])], exceptId);
+    res.json({
+      jobOrder: { id: src.jo.id, number: src.jo.number, title: src.jo.title, category: src.jo.category, completedAt: src.jo.completedAt },
+      customer: src.jo.customer,
+      job: src.jo.job && { id: src.jo.job.id, number: src.jo.job.number, name: src.jo.job.name },
+      team: src.team,
+      cost: src.cost,
+      problem: src.problem ?? (standing ? `${src.jo.number} already has commission request ${standing.number}` : null),
+      people: src.people,
+      advances: Object.fromEntries(advances),
+    });
+  }),
+);
+
 /**
  * The route an unsaved request would take (2026-12-01): the New form names
  * its approvers from the route itself, the beneficiaries never among them.
@@ -883,7 +1027,7 @@ commissionRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const row = await loadVisible(me, req.params.id, res.locals.deciderOnly === true);
-    res.json({ ...(await present(me, row)), moneyDocs: await moneyDocsOf(row.salesOrderId) });
+    res.json({ ...(await present(me, row)), moneyDocs: row.salesOrderId ? await moneyDocsOf(row.salesOrderId) : undefined });
   }),
 );
 
@@ -897,6 +1041,7 @@ const sheetSchema = z.object({
       z.object({
         userId: z.string().min(1, 'Who is it for?'),
         position: z.string().trim().max(120).optional().nullable(),
+        role: z.enum(Object.keys(SALES_ROLE_RATES) as [string, ...string[]]).optional().nullable(),
         sharePct: z.number().gt(0, 'A share must be more than 0%').max(1),
         taxPct: z.number().min(0).max(1).default(0.1),
         caDeduction: z.number().min(0).default(0),
@@ -986,6 +1131,7 @@ const shareRows = (checked: Awaited<ReturnType<typeof checkSheet>>) =>
   checked.shares.map((s, i) => ({
     userId: s.userId,
     position: s.position?.trim() || s.user.position || null,
+    role: s.role ?? null,
     sharePct: D(s.sharePct),
     share: D(checked.figures.shares[i].share),
     taxPct: D(s.taxPct),
@@ -996,11 +1142,119 @@ const shareRows = (checked: Awaited<ReturnType<typeof checkSheet>>) =>
     sortOrder: i,
   }));
 
+const jobSheetSchema = z.object({
+  jobOrderId: z.string().min(1, 'Which job order is the commission on?'),
+  notes: z.string().trim().max(5000).optional().nullable(),
+  shares: z
+    .array(
+      z.object({
+        userId: z.string().min(1, 'Who is it for?'),
+        role: z.enum(Object.keys(JOB_ROLE_RATES) as [JobRole, ...JobRole[]], { errorMap: () => ({ message: 'Choose what each person did on the job' }) }),
+        taxPct: z.number().min(0).max(1).default(0.1),
+        caDeduction: z.number().min(0).default(0),
+        cashAdvanceId: z.string().optional().nullable(),
+      }),
+    )
+    .min(1, 'Add the people the commission is for')
+    .max(30),
+});
+
+/**
+ * A job order's sheet, checked before anything is written: the order done and
+ * with a cost; every person a login in a role of that order's team (the same
+ * person may hold two, each paid once); each deduction within what is free on
+ * the advance, two lines of one person counted together. The rates are the
+ * list's — never sent. Returns the figures to store.
+ */
+async function checkJobSheet(body: z.infer<typeof jobSheetSchema>, exceptRequestId?: string) {
+  const src = await jobOrderSource(body.jobOrderId);
+  if (src.problem) throw badRequest(src.problem);
+  const keys = body.shares.map((s) => `${s.userId}|${s.role}`);
+  if (new Set(keys).size !== keys.length) throw badRequest('A person is named twice in the same role');
+  const ids = [...new Set(body.shares.map((s) => s.userId))];
+  const users = await prisma.user.findMany({ where: { id: { in: ids }, isExternal: false }, select: { id: true, name: true, position: true } });
+  const advances = await openAdvances(ids, exceptRequestId);
+  const taken = new Map<string, number>();
+  const shares = body.shares.map((s) => {
+    const user = users.find((u) => u.id === s.userId);
+    if (!user) throw badRequest('One of the people is not a G-CORE login');
+    if (JOB_ROLE_RATES[s.role].team !== src.jo.category) throw badRequest(`${JOB_ROLE_RATES[s.role].label} is not a role on a ${src.service ? 'service' : 'project'} job order`);
+    let cashAdvanceId: string | null = null;
+    if (s.caDeduction > 0.004) {
+      const open = advances.get(s.userId) ?? [];
+      const advance = s.cashAdvanceId ? open.find((a) => a.id === s.cashAdvanceId) : open.find((a) => a.free > 0.005);
+      if (!advance) throw badRequest(`${user.name} has no open cash advance to deduct from`);
+      const total = cents((taken.get(advance.id) ?? 0) + s.caDeduction);
+      if (total > advance.free + 0.005) throw badRequest(`${user.name}'s ${advance.number} has ${formatAmount(advance.free)} left to repay — the deduction is ${formatAmount(total)}`);
+      taken.set(advance.id, total);
+      cashAdvanceId = advance.id;
+    }
+    return { ...s, user, cashAdvanceId };
+  });
+  const figures = jobCommissionFigures(src.cost, shares);
+  figures.shares.forEach((f, i) => {
+    if (f.net < -0.004) throw badRequest(`${shares[i].user.name}'s deductions are more than their share`);
+  });
+  return {
+    src,
+    shares,
+    figures,
+    /** People paid who are not named on the job order in that role — said to the approvers. */
+    unnamed: shares.filter((s) => !src.people.some((p) => p.id === s.userId && p.role === s.role)).map((s) => s.user.name),
+    header: {
+      basis: 'JOB_ORDER' as const,
+      jobOrderId: src.jo.id,
+      jobOrderCost: D(src.cost),
+      customerId: src.jo.customerId,
+      jobId: src.jo.jobId,
+      teamId: src.team?.id ?? null,
+      commissionType: shares.length > 1 ? ('GROUP' as const) : ('INDIVIDUAL' as const),
+      ratePct: D(figures.ratePct),
+      margin: D(figures.pool),
+      grossCommission: D(figures.grossCommission),
+      totalTax: D(figures.totalTax),
+      totalCa: D(figures.totalCa),
+      totalNet: D(figures.totalNet),
+      notes: body.notes || null,
+    },
+    rows: shares.map((s, i) => ({
+      userId: s.userId,
+      position: s.user.position,
+      role: s.role as string,
+      sharePct: D(figures.shares[i].sharePct),
+      share: D(figures.shares[i].share),
+      taxPct: D(s.taxPct),
+      tax: D(figures.shares[i].tax),
+      caDeduction: D(figures.shares[i].caDeduction),
+      cashAdvanceId: s.cashAdvanceId,
+      net: D(figures.shares[i].net),
+      sortOrder: i,
+    })),
+  };
+}
+
 commissionRoutes.post(
   '/',
   require_('gfin.commissions.create'),
   handler(async (req, res) => {
     const me = currentUser(req);
+    if (req.body?.jobOrderId) {
+      const sheet = parseBody(jobSheetSchema, req.body);
+      if (!(await mayRaiseJobCommission(me, await jobOrderSource(sheet.jobOrderId)))) {
+        throw forbidden('Only whoever raised the job order, its Technical Manager or its team’s leader can raise its commission');
+      }
+      const job = await checkJobSheet(sheet);
+      const made = await prisma.$transaction(async (tx) => {
+        // One standing request per job order, decided under a lock on its row.
+        await tx.$queryRaw`SELECT id FROM "JobOrder" WHERE id = ${sheet.jobOrderId} FOR UPDATE`;
+        const standing = await tx.commissionRequest.findFirst({ where: { jobOrderId: sheet.jobOrderId, status: { in: STANDING } }, select: { number: true } });
+        if (standing) throw badRequest(`${job.src.jo.number} already has commission request ${standing.number}`);
+        return tx.commissionRequest.create({ data: { number: await nextNumber('commission_request', tx), ...job.header, requestedById: me.id, shares: { create: job.rows } } });
+      });
+      await audit({ entityType: DOC, entityId: made.id, action: 'CREATED', summary: `Raised ${made.number} on ${job.src.jo.number} — ${formatAmount(job.figures.grossCommission)} gross for ${job.shares.length} ${job.shares.length === 1 ? 'person' : 'people'}` }, req);
+      res.status(201).json(await present(me, await loadVisible(me, made.id)));
+      return;
+    }
     const body = parseBody(sheetSchema, req.body);
     if (!(await mayRaiseCommission(me, body.salesOrderId))) {
       throw forbidden('Only the salesperson who holds the sales order, or their Team Leader, can raise its commission');
@@ -1025,8 +1279,24 @@ commissionRoutes.put(
   requireAny('gfin.commissions.edit_own', 'gfin.commissions.edit_all'),
   handler(async (req, res) => {
     const me = currentUser(req);
-    const body = parseBody(sheetSchema.extend({ version: z.string().optional() }), req.body);
     const row = await loadVisible(me, req.params.id);
+    if (row.basis === 'JOB_ORDER') {
+      const sheet = parseBody(jobSheetSchema.extend({ version: z.string().optional() }), req.body);
+      if (!mayEdit(me, row)) throw forbidden('Only the person who raised this request can change it');
+      if (row.status !== 'DRAFT') throw badRequest('Only a draft can be changed — pull it back first');
+      if (sheet.jobOrderId !== row.jobOrderId) throw badRequest('The job order a commission is on does not change — cancel it and raise another');
+      const job = await checkJobSheet(sheet, row.id);
+      await prisma.$transaction(async (tx) => {
+        const claimed = await tx.commissionRequest.updateMany({ where: { id: row.id, status: 'DRAFT', ...(sheet.version ? { updatedAt: new Date(sheet.version) } : {}) }, data: job.header });
+        if (!claimed.count) throw badRequest('It changed a moment ago — reload');
+        await tx.commissionShare.deleteMany({ where: { requestId: row.id } });
+        await tx.commissionShare.createMany({ data: job.rows.map((s) => ({ ...s, requestId: row.id })) });
+      });
+      await audit({ entityType: DOC, entityId: row.id, action: 'UPDATED', summary: `${row.number} changed — ${formatAmount(job.figures.grossCommission)} gross` }, req);
+      res.json(await present(me, await loadVisible(me, row.id)));
+      return;
+    }
+    const body = parseBody(sheetSchema.extend({ version: z.string().optional() }), req.body);
     if (!mayEdit(me, row)) throw forbidden('Only the person who raised this request can change it');
     if (row.status !== 'DRAFT') throw badRequest('Only a draft can be changed — pull it back first');
     if (body.salesOrderId !== row.salesOrderId) throw badRequest('The sales order a commission is on does not change — cancel it and raise another');
@@ -1054,9 +1324,27 @@ commissionRoutes.post(
     const row = await loadVisible(me, req.params.id);
     if (!mayEdit(me, row)) throw forbidden('Only the person who raised this request can submit it');
     if (row.status !== 'DRAFT') throw badRequest('This request has already been submitted');
-    await checkSheet(
+    let subject: string;
+    if (row.jobOrderId) {
+      const job = await checkJobSheet(
+        {
+          jobOrderId: row.jobOrderId,
+          notes: row.notes,
+          shares: row.shares.map((s) => ({ userId: s.userId, role: s.role as JobRole, taxPct: num(s.taxPct), caDeduction: num(s.caDeduction), cashAdvanceId: s.cashAdvanceId })),
+        },
+        row.id,
+      );
+      // What the approvers decide on is what was saved: a cost that moved since is saved again first.
+      if (Math.abs(job.figures.grossCommission - num(row.grossCommission)) > 0.004) {
+        throw badRequest(`${job.src.jo.number}'s amount has changed since this was saved — open Modify and save it again`);
+      }
+      subject = `${row.customer.name} — ${job.src.service ? 'service' : 'project'} team commission on ${job.src.jo.number}${job.unnamed.length ? ` — NOT named on the job order: ${job.unnamed.join(', ')}` : ''}`;
+    } else {
+      const so = row.salesOrder!;
+      subject = `${row.customer.name} — commission on ${so.number}${row.shares.some((s) => s.userId === so.ownerId) ? '' : ` — NOT for its salesperson ${so.owner.name}`}`;
+      await checkSheet(
       {
-        salesOrderId: row.salesOrderId,
+        salesOrderId: so.id,
         commissionType: row.commissionType,
         ratePct: num(row.ratePct),
         notes: row.notes,
@@ -1064,6 +1352,7 @@ commissionRoutes.post(
       },
       row.id,
     );
+    }
     const claimed = await prisma.commissionRequest.updateMany({ where: { id: row.id, status: 'DRAFT', updatedAt: row.updatedAt }, data: { status: 'PENDING_APPROVAL', submittedAt: new Date() } });
     if (!claimed.count) throw badRequest('It changed a moment ago — reload');
     try {
@@ -1071,9 +1360,7 @@ commissionRoutes.post(
         documentType: DOC,
         documentId: row.id,
         documentNumber: row.number,
-        subject: `${row.customer.name} — commission on ${row.salesOrder.number}${
-          row.shares.some((s) => s.userId === row.salesOrder.ownerId) ? '' : ` — NOT for its salesperson ${row.salesOrder.owner.name}`
-        }`,
+        subject,
         amount: num(row.grossCommission),
         link: COMMISSION_LINK(row.id),
         requesterId: row.requestedById,
@@ -1211,7 +1498,7 @@ commissionRoutes.post(
               reference: body.reference || null,
               bank: body.bank || null,
               clearedAt: body.method === 'CHECK' ? null : paymentDate,
-              notes: `Commission ${row.number} — ${row.salesOrder.number}`,
+              notes: `Commission ${row.number} — ${onNumber(row)}`,
               recordedById: me.id,
               allocations: { create: [{ commissionShareId: s.id, amount: D(net) }] },
             },
@@ -1304,15 +1591,34 @@ commissionRoutes.get(
     const requester = { name: row.requestedBy.name, ...(await contactOf(row.requestedById)) };
     const signatories: Signatory[] = [{ role: 'Requested by', ...requester, at: preparedAt(slots) ?? row.createdAt }, ...slotSignatories(slots)];
     const m = (v: Prisma.Decimal) => formatMoney(num(v), currency);
-    const sections: PdfSection[] = [
+    const so = row.salesOrder;
+    const jo = row.jobOrder;
+    const pctText = (v: number) => `${(v * 100).toFixed(2).replace(/\.?0+$/, '')}%`;
+    const head: PdfSection[] = jo
+      ? [
+          {
+            kind: 'fields',
+            columns: 3,
+            fields: [
+              { label: 'Company name', value: row.customer.name },
+              { label: 'Job order', value: jo.number },
+              { label: 'Work', value: jo.title },
+              { label: 'Project', value: row.job ? `${row.job.number} — ${row.job.name}` : '' },
+              { label: 'Team', value: row.team?.code ?? '' },
+              { label: 'Completed', value: jo.completedAt ? formatDate(jo.completedAt) : '' },
+            ],
+          },
+          { kind: 'text', title: 'How it is worked out', body: `${pctText(JOB_COMMISSION_POOL)} of the job order cost (${formatAmount(num(row.jobOrderCost))}) = ${formatAmount(num(row.margin))}. Each role is paid its fixed rate of that; people in the same role share its rate. Total net commission = commission share − tax deduction − cash advance.` },
+        ]
+      : [
       {
         kind: 'fields',
         columns: 3,
         fields: [
           { label: 'Company name', value: row.customer.name },
-          { label: 'Sales order', value: row.salesOrder.number },
-          { label: 'Sales personnel', value: row.salesOrder.owner.name },
-          { label: 'Sales order date', value: formatDate(row.salesOrder.orderDate) },
+          { label: 'Sales order', value: so!.number },
+          { label: 'Sales personnel', value: so!.owner.name },
+          { label: 'Sales order date', value: formatDate(so!.orderDate) },
           { label: 'Date of collection', value: row.collectedOn ? formatDate(row.collectedOn) : '' },
           { label: 'OR No.', value: row.orNumbers ?? '' },
           { label: 'Project', value: row.job ? `${row.job.number} — ${row.job.name}` : '' },
@@ -1332,13 +1638,16 @@ commissionRoutes.get(
           { label: 'Actual margin', value: m(row.margin), bold: true },
         ],
       },
+      ];
+    const sections: PdfSection[] = [
+      ...head,
       {
         kind: 'table',
         title: 'Commission beneficiaries and deductions',
         head: ['Beneficiary', 'Share %', `Comm. share (${currency})`, `Tax deduction (${currency})`, `CA deduction (${currency})`, `Total net (${currency})`],
         rows: [
           ...row.shares.map((s) => [
-            { title: s.user.name, body: [s.position, s.cashAdvance ? `CA ${s.cashAdvance.number}` : null].filter(Boolean).join(' · ') },
+            { title: s.user.name, body: [roleLabel(s.role) ?? s.position, s.cashAdvance ? `CA ${s.cashAdvance.number}` : null].filter(Boolean).join(' · ') },
             `${(num(s.sharePct) * 100).toFixed(2)}%`,
             formatAmount(num(s.share)),
             `${formatAmount(num(s.tax))} (${(num(s.taxPct) * 100).toFixed(0)}%)`,
@@ -1378,13 +1687,13 @@ registerSearch({
     const rows = await prisma.commissionRequest.findMany({
       where: {
         ...((own ?? {}) as Prisma.CommissionRequestWhereInput),
-        AND: [{ OR: [{ number: { contains: term, mode: 'insensitive' } }, { salesOrder: { number: { contains: term, mode: 'insensitive' } } }, { customer: { name: { contains: term, mode: 'insensitive' } } }] }],
+        AND: [{ OR: [{ number: { contains: term, mode: 'insensitive' } }, { jobOrder: { number: { contains: term, mode: 'insensitive' } } }, { salesOrder: { number: { contains: term, mode: 'insensitive' } } }, { customer: { name: { contains: term, mode: 'insensitive' } } }] }],
       },
-      select: { id: true, number: true, status: true, salesOrder: { select: { number: true } }, customer: { select: { name: true } } },
+      select: { id: true, number: true, status: true, salesOrder: { select: { number: true } }, jobOrder: { select: { number: true } }, customer: { select: { name: true } } },
       take: limit,
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map((r) => ({ kind: DOC, id: r.id, title: `${r.number} — ${r.salesOrder.number}`, subtitle: `${r.customer.name} · ${statusLabel(r.status).toLowerCase()}`, link: COMMISSION_LINK(r.id) }));
+    return rows.map((r) => ({ kind: DOC, id: r.id, title: `${r.number} — ${onNumber(r)}`, subtitle: `${r.customer.name} · ${statusLabel(r.status).toLowerCase()}`, link: COMMISSION_LINK(r.id) }));
   },
 });
 

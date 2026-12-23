@@ -1860,6 +1860,16 @@ async function main() {
         `${sjo.status} ${sjo.body.number ?? sjo.body.error} ${sjo.body.chargeBasis} ${sjo.body.stageLabel}`,
       );
       const sjoId = sjo.body.id as string;
+      // The service crew, for the team's commission (2026-12-23).
+      const crewSet = await api(engineerToken, 'PATCH', `/service-job-orders/${sjoId}`, { serviceLeadId: engineer.id, supportIds: [engineer.id] });
+      const crewBad = await api(engineerToken, 'PATCH', `/service-job-orders/${sjoId}`, { supportIds: ['nobody'] });
+      const crewCleared = await api(engineerToken, 'PATCH', `/service-job-orders/${sjoId}`, { serviceLeadId: null, supportIds: [] });
+      check(
+        'a Service JO names its service lead and support, active logins only, and they can be taken off again',
+        crewSet.status === 200 && crewSet.body.serviceLead?.id === engineer.id && crewSet.body.support?.length === 1 && crewBad.status === 400 &&
+          crewCleared.status === 200 && crewCleared.body.serviceLead === null && crewCleared.body.support?.length === 0,
+        `${crewSet.status} ${crewSet.body.error ?? ''} ${crewBad.status} ${crewCleared.status}`,
+      );
       const onProjectRegister = await api(managerToken, 'GET', `/job-orders/${sjoId}`);
       const projectList = await api(managerToken, 'GET', '/job-orders?scope=all&pageSize=200');
       check(

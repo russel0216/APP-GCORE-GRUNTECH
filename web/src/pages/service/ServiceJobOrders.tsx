@@ -7,7 +7,9 @@ import { RecordHeader } from '../../components/RecordHeader';
 import { useConfirm } from '../../components/Confirm';
 import { DocumentApproval, DecisionNote } from '../../components/ApprovalStepper';
 import { Attachments } from '../../components/Attachments';
-import { PersonSelect, usePeople } from '../../components/People';
+import { PersonSelect, toPerson, usePeople } from '../../components/People';
+import { PeoplePicker } from '../../components/PeoplePicker';
+import { CommissionsCard } from '../finance/Commissions';
 import { CustomerPicker, type CustomerRef } from '../../components/CustomerPicker';
 import { ErrorBox, Field, Loading, Modal, ModalFoot, StatusBadge, formatDate, formatMoney, useToast, type Tone } from '../../components/ui';
 import { todayLocal } from '../../lib/day';
@@ -87,6 +89,8 @@ export interface ServiceJoRow {
   job: { id: string; number: string; name: string; status: string } | null;
   requestedBy: Person;
   assignedTo: (Person & { team: { id: string; code: string; name: string } | null }) | null;
+  serviceLead: Person | null;
+  support: Person[];
   team: { id: string; code: string; name: string } | null;
   stageLabel: string;
   visit: {
@@ -330,6 +334,8 @@ export function ServiceJoModal({
     urgent: existing?.urgent ?? false,
     neededBy: existing?.neededBy.slice(0, 10) ?? todayLocal(),
     assignedToId: existing?.assignedTo?.id ?? '',
+    serviceLeadId: existing?.serviceLead?.id ?? '',
+    supportIds: existing?.support.map((p) => p.id) ?? [],
     teamId: existing?.team?.id ?? '',
     // Empty follows the facts: the contract, else the warranty, else chargeable.
     chargeBasis: existing?.chargeBasis ?? '',
@@ -399,6 +405,8 @@ export function ServiceJoModal({
       urgent: form.urgent,
       neededBy: form.neededBy,
       assignedToId: form.assignedToId || null,
+      serviceLeadId: form.serviceLeadId || null,
+      supportIds: form.supportIds,
       teamId: form.teamId || null,
       chargeBasis: form.chargeBasis || null,
       customerPoNumber: form.customerPoNumber.trim() || null,
@@ -543,6 +551,9 @@ export function ServiceJoModal({
         <Field label="Assigned engineer" htmlFor={`${idBase}-engineer`} hint="Who goes — the visit is assigned to them">
           <PersonSelect id={`${idBase}-engineer`} value={form.assignedToId} onChange={(id) => set('assignedToId', id)} people={people} current={existing?.assignedTo ?? null} />
         </Field>
+        <Field label="Service lead" htmlFor={`${idBase}-lead`}>
+          <PersonSelect id={`${idBase}-lead`} value={form.serviceLeadId} onChange={(id) => set('serviceLeadId', id)} people={people} current={existing?.serviceLead ?? null} />
+        </Field>
         <Field label="Team" hint="Empty takes the requester's own team">
           <select value={form.teamId} onChange={(e) => set('teamId', e.target.value)}>
             <option value="">— the requester's team —</option>
@@ -575,6 +586,14 @@ export function ServiceJoModal({
           </SearchSelect>
         </Field>
       </div>
+      <Field label="Service support" hint="As many as the call needs">
+        <PeoplePicker
+          people={people.map(toPerson)}
+          value={form.supportIds}
+          onChange={(ids) => set('supportIds', ids)}
+          exclude={[form.assignedToId, form.serviceLeadId].filter(Boolean)}
+        />
+      </Field>
       <Field label="Task / short title">
         <input value={form.title} placeholder="Purity dropping at the outlet" onChange={(e) => set('title', e.target.value)} />
       </Field>
@@ -825,6 +844,10 @@ export function ServiceJobOrderDetail() {
             <dd>{r.team ? `${r.team.code} — ${r.team.name}` : '—'}</dd>
             <dt>Assigned engineer</dt>
             <dd>{r.assignedTo ? `${r.assignedTo.name}${r.assignedTo.team ? ` · ${r.assignedTo.team.code}` : ''}` : <span className="faint">to be assigned</span>}</dd>
+            <dt>Service lead</dt>
+            <dd>{r.serviceLead?.name ?? '—'}</dd>
+            <dt>Service support</dt>
+            <dd>{r.support.map((p) => p.name).join(', ') || '—'}</dd>
             <dt>Customer PO</dt>
             <dd>{r.customerPoNumber ?? '—'}</dd>
             <dt>Amount</dt>
@@ -892,6 +915,8 @@ export function ServiceJobOrderDetail() {
           <p className="muted">{r.status === 'CANCELLED' ? 'No visit stands on a cancelled service JO.' : 'Booked on the needed-by day once the service JO is approved.'}</p>
         )}
       </section>
+
+      {r.status === 'COMPLETED' && <CommissionsCard jobOrderId={r.id} />}
 
       <Attachments entityType="job_order" entityId={r.id} title="Photos and documents" hint="The customer’s email, the PO, pictures of the fault" canEdit={r.canEdit || r.status !== 'CANCELLED'} />
 

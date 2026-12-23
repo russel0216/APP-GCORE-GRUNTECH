@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, openPdf } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { commissionFigures } from '../../lib/commission';
+import { commissionFigures, JOB_COMMISSION_POOL, SALES_ROLE_RATES, type SalesRole } from '../../lib/commission';
+import { JobCommissionEditor } from './JobCommissionEditor';
 import { DataList, type Column } from '../../components/DataList';
 import { RecordHeader } from '../../components/RecordHeader';
 import { useConfirm } from '../../components/Confirm';
@@ -51,7 +52,9 @@ interface Row {
   stage: string | null;
   requestedBy: Named;
   team: { id: string; code: string } | null;
-  salesOrder: { id: string; number: string };
+  basis: 'SALES_ORDER' | 'JOB_ORDER';
+  salesOrder: { id: string; number: string } | null;
+  jobOrder: { id: string; number: string; category: string } | null;
   customer: Named;
   commissionType: string;
   people: number;
@@ -70,6 +73,18 @@ interface Summary {
   avgMarginPct: number | null;
 }
 
+/** What a request is raised on: its sales order, or the job order its team did (2026-12-23). */
+function OnLink({ row }: { row: { salesOrder: { id: string; number: string } | null; jobOrder: { id: string; number: string; category: string } | null } }) {
+  const on = row.salesOrder ?? row.jobOrder;
+  if (!on) return <>—</>;
+  const to = row.salesOrder ? `/g-ops/sales-orders/${on.id}` : `/g-ops/${row.jobOrder!.category === 'SERVICE' ? 'service-job-orders' : 'job-orders'}/${on.id}`;
+  return (
+    <Link to={to} className="mono" onClick={(e) => e.stopPropagation()}>
+      {on.number}
+    </Link>
+  );
+}
+
 const stageOf = (status: string, stage: string | null) => (status === 'PENDING_APPROVAL' && stage ? stage : undefined);
 
 /** G-FIN › Money out › Commissions — the register. */
@@ -79,6 +94,7 @@ export function Commissions() {
   // Sales orders fully collected, waiting for their commission (2026-12-02,
   // the owner's call: "sales should be notified they can now file").
   const [ready, setReady] = useState<number | null>(null);
+  const [readyJobs, setReadyJobs] = useState<number | null>(null);
   const mayFile = can('gfin.commissions.create');
   useEffect(() => {
     if (!mayFile) return;
@@ -86,6 +102,10 @@ export function Commissions() {
       .get<unknown[]>('/commissions/eligible-orders')
       .then((rows) => setReady(rows.length))
       .catch(() => setReady(null));
+    api
+      .get<unknown[]>('/commissions/eligible-job-orders')
+      .then((rows) => setReadyJobs(rows.length))
+      .catch(() => setReadyJobs(null));
   }, [mayFile]);
   const columns: Column<Row>[] = [
     { key: 'number', label: 'RFC No.', sortKey: 'number', render: (r) => <span className="mono">{r.number}</span> },
@@ -93,12 +113,10 @@ export function Commissions() {
     { key: 'team', label: 'Team', render: (r) => r.team?.code ?? '—' },
     {
       key: 'salesOrder',
-      label: 'SO No.',
+      label: 'Raised on',
       render: (r) => (
         <>
-          <Link to={`/g-ops/sales-orders/${r.salesOrder.id}`} className="mono" onClick={(e) => e.stopPropagation()}>
-            {r.salesOrder.number}
-          </Link>
+          <OnLink row={r} />
           <div className="faint">{r.customer.name}</div>
         </>
       ),
@@ -145,12 +163,13 @@ export function Commissions() {
         rowKey={(r) => r.id}
         scoped
         selectable
-        searchPlaceholder="RFC no., requester, SO no., customer, OR no.…"
+        searchPlaceholder="RFC no., requester, SO or JO no., customer, OR no.…"
         onRowClick={(r) => navigate(`/g-fin/commissions/${r.id}`)}
         emptyTitle="No commission requests"
-        emptyHint="A commission is raised on a sales order once it is fully collected."
+        emptyHint="Raised on a sales order once it is fully collected, or on a job order once the work is done."
         filters={[
           { key: 'status', label: 'Status', options: STATUSES },
+          { key: 'basis', label: 'Raised on', options: [{ value: 'SALES_ORDER', label: 'A sales order' }, { value: 'JOB_ORDER', label: 'A job order' }] },
           { key: 'dateFrom', toKey: 'dateTo', label: 'Requested', type: 'dateRange' },
         ]}
         summary={(raw) => {
@@ -168,6 +187,7 @@ export function Commissions() {
                   to="/g-fin/commissions/new"
                 />
               )}
+              {!!readyJobs && <Stat label="Job orders to file" value={String(readyJobs)} figure accent="warn" sub="finished, no commission request yet" to="/g-fin/commissions/new?basis=job" />}
               <Stat label="Total commissions paid" value={formatMoney(sum.paid)} figure accent="ok" sub={`${sum.paidCount} paid`} to="/g-fin/commissions?status=PAID" />
               <Stat
                 label="Pending approval"
@@ -242,6 +262,8 @@ interface ShareLine {
   taxPct: number;
   caDeduction: number;
   cashAdvanceId: string | null;
+  /** The role whose fixed rate of the margin this person is paid; '' is typed by hand. */
+  role?: RoleKey | '';
 }
 
 export interface CommissionDetail {
@@ -249,12 +271,15 @@ export interface CommissionDetail {
   number: string;
   status: string;
   stage: string | null;
-  salesOrder: { id: string; number: string; orderDate: string };
-  quotation: { id: string; number: string; subject: string | null };
+  basis: 'SALES_ORDER' | 'JOB_ORDER';
+  salesOrder: { id: string; number: string; orderDate: string } | null;
+  quotation: { id: string; number: string; subject: string | null } | null;
+  jobOrder: { id: string; number: string; title: string; category: string; completedAt: string | null } | null;
+  jobOrderCost: number | null;
   customer: Named;
   job: { id: string; number: string; name: string } | null;
   requestedBy: Named;
-  salesperson: Salesperson;
+  salesperson: Salesperson | null;
   /** No beneficiary is the order's salesperson — said to the approvers. */
   salespersonNotPaid: boolean;
   team: { id: string; code: string; name: string } | null;
@@ -282,6 +307,8 @@ export interface CommissionDetail {
     id: string;
     user: Named & { position: string | null };
     position: string | null;
+    role: string | null;
+    roleLabel: string | null;
     sharePct: number;
     share: number;
     taxPct: number;
@@ -314,6 +341,35 @@ const pct6 = (n: number) => Math.round(n * 10000) / 1_000_000;
  * table and the save refused them). Anything further off is left as typed,
  * and the save says the shares must add up to 100%.
  */
+/**
+ * The fixed rates of the margin (after EWT) each sales role is paid — the
+ * owner's list of 2026-12-14. A request whose people all carry a role is the
+ * sum of their rates, each share their rate over that sum.
+ */
+const percentOf = (k: SalesRole) => ({ label: SALES_ROLE_RATES[k].label, rate: Math.round(SALES_ROLE_RATES[k].rate * 10_000) / 100 });
+const ROLE_RATES = { SALES: percentOf('SALES'), MANAGER: percentOf('MANAGER'), ADMIN: percentOf('ADMIN') };
+type RoleKey = SalesRole;
+
+function applyRoles(ls: ShareLine[]): { rate: number; lines: ShareLine[] } | null {
+  if (!ls.length || !ls.every((l) => l.role && l.role in ROLE_RATES)) return null;
+  const rates = ls.map((l) => ROLE_RATES[l.role as RoleKey].rate);
+  const total = rates.reduce((a, b) => a + b, 0);
+  return { rate: Math.round(total * 10000) / 10000, lines: ls.map((l, i) => ({ ...l, sharePct: Math.round((rates[i] / total) * 1_000_000) / 10_000 })) };
+}
+
+/** Whether the rate and shares on the form are still what the roles give, in words. */
+function roleHint(ls: ShareLine[], rate: number): string {
+  const r = applyRoles(ls);
+  if (!r) return '';
+  const same = r.rate === rate && r.lines.every((l, i) => Math.abs(l.sharePct - ls[i].sharePct) < 0.0001);
+  return same ? "Added up from each person's role. " : 'Changed by hand — no longer what the roles give. ';
+}
+
+/** What is left of 100% after the shares typed, to the four decimals the shares keep. */
+function leftOver(pcts: number[]): number {
+  return Math.round((100 - pcts.reduce((a, b) => a + b, 0)) * 10000) / 10000;
+}
+
 function fitShares(pcts: number[]): number[] {
   const micro = pcts.map((p) => Math.round(p * 10000));
   const gap = 1_000_000 - micro.reduce((s, m) => s + m, 0);
@@ -331,6 +387,34 @@ function fitShares(pcts: number[]): number[] {
 export function CommissionEditor() {
   const { id } = useParams<{ id: string }>();
   const [params, setParams] = useSearchParams();
+  const [basis, setBasis] = useState<'SALES_ORDER' | 'JOB_ORDER' | null>(id ? null : params.get('jobOrder') || params.get('basis') === 'job' ? 'JOB_ORDER' : 'SALES_ORDER');
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => {
+    if (!id) return;
+    api.get<CommissionDetail>(`/commissions/${id}`).then((r) => setBasis(r.basis)).catch(setError);
+  }, [id]);
+  if (error) return <ErrorBox error={error} />;
+  if (!basis) return <Loading />;
+  const basisSwitch = (
+    <Field label="Commission on">
+      <select
+        value={basis}
+        onChange={(e) => {
+          setBasis(e.target.value as 'SALES_ORDER' | 'JOB_ORDER');
+          setParams(e.target.value === 'JOB_ORDER' ? { basis: 'job' } : {}, { replace: true });
+        }}
+      >
+        <option value="SALES_ORDER">A sales order — sales personnel, manager, admin</option>
+        <option value="JOB_ORDER">A job order — service and project teams</option>
+      </select>
+    </Field>
+  );
+  return basis === 'JOB_ORDER' ? <JobCommissionEditor basisSwitch={basisSwitch} /> : <SalesCommissionEditor basisSwitch={basisSwitch} />;
+}
+
+function SalesCommissionEditor({ basisSwitch }: { basisSwitch: React.ReactNode }) {
+  const { id } = useParams<{ id: string }>();
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const toast = useToast();
   const { me } = useAuth();
@@ -339,7 +423,7 @@ export function CommissionEditor() {
   const [orderId, setOrderId] = useState(params.get('salesOrder') ?? '');
   const [source, setSource] = useState<Source | null>(null);
   const [type, setType] = useState<'INDIVIDUAL' | 'GROUP'>('INDIVIDUAL');
-  const [rate, setRate] = useState(10);
+  const [rate, setRate] = useState<number>(ROLE_RATES.SALES.rate);
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<ShareLine[]>([]);
   const [adding, setAdding] = useState(false);
@@ -357,7 +441,7 @@ export function CommissionEditor() {
       .get<CommissionDetail>(`/commissions/${id}`)
       .then((row) => {
         setExisting(row);
-        setOrderId(row.salesOrder.id);
+        setOrderId(row.salesOrder?.id ?? '');
         setType(row.commissionType);
         setRate(round2(row.ratePct * 100));
         setNotes(row.notes ?? '');
@@ -370,6 +454,7 @@ export function CommissionEditor() {
             taxPct: round2(s.taxPct * 100),
             caDeduction: s.caDeduction,
             cashAdvanceId: s.cashAdvance?.id ?? null,
+            role: (s.role ?? '') as RoleKey | '',
           })),
         );
       })
@@ -393,7 +478,7 @@ export function CommissionEditor() {
         setLines((cur) => {
           if (cur.length || id) return cur;
           const first = s.people.find((p) => p.id === s.salesperson.id) ?? s.people[0];
-          return first ? [{ userId: first.id, name: first.name, position: first.position ?? first.roles.join(', '), sharePct: 100, taxPct: 10, caDeduction: 0, cashAdvanceId: null }] : cur;
+          return first ? [{ userId: first.id, name: first.name, position: first.position ?? first.roles.join(', '), sharePct: 100, taxPct: 10, caDeduction: 0, cashAdvanceId: null, role: 'SALES' }] : cur;
         });
       })
       .catch(setError);
@@ -445,13 +530,22 @@ export function CommissionEditor() {
     fn();
     setDirty(true);
   }
+  /** Save lines, and where every person has a role, take the rate and shares from the roles. */
+  function commit(next: ShareLine[]) {
+    const r = applyRoles(next);
+    change(() => {
+      setLines(r ? r.lines : next);
+      if (r) setRate(r.rate);
+    });
+  }
   function setLine(i: number, patch: Partial<ShareLine>) {
+    if ('role' in patch) return commit(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
     change(() => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l))));
   }
   function addPerson(userId: string, name: string, position: string) {
     if (!userId || lines.some((l) => l.userId === userId)) return;
     change(() => {
-      setLines((ls) => [...ls, { userId, name, position, sharePct: 0, taxPct: 10, caDeduction: 0, cashAdvanceId: null }]);
+      setLines((ls) => [...ls, { userId, name, position, sharePct: Math.max(0, leftOver(ls.map((l) => l.sharePct))), taxPct: 10, caDeduction: 0, cashAdvanceId: null }]);
       setType('GROUP');
     });
     setAdding(false);
@@ -487,6 +581,7 @@ export function CommissionEditor() {
         shares: lines.map((l, i) => ({
           userId: l.userId,
           position: l.position || null,
+          role: l.role || null,
           sharePct: fitted[i],
           taxPct: pct6(l.taxPct),
           caDeduction: l.caDeduction,
@@ -550,9 +645,10 @@ export function CommissionEditor() {
           </div>
         )}
         <div className="qe-rows">
+          {!existing && basisSwitch}
           <Field label="Sales order (SO No.)" required hint={existing ? 'The order a commission is on does not change.' : 'Fully collected issued orders with no commission yet.'}>
             {existing ? (
-              <input value={existing.salesOrder.number} disabled />
+              <input value={existing.salesOrder?.number ?? ''} disabled />
             ) : (
               <select
                 value={orderId}
@@ -638,7 +734,7 @@ export function CommissionEditor() {
                 <option value="GROUP">Group allocation (multi-person)</option>
               </select>
             </Field>
-            <Field label="Total commission rate" required hint={`Total gross commission: ${formatMoney(figures.grossCommission)}`}>
+            <Field label="Total commission rate" required hint={`${roleHint(lines, rate)}Total gross commission: ${formatMoney(figures.grossCommission)}`}>
               <NumberInput kind="percent" min={0} max={100} value={rate} onChange={(e) => change(() => setRate(Number(e.target.value)))} />
             </Field>
           </div>
@@ -659,6 +755,7 @@ export function CommissionEditor() {
               <tbody>
                 {lines.map((l, i) => {
                   const f = figures.shares[i];
+                  const left = leftOver(lines.map((x) => x.sharePct));
                   const advances = advancesOf(l.userId);
                   const chosen = advances.find((a) => a.id === l.cashAdvanceId) ?? advances[0];
                   return (
@@ -666,9 +763,27 @@ export function CommissionEditor() {
                       <td>
                         <b>{l.name}</b>
                         <div className="faint">{l.position || '—'}</div>
+                        <select value={l.role ?? ''} onChange={(e) => setLine(i, { role: e.target.value as RoleKey | '' })} aria-label={`${l.name} role`}>
+                          <option value="">Rate typed by hand</option>
+                          {(Object.keys(ROLE_RATES) as RoleKey[]).map((k) => (
+                            <option key={k} value={k}>
+                              {ROLE_RATES[k].label} — {ROLE_RATES[k].rate}%
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="num">
                         <NumberInput kind="percent" min={0} max={100} value={l.sharePct} onChange={(e) => setLine(i, { sharePct: Number(e.target.value) })} aria-label={`${l.name} share percent`} />
+                        {left !== 0 && (left > 0 || l.sharePct + left >= 0) ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            title={left > 0 ? 'Give this person what is still unassigned' : 'Take off what is over 100%'}
+                            onClick={() => setLine(i, { sharePct: Math.round((l.sharePct + left) * 10000) / 10000 })}
+                          >
+                            {left > 0 ? `+ ${left}% left` : `${-left}% over`}
+                          </button>
+                        ) : null}
                       </td>
                       <td className="num">{formatMoney(f?.share ?? 0)}</td>
                       <td className="num">
@@ -713,7 +828,7 @@ export function CommissionEditor() {
                           className="btn btn-sm btn-icon"
                           title="Remove"
                           aria-label={`Remove line ${i + 1}`}
-                          onClick={() => change(() => setLines((ls) => ls.filter((_, j) => j !== i)))}
+                          onClick={() => commit(lines.filter((_, j) => j !== i))}
                         >
                           ✕
                         </button>
@@ -725,7 +840,16 @@ export function CommissionEditor() {
                   <td>
                     <b>Totals</b>
                   </td>
-                  <td className="num">{round2(lines.reduce((s, l) => s + l.sharePct, 0))}%</td>
+                  <td className="num">
+                    {round2(lines.reduce((s, l) => s + l.sharePct, 0))}%
+                    {leftOver(lines.map((l) => l.sharePct)) !== 0 ? (
+                      <div className="faint">
+                        {leftOver(lines.map((l) => l.sharePct)) > 0
+                          ? `${leftOver(lines.map((l) => l.sharePct))}% still to assign`
+                          : `${-leftOver(lines.map((l) => l.sharePct))}% over`}
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="num">
                     <b>{formatMoney(figures.totalShare)}</b>
                   </td>
@@ -1021,7 +1145,7 @@ export function CommissionPage() {
       <RecordHeader
         type="Commission Request"
         code={row.number}
-        title={`Commission on ${row.salesOrder.number} — ${row.customer.name}`}
+        title={`Commission on ${(row.salesOrder ?? row.jobOrder)?.number} — ${row.customer.name}`}
         status={row.status}
         statusExtra={COMMISSION_TONES}
         amount={formatMoney(row.grossCommission)}
@@ -1029,9 +1153,7 @@ export function CommissionPage() {
         meta={
           <>
             Requested by {row.requestedBy.name} on {formatDate(row.createdAt)} ·{' '}
-            <Link to={`/g-ops/sales-orders/${row.salesOrder.id}`} className="mono">
-              {row.salesOrder.number}
-            </Link>
+            <OnLink row={row} />
           </>
         }
         actions={
@@ -1107,7 +1229,7 @@ export function CommissionPage() {
           <ApprovalStepper steps={previewSteps(row.approvalRoute)} />
         </div>
       )}
-      {row.salespersonNotPaid && row.status !== 'CANCELLED' && (
+      {row.salesOrder && row.salesperson && row.salespersonNotPaid && row.status !== 'CANCELLED' && (
         <div className="alert warn">
           {row.salesOrder.number} was booked by {row.salesperson.name}
           {row.salesperson.isActive ? '' : ' (no longer active)'}, who is not among the beneficiaries.
@@ -1160,20 +1282,33 @@ export function CommissionPage() {
             <dl className="kv">
               <dt>Company name</dt>
               <dd>{row.customer.name}</dd>
-              <dt>Sales order</dt>
-              <dd>
-                <Link to={`/g-ops/sales-orders/${row.salesOrder.id}`} className="mono">
-                  {row.salesOrder.number}
-                </Link>{' '}
-                <span className="faint">{formatDate(row.salesOrder.orderDate)}</span>
-              </dd>
-              <dt>Quotation</dt>
-              <dd>
-                <Link to={`/g-ops/quotations/${row.quotation.id}`} className="mono">
-                  {row.quotation.number}
-                </Link>{' '}
-                {row.quotation.subject}
-              </dd>
+              {row.salesOrder && (
+                <>
+                  <dt>Sales order</dt>
+                  <dd>
+                    <OnLink row={row} /> <span className="faint">{formatDate(row.salesOrder.orderDate)}</span>
+                  </dd>
+                </>
+              )}
+              {row.jobOrder && (
+                <>
+                  <dt>Job order</dt>
+                  <dd>
+                    <OnLink row={row} /> {row.jobOrder.title}
+                  </dd>
+                </>
+              )}
+              {row.quotation && (
+                <>
+                  <dt>Quotation</dt>
+                  <dd>
+                    <Link to={`/g-ops/quotations/${row.quotation.id}`} className="mono">
+                      {row.quotation.number}
+                    </Link>{' '}
+                    {row.quotation.subject}
+                  </dd>
+                </>
+              )}
               {row.job && (
                 <>
                   <dt>Project</dt>
@@ -1189,13 +1324,19 @@ export function CommissionPage() {
                   </dd>
                 </>
               )}
-              <dt>Sales personnel</dt>
-              <dd>
-                {row.salesperson.name}
-                {row.salesperson.isActive ? '' : ' (no longer active)'}
-              </dd>
+              {row.salesperson && (
+                <>
+                  <dt>Sales personnel</dt>
+                  <dd>
+                    {row.salesperson.name}
+                    {row.salesperson.isActive ? '' : ' (no longer active)'}
+                  </dd>
+                </>
+              )}
               <dt>Team</dt>
               <dd>{row.team ? `${row.team.code} — ${row.team.name}` : '—'}</dd>
+              {row.salesOrder && (
+                <>
               <dt>Invoices</dt>
               <dd>
                 {row.invoices.map((i, n) => (
@@ -1229,6 +1370,8 @@ export function CommissionPage() {
                 ))}
                 {!row.collections.length && '—'}
               </dd>
+                </>
+              )}
               {row.notes && (
                 <>
                   <dt>Notes</dt>
@@ -1237,6 +1380,25 @@ export function CommissionPage() {
               )}
             </dl>
           </section>
+          {row.jobOrder ? (
+            <section className="card">
+              <h3 className="card-title">How it is worked out</h3>
+              <dl className="kv">
+                <dt>Job order cost</dt>
+                <dd>{formatMoney(row.jobOrderCost ?? 0)}</dd>
+                <dt>{JOB_COMMISSION_POOL * 100}% of the cost</dt>
+                <dd>
+                  <b>{formatMoney(row.margin)}</b>
+                </dd>
+                <dt>Roles paid</dt>
+                <dd>{round2(row.ratePct * 100)}% of that</dd>
+                <dt>Gross commission</dt>
+                <dd>
+                  <b>{formatMoney(row.grossCommission)}</b>
+                </dd>
+              </dl>
+            </section>
+          ) : (
           <section className="card">
             <h3 className="card-title">Sales order financial breakdown</h3>
             <dl className="kv">
@@ -1260,6 +1422,7 @@ export function CommissionPage() {
               </dd>
             </dl>
           </section>
+          )}
         </div>
 
         <section className="card">
@@ -1282,7 +1445,7 @@ export function CommissionPage() {
                   <tr key={s.id}>
                     <td>
                       <b>{s.user.name}</b>
-                      <div className="faint">{s.position ?? '—'}</div>
+                      <div className="faint">{s.roleLabel ?? s.position ?? '—'}</div>
                     </td>
                     <td className="num">{round2(s.sharePct * 100)}%</td>
                     <td className="num">{formatMoney(s.share)}</td>
@@ -1347,31 +1510,31 @@ export function CommissionPage() {
  * register's own list filtered (`?salesOrderId=` / `?jobId=`), hidden without
  * the register's right.
  */
-export function CommissionsCard({ salesOrderId, jobId }: { salesOrderId?: string; jobId?: string }) {
+export function CommissionsCard({ salesOrderId, jobId, jobOrderId }: { salesOrderId?: string; jobId?: string; /** A FINISHED job order: its page shows the card once the work is done. */ jobOrderId?: string }) {
   const { can } = useAuth();
   const allowed = can('gfin.commissions.view_all') || can('gfin.commissions.view_own');
   const [rows, setRows] = useState<Row[] | null>(null);
   useEffect(() => {
     if (!allowed) return;
-    const q = salesOrderId ? `salesOrderId=${salesOrderId}` : `jobId=${jobId}`;
+    const q = salesOrderId ? `salesOrderId=${salesOrderId}` : jobOrderId ? `jobOrderId=${jobOrderId}` : `jobId=${jobId}`;
     api
       .get<{ rows: Row[] }>(`/commissions?${q}&scope=all&pageSize=50`)
       .then((r) => setRows(r.rows))
       .catch(() => setRows([]));
-  }, [allowed, salesOrderId, jobId]);
+  }, [allowed, salesOrderId, jobId, jobOrderId]);
   if (!allowed || !rows) return null;
   return (
     <section className="card">
       <div className="card-head">
         <h3 className="card-title">Commissions</h3>
-        {salesOrderId && can('gfin.commissions.create') && !rows.some((r) => r.status !== 'CANCELLED') && (
-          <Link className="btn btn-sm" to={`/g-fin/commissions/new?salesOrder=${salesOrderId}`}>
+        {(salesOrderId || jobOrderId) && can('gfin.commissions.create') && !rows.some((r) => r.status !== 'CANCELLED') && (
+          <Link className="btn btn-sm" to={salesOrderId ? `/g-fin/commissions/new?salesOrder=${salesOrderId}` : `/g-fin/commissions/new?jobOrder=${jobOrderId}`}>
             + New commission request
           </Link>
         )}
       </div>
       {rows.length === 0 ? (
-        <p className="muted">Nothing yet — a commission is raised once the sales order is fully collected.</p>
+        <p className="muted">{jobOrderId ? 'Nothing yet — the work is done, so its team’s commission may be raised.' : 'Nothing yet — a commission is raised once the sales order is fully collected.'}</p>
       ) : (
         <div className="table-wrap">
           <table className="data">
@@ -1379,7 +1542,7 @@ export function CommissionsCard({ salesOrderId, jobId }: { salesOrderId?: string
               <tr>
                 <th>RFC No.</th>
                 <th>Requester</th>
-                <th>SO No.</th>
+                <th>Raised on</th>
                 <th className="num">Gross</th>
                 <th className="num">Net</th>
                 <th>Status</th>
@@ -1394,7 +1557,9 @@ export function CommissionsCard({ salesOrderId, jobId }: { salesOrderId?: string
                     </Link>
                   </td>
                   <td>{r.requestedBy.name}</td>
-                  <td className="mono">{r.salesOrder.number}</td>
+                  <td>
+                    <OnLink row={r} />
+                  </td>
                   <td className="num">{formatMoney(r.grossCommission)}</td>
                   <td className="num">{formatMoney(r.totalNet)}</td>
                   <td>
