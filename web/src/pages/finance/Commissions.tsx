@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, openPdf } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { commissionFigures, JOB_COMMISSION_POOL, SALES_ROLE_RATES, type SalesRole } from '../../lib/commission';
+import { commissionFigures, JOB_COMMISSION_POOL, SALES_ROLE_RATES, salesRateNote, type SalesRole } from '../../lib/commission';
 import { JobCommissionEditor } from './JobCommissionEditor';
 import { DataList, type Column } from '../../components/DataList';
 import { RecordHeader } from '../../components/RecordHeader';
@@ -310,6 +310,8 @@ export interface CommissionDetail {
     role: string | null;
     roleLabel: string | null;
     customRatePct: number | null;
+    /** How the rate departs from the list, in words. */
+    rateNote: string | null;
     sharePct: number;
     share: number;
     taxPct: number;
@@ -553,6 +555,11 @@ function SalesCommissionEditor({ basisSwitch }: { basisSwitch: React.ReactNode }
     setPick('');
   }
 
+  const customNotes = lines
+    .map((l, i) => ({ name: l.name, note: salesRateNote(l.role, pct6(rate), fitted[i]) }))
+    .filter((x) => x.note)
+    .map((x) => `${x.name} ${x.note}`);
+
   const problems: string[] = [];
   if (!orderId) problems.push('choose the sales order');
   if (!(rate > 0)) problems.push('give the commission rate');
@@ -645,6 +652,7 @@ function SalesCommissionEditor({ basisSwitch }: { basisSwitch: React.ReactNode }
             {source.salesOrder.number} was booked by {source.salesperson.name}, who is not among the beneficiaries. The approvers are told so.
           </div>
         )}
+        {customNotes.length > 0 && <div className="alert warn">Not the list rate: {customNotes.join('; ')}. The approvers are told so.</div>}
         <div className="qe-rows">
           {!existing && basisSwitch}
           <Field label="Sales order (SO No.)" required hint={existing ? 'The order a commission is on does not change.' : 'Fully collected issued orders with no commission yet.'}>
@@ -1447,7 +1455,7 @@ export function CommissionPage() {
                     <td>
                       <b>{s.user.name}</b>
                       <div className="faint">{s.roleLabel ?? s.position ?? '—'}</div>
-                      {s.customRatePct != null && <div className="warn">Custom rate: {Math.round(s.customRatePct * 1_000_000) / 10_000}%</div>}
+                      {s.rateNote && <div className="warn">{s.rateNote}</div>}
                     </td>
                     <td className="num">{round2(s.sharePct * 100)}%</td>
                     <td className="num">{formatMoney(s.share)}</td>

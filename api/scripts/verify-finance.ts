@@ -67,8 +67,8 @@ import '../src/routes/procurement';
 import { settleInvoiceRequest } from '../src/routes/invoiceRequests';
 // Side-effect import: registers the commission approval subscriber (2026-10-16).
 import '../src/routes/commissions';
-import { commissionFigures, jobCommissionFigures, JOB_ROLE_RATES, SALES_ROLE_RATES, type JobRole } from '../src/shared/commission';
-import { commissionFigures as webCommissionFigures, jobCommissionFigures as webJobCommissionFigures, JOB_ROLE_RATES as WEB_JOB_ROLE_RATES, SALES_ROLE_RATES as WEB_SALES_ROLE_RATES } from '../../web/src/lib/commission';
+import { commissionFigures, jobCommissionFigures, JOB_ROLE_RATES, SALES_ROLE_RATES, salesRateNote, type JobRole } from '../src/shared/commission';
+import { commissionFigures as webCommissionFigures, jobCommissionFigures as webJobCommissionFigures, JOB_ROLE_RATES as WEB_JOB_ROLE_RATES, SALES_ROLE_RATES as WEB_SALES_ROLE_RATES, salesRateNote as webSalesRateNote } from '../../web/src/lib/commission';
 import {
   flat,
   hasLine,
@@ -1714,6 +1714,12 @@ async function main() {
   check('three people in one role share its rate, to the centavo', crew.shares.map((x) => x.share).join() === '2100,700,233.34,233.33,233.33' && money(crew.grossCommission, 3_500), JSON.stringify(crew.shares));
   const custom = jobCommissionFigures(100_000, [{ ...jobLine('SERVICE_SUPPORT'), customRatePct: 0.007 }, jobLine('SERVICE_SUPPORT'), { ...jobLine('SERVICE_ENGINEER'), customRatePct: 0.04 }]);
   check('a custom rate is paid as typed, and the others in that role share what it leaves', custom.shares.map((x) => x.share).join() === '490,210,2800' && money(custom.grossCommission, 3_500) && custom.ratePct === 0.05, JSON.stringify(custom));
+  const notes = (fn: typeof salesRateNote) => [fn('SALES', 0.1, 0.55), fn('SALES', 0.075, 0.733333), fn('MANAGER', 0.1, 0.3), fn(null, 0.1, 0.4)];
+  check(
+    'a sales rate off the list is said against it, one with no role too; the list rate says nothing, however its share rounds',
+    JSON.stringify(notes(salesRateNote)) === JSON.stringify([null, null, 'custom rate 3% (Sales manager, list 2%)', '4%, no listed role']) && JSON.stringify(notes(salesRateNote)) === JSON.stringify(notes(webSalesRateNote)),
+    JSON.stringify(notes(salesRateNote)),
+  );
   let jobMirror = JSON.stringify([JOB_ROLE_RATES, SALES_ROLE_RATES]) === JSON.stringify([WEB_JOB_ROLE_RATES, WEB_SALES_ROLE_RATES]);
   let jobAddsUp = true;
   const jobRoles = Object.keys(JOB_ROLE_RATES) as JobRole[];
@@ -6070,7 +6076,7 @@ async function main() {
       commissionType: 'GROUP',
       ratePct: 0.1,
       shares: [
-        { userId: cmSeller.id, sharePct: 0.6, taxPct: 0.1, caDeduction: 0 },
+        { userId: cmSeller.id, role: 'SALES', sharePct: 0.6, taxPct: 0.1, caDeduction: 0 },
         { userId: engineer.id, sharePct: 0.4, taxPct: 0.1, caDeduction },
       ],
     });
@@ -6221,6 +6227,11 @@ async function main() {
     }
     await cmAs('POST', `/commissions/${rfc.body.id}/submit`);
     const cmReq = await prisma.approvalRequest.findFirst({ where: { documentType: 'commission', documentId: String(rfc.body.id), status: 'PENDING' } });
+    check(
+      'the approvers of a sales commission are told each rate that is not the list’s',
+      /CUSTOM RATES: ZZ CM Seller 6% \(Sales personnel, list 5\.5%\); .+ 4%, no listed role/.test(cmReq?.subject ?? ''),
+      cmReq?.subject ?? 'no request',
+    );
     const cmRoute = await stepNames(cmReq?.workflowId ?? null, cmReq?.jobIds ?? []);
     check(
       'the route is the collection check (Princess), the Team Leader, the Finance Manager, then the CEO / President',

@@ -10967,7 +10967,9 @@ equal by verify-finance).
   three: 10%, split 55 / 20 / 25). A figure typed by hand is allowed and said
   ("Changed by hand"). `CommissionShare.role` keeps it. "+ x% left" gives a
   line what is unassigned, to four decimals. The API does not enforce the
-  sales rates.
+  sales rates; `salesRateNote()` says each one that is not the list's (or has
+  no role) — in the approvers' subject ("CUSTOM RATES: …"), on the form, the
+  record and the paper, as a job order's custom rates are.
 - **A job order's commission is the same `CommissionRequest`** (`basis`
   JOB_ORDER, `jobOrderId`, `jobOrderCost`; `salesOrderId` null; `margin`
   holds the pool): the same route, payout, CA deduction, register and paper.
@@ -10997,4 +10999,4 @@ equal by verify-finance).
 - The form is `JobCommissionEditor.tsx` ("Commission on: A job order",
   `/g-fin/commissions/new?basis=job` or `?jobOrder=`); the Commissions card
   sits on a finished job order's page; the register filters `?basis=`.
-- verify-finance pins it (534), verify-aftermarket the crew (308).
+- verify-finance pins it (536), verify-aftermarket the crew (308).

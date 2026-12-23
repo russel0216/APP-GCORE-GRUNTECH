@@ -138,6 +138,22 @@ export const SALES_ROLE_RATES = {
 } as const;
 export type SalesRole = keyof typeof SALES_ROLE_RATES;
 
+/** A rate in words, to four decimals of a percent. */
+export const ratePctText = (fraction: number): string => `${Math.round(fraction * 1e6) / 1e4}%`;
+
+/**
+ * What the approvers are told of a sales beneficiary's rate — the whole rate ×
+ * their share — when it is not the list's: a custom one against the role's, or
+ * one with no role behind it. Null where it is the list rate (within what a
+ * share rounded to the millionth can move it).
+ */
+export function salesRateNote(role: string | null | undefined, ratePct: number, sharePct: number): string | null {
+  const rate = ratePct * sharePct;
+  const listed = role && role in SALES_ROLE_RATES ? SALES_ROLE_RATES[role as SalesRole] : null;
+  if (!listed) return `${ratePctText(rate)}, no listed role`;
+  return Math.abs(rate - listed.rate) > 0.00001 ? `custom rate ${ratePctText(rate)} (${listed.label}, list ${ratePctText(listed.rate)})` : null;
+}
+
 export interface JobCommissionFigures {
   /** 70% of the job order's cost. */
   pool: number;

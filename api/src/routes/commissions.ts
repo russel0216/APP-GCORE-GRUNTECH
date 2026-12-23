@@ -36,7 +36,7 @@ import { quotationTeamOf, reportsTo, visibleOwners } from '../shared/team';
 import { usersHolding } from '../shared/clearance';
 import { orderNet, orderInvoices } from '../shared/billingInvoice';
 import { quotationTotals } from '../shared/quotation';
-import { commissionFigures, jobCommissionFigures, JOB_COMMISSION_POOL, JOB_ROLE_RATES, SALES_ROLE_RATES, type JobRole } from '../shared/commission';
+import { commissionFigures, jobCommissionFigures, JOB_COMMISSION_POOL, JOB_ROLE_RATES, SALES_ROLE_RATES, ratePctText, salesRateNote, type JobRole } from '../shared/commission';
 
 /**
  * COMMISSIONS (2026-10-16, the owner's "Commission Request System"): a sales
@@ -108,9 +108,16 @@ const requestInclude = {
 
 type RequestRow = Prisma.CommissionRequestGetPayload<{ include: typeof requestInclude }>;
 
+/** How a beneficiary's rate departs from the list, in words — on the record, the paper and to the approvers. */
+function rateNote(row: RequestRow, s: RequestRow['shares'][number]): string | null {
+  if (row.basis === 'SALES_ORDER') return salesRateNote(s.role, num(row.ratePct), num(s.sharePct));
+  if (s.customRatePct == null || !s.role) return null;
+  const listed = JOB_ROLE_RATES[s.role as JobRole];
+  return `custom rate ${ratePctText(num(s.customRatePct))} (${listed.label}, list ${ratePctText(listed.rate)})`;
+}
+
 /** The number of what a request is on — its sales order or its job order. */
 const onNumber = (r: { salesOrder: { number: string } | null; jobOrder: { number: string } | null }) => r.salesOrder?.number ?? r.jobOrder?.number ?? '';
-const ratePctText = (v: number) => `${Math.round(v * 1e6) / 1e4}%`;
 const roleLabel = (role: string | null) => (role && role in JOB_ROLE_RATES ? JOB_ROLE_RATES[role as JobRole].label : null);
 
 // ── The sales order behind it ────────────────────────────────────────────────
@@ -472,6 +479,7 @@ async function present(me: ResolvedUser, row: RequestRow) {
       role: s.role,
       roleLabel: roleLabel(s.role),
       customRatePct: s.customRatePct == null ? null : num(s.customRatePct),
+      rateNote: rateNote(row, s),
       sharePct: num(s.sharePct),
       share: num(s.share),
       taxPct: num(s.taxPct),
@@ -1351,13 +1359,15 @@ commissionRoutes.post(
     } else {
       const so = row.salesOrder!;
       subject = `${row.customer.name} — commission on ${so.number}${row.shares.some((s) => s.userId === so.ownerId) ? '' : ` — NOT for its salesperson ${so.owner.name}`}`;
+      const custom = row.shares.map((s) => ({ name: s.user.name, note: rateNote(row, s) })).filter((x) => x.note);
+      if (custom.length) subject += ` — CUSTOM RATES: ${custom.map((x) => `${x.name} ${x.note!.replace(/^custom rate /, '')}`).join('; ')}`;
       await checkSheet(
       {
         salesOrderId: so.id,
         commissionType: row.commissionType,
         ratePct: num(row.ratePct),
         notes: row.notes,
-        shares: row.shares.map((s) => ({ userId: s.userId, position: s.position, sharePct: num(s.sharePct), taxPct: num(s.taxPct), caDeduction: num(s.caDeduction), cashAdvanceId: s.cashAdvanceId })),
+        shares: row.shares.map((s) => ({ userId: s.userId, position: s.position, role: s.role, sharePct: num(s.sharePct), taxPct: num(s.taxPct), caDeduction: num(s.caDeduction), cashAdvanceId: s.cashAdvanceId })),
       },
       row.id,
     );
@@ -1656,7 +1666,7 @@ commissionRoutes.get(
         head: ['Beneficiary', 'Share %', `Comm. share (${currency})`, `Tax deduction (${currency})`, `CA deduction (${currency})`, `Total net (${currency})`],
         rows: [
           ...row.shares.map((s) => [
-            { title: s.user.name, body: [roleLabel(s.role) ?? s.position, s.customRatePct != null ? `custom rate ${ratePctText(num(s.customRatePct))}` : null, s.cashAdvance ? `CA ${s.cashAdvance.number}` : null].filter(Boolean).join(' · ') },
+            { title: s.user.name, body: [roleLabel(s.role) ?? s.position, rateNote(row, s), s.cashAdvance ? `CA ${s.cashAdvance.number}` : null].filter(Boolean).join(' · ') },
             `${(num(s.sharePct) * 100).toFixed(2)}%`,
             formatAmount(num(s.share)),
             `${formatAmount(num(s.tax))} (${(num(s.taxPct) * 100).toFixed(0)}%)`,
