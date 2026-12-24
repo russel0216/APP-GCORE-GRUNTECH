@@ -11072,3 +11072,24 @@ opens under Other. **A rate is written with `rateD()`, never `D()`**
 (`shared/finance.ts`): `D` rounds to the centavo and stored 0.5% as 1% and an
 exchange rate of 58.3475 as 58.35 (the pesos were always right). verify-finance
 pins both.
+
+## A pull-out slip's budget lines (2026-12-25)
+
+Help ticket GT-HT-2026-0063 (Ayessa: "no option to deduct these from the
+project budget"): company stock on a slip WAS charged to its project, by each
+item's own budget line, and nothing said so or let anyone choose.
+
+- `PulloutItem.costCategoryId` (nullable, SetNull) is the row's project budget
+  line. `categoryOf()` in `checkSheet` is the one rule: a purchase request
+  line's own ALWAYS (its commitment is held there), else the one picked, else the
+  item's; none is a 400 naming the item. A project's own stock and a sales
+  order's own goods carry none — they were charged on arrival. Null on an older
+  slip reads the request line's, else the item's.
+- `slipBudget(slip)` (routes/pullouts.ts) is the page's `budget`: before it goes
+  out, per line, Budget Monitoring's available, what the answered request holds
+  there, this slip and what is left; once out, what the ledger carries. Over is
+  said, never refused. The approvers' subject names each line
+  (`budgetWords()`); the paper prints "Budget line: …" under each item and still
+  no cost. The cost drilldown lists an item under its own line.
+- A slip waiting for approval is NOT in Budget Monitoring's Requested.
+- verify-chain pins it (515).

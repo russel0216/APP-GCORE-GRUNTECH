@@ -61,6 +61,8 @@ import { suggestGroup } from '../src/shared/itemGroupsByBrand';
 import { stockRequestRoute, STOCK_LOCAL_OPTION, STOCK_IMPORT_OPTION, OFFICE_PURCHASE_OPTION } from '../src/shared/stockRequestRoute';
 import { officeFigures, officeDocuments, officeLineUse } from '../src/shared/officeBudget';
 // The RFQ's search provider registers on import.
+import { projectBudgetByLine } from '../src/shared/projectBudget';
+import { projectCostDrilldown } from '../src/shared/costDrilldown';
 import '../src/routes/rfq';
 import '../src/routes/jobs';
 import {
@@ -4975,6 +4977,82 @@ async function main() {
         noReason.status === 400 && projectPurpose.status === 400 && answersLine.status === 400,
         `${noReason.status} ${projectPurpose.status} ${answersLine.status}`,
       );
+      // Each item charged to the budget line chosen for it (2026-12-25, help
+      // ticket GT-HT-2026-0063), the approvers told what it leaves.
+      {
+        const indirect = await prisma.costCategory.findFirstOrThrow({ where: { isActive: true, id: { not: materials.id } }, orderBy: { sortOrder: 'desc' } });
+        const shelfItem = async (code: string, avg: number, costCategoryId: string | null) => {
+          const it = await prisma.item.create({ data: { code: `${TAG}-${code}`, name: `${TAG} ${code}`, unit: 'pcs', costCategoryId } });
+          await prisma.inventoryBalance.create({ data: { itemId: it.id, warehouseId: warehouse.id, quantity: D(10), averageCost: D(avg) } });
+          return it;
+        };
+        const wire = await shelfItem('BLWIRE', 40, materials.id);
+        const gloves = await shelfItem('BLGLOVES', 25, materials.id);
+        const plain = await shelfItem('BLPLAIN', 10, null);
+        const onProject = (lines: unknown[]) => ({ ...freeBody, purpose: 'SITE_INSTALLATION', jobId: job.id, destination: `${TAG} site`, reason: `${TAG} site consumables`, lines });
+        const noLine = await api(pullerToken, 'POST', '/pullout-slips', onProject([{ itemId: plain.id, quantity: 1 }]));
+        const badLine = await api(pullerToken, 'POST', '/pullout-slips', onProject([{ itemId: wire.id, quantity: 1, costCategoryId: 'nope' }]));
+        const saved = await api(
+          pullerToken,
+          'POST',
+          '/pullout-slips',
+          onProject([
+            { itemId: wire.id, quantity: 2 },
+            { itemId: gloves.id, quantity: 4, costCategoryId: indirect.id },
+            { itemId: plain.id, quantity: 1, costCategoryId: indirect.id },
+          ]),
+        );
+        const blId = String(saved.body.id);
+        const before = await projectBudgetByLine(job.id);
+        const poolOf = (pool: typeof before, id: string) => pool.lines.find((l) => l.id === id)!;
+        type Bl = { charged: boolean; lines: { id: string; before: number | null; thisSlip: number; after: number; over: boolean }[] };
+        const draft = await api(pullerToken, 'GET', `/pullout-slips/${blId}`);
+        const db = draft.body.budget as Bl;
+        const of = (b: Bl, id: string) => b?.lines.find((l) => l.id === id);
+        check(
+          'an item with no budget line of its own must be given one, and an unknown line is refused',
+          noLine.status === 400 && String(noLine.body.error ?? '').includes('Choose the budget line') && badLine.status === 400,
+          `${noLine.status} ${JSON.stringify(noLine.body).slice(0, 120)} ${badLine.status}`,
+        );
+        check(
+          'a slip shows what it takes from each budget line — Budget Monitoring’s own figures, over said',
+          saved.status === 201 &&
+            db?.charged === false &&
+            db.lines.length === 2 &&
+            [materials.id, indirect.id].every((id) => {
+              const l = of(db, id)!;
+              return money(l.before ?? NaN, poolOf(before, id).available) && money(l.after, (l.before ?? 0) - l.thisSlip) && l.over === l.after < 0;
+            }) &&
+            money(of(db, materials.id)!.thisSlip, 80) &&
+            money(of(db, indirect.id)!.thisSlip, 110),
+          JSON.stringify(db),
+        );
+        await api(pullerToken, 'POST', `/pullout-slips/${blId}/submit`);
+        const blReq = await prisma.approvalRequest.findFirst({ where: { documentType: 'pullout_slip', documentId: blId, status: 'PENDING' } });
+        if (blReq) await api(bossToken, 'POST', `/approvals/${blReq.id}/act`, { action: 'APPROVED' });
+        const posted = await prisma.jobCostEntry.findMany({ where: { sourceType: 'pullout_slip', sourceId: blId } });
+        const sumOf = (cat: string, state: string) => posted.filter((p) => p.costCategoryId === cat && p.state === state).reduce((s, p) => s + num(p.amount), 0);
+        const drill = await projectCostDrilldown(job.id, { costCategoryId: indirect.id });
+        const drillText = JSON.stringify(drill);
+        const out = await api(pullerToken, 'GET', `/pullout-slips/${blId}`);
+        check(
+          'approved, each item is charged to the line chosen for it — and the cost drilldown lists it there alone',
+          sumOf(materials.id, 'INCURRED') === 80 &&
+            sumOf(indirect.id, 'INCURRED') === 110 &&
+            sumOf(indirect.id, 'CONSUMED') === 110 &&
+            drillText.includes(gloves.name) &&
+            !drillText.includes(wire.name) &&
+            (out.body.budget as Bl)?.charged === true &&
+            money(of(out.body.budget as Bl, indirect.id)?.thisSlip ?? 0, 110),
+          `${JSON.stringify(posted.map((p) => [p.state, num(p.amount)]))} ${JSON.stringify(out.body.budget)}`,
+        );
+        const blPaper = flat((await printed(pullerToken, `/pullout-slips/${blId}/pdf?attachments=0`)).text);
+        check(
+          'the approvers’ subject names the lines, and the paper prints each item’s budget line and no cost',
+          !!blReq?.subject.includes(job.number) && blReq.subject.includes(indirect.name) && blPaper.includes(`Budget line: ${indirect.name}`) && !blPaper.includes('110.00'),
+          `${blReq?.subject} | ${blPaper.slice(0, 300)}`,
+        );
+      }
       const freeShelf = await onShelf();
       const free = await api(pullerToken, 'POST', '/pullout-slips', freeBody);
       const freeId = String(free.body.id);

@@ -926,6 +926,10 @@ a.inv-move:hover .inv-move-what {
 .po-parts-note {
   margin-bottom: var(--s-3);
 }
+/* The project budget line an item is charged to (2026-12-25): wide enough to read. */
+.po-budget-cell select {
+  min-width: 9.5rem;
+}
 .po-lines tr.po-part-row td {
   border-top: 0;
 }

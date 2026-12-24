@@ -26,13 +26,14 @@ import {
 } from '../shared/approvals';
 import { registerAttachmentGuard, deleteAttachmentsOf } from '../shared/attachments';
 import { attachedFiles, withAttachments } from '../shared/pdfAttachments';
-import { renderDocument, formatDate, formatShortDate, statusLabel, type PdfSection, type Signatory } from '../shared/pdf';
+import { renderDocument, formatMoney, formatDate, formatShortDate, statusLabel, type PdfSection, type Signatory } from '../shared/pdf';
 import { manilaDate } from '../shared/day';
 import { LIST_CAP, listReference, recordNamed, choice, sendListPdf } from '../shared/listPaper';
 import { issueProjectStock, projectHoldings, receiveProjectStock } from '../shared/projectStock';
 import { issueOrderStock, orderHoldings, receiveOrderStock } from '../shared/orderStock';
 import { issueStock, postJobCost, releaseCommitment, returnIssuedStock, reverseJobCost } from '../shared/inventory';
 import { contentDisposition, paperFileName } from '../shared/paperName';
+import { projectBudgetByLine } from '../shared/projectBudget';
 
 /**
  * Pull-out slips (2026-10-14, the owner's call: "Pull-out Slip — approved
@@ -393,6 +394,8 @@ const lineSchema = z.object({
   sourceQty: z.number().min(0).optional().nullable(),
   serialNo: z.string().trim().max(120).optional().nullable(),
   condition: z.string().trim().max(80).optional().nullable(),
+  /** The project budget line it is charged to (2026-12-25) — the item's own when left out; a request line keeps the request's. */
+  costCategoryId: z.string().optional().nullable(),
 });
 
 const text = (max: number) => z.string().trim().max(max).optional().nullable();
@@ -483,6 +486,22 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptSlipId?: stri
     select: { id: true, name: true, isActive: true, costCategoryId: true },
   });
   const itemById = new Map(items.map((i) => [i.id, i]));
+  const picked = [...new Set(body.lines.map((l) => l.costCategoryId).filter((c): c is string => !!c))];
+  const categories = new Map(
+    (picked.length ? await prisma.costCategory.findMany({ where: { id: { in: picked } }, select: { id: true, name: true, isActive: true } }) : []).map((c) => [c.id, c]),
+  );
+  /** The budget line a row is charged to: a request line's own (its commitment is held there), else the one picked, else the item's. */
+  const categoryOf = (l: { sourceLineId?: string | null; itemId: string; costCategoryId?: string | null }): string | null => {
+    if (!source.jobId || body.kind === 'PROJECT_STOCK') return null;
+    const usual = itemById.get(l.itemId)?.costCategoryId ?? null;
+    const held = l.sourceLineId ? (byLine.get(l.sourceLineId)?.costCategoryId ?? null) : null;
+    if (held) return held;
+    if (!l.costCategoryId || l.costCategoryId === usual) return usual;
+    const c = categories.get(l.costCategoryId);
+    if (!c) throw badRequest('That budget line does not exist');
+    if (!c.isActive) throw badRequest(`The budget line ${c.name} is switched off — choose another`);
+    return c.id;
+  };
   const perLine = new Map<string, number>();
   const perItem = new Map<string, number>();
   for (const l of body.lines) {
@@ -490,8 +509,8 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptSlipId?: stri
       if (l.sourceLineId) throw badRequest('This slip answers no source line');
       const item = itemById.get(l.itemId);
       if (!item || !item.isActive) throw badRequest('One of the items is not in the item master');
-      if (body.kind === 'OTHER' && source.jobId && !item.costCategoryId) {
-        throw badRequest(`${item.name} has no budget line — set its cost category in the item master; ${source.job!.number} is charged by budget line`);
+      if (body.kind === 'OTHER' && source.jobId && !categoryOf(l)) {
+        throw badRequest(`Choose the budget line for ${item.name} — ${source.job!.number} is charged by budget line`);
       }
       perItem.set(item.id, (perItem.get(item.id) ?? 0) + l.quantity);
       continue;
@@ -503,8 +522,8 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptSlipId?: stri
     if (src.itemId && body.kind === 'PURCHASE_REQUEST' && src.itemId !== l.itemId) {
       throw badRequest(`"${src.title}" names its item — pull out that item`);
     }
-    if (source.jobId && !(src.costCategoryId ?? item.costCategoryId)) {
-      throw badRequest(`${item.name} has no budget line — set its cost category in the item master; ${source.job!.number} is charged by budget line`);
+    if (source.jobId && !categoryOf(l)) {
+      throw badRequest(`Choose the budget line for ${item.name} — ${source.job!.number} is charged by budget line`);
     }
     if (l.sourceQty != null && body.kind !== 'SALES_ORDER') throw badRequest('Only a sales order line is pulled out in parts');
     perLine.set(src.id, (perLine.get(src.id) ?? 0) + (l.sourceQty ?? l.quantity));
@@ -530,7 +549,7 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptSlipId?: stri
       }
     }
     const balByItem = new Map([...own].map(([k, v]) => [k, { averageCost: v.averageCost }]));
-    return { source, balByItem, orderItems: new Set<string>(), pulloutDate: asDate(body.pulloutDate) ?? today(), returnBy: asDate(body.returnBy) };
+    return { source, balByItem, orderItems: new Set<string>(), categoryOf, pulloutDate: asDate(body.pulloutDate) ?? today(), returnBy: asDate(body.returnBy) };
   }
   // What the sales order bought for itself and holds at this warehouse
   // (2026-10-21): an item it holds comes from ITS stock — all of it, never
@@ -559,7 +578,7 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptSlipId?: stri
     const free = b ? availableOf(b) : 0;
     if (free < q - 0.0005) throw badRequest(`Only ${qty(free)} of ${itemById.get(itemId)!.name} is available in ${warehouse.name} now`);
   }
-  return { source, balByItem, orderItems, pulloutDate: asDate(body.pulloutDate) ?? today(), returnBy: asDate(body.returnBy) };
+  return { source, balByItem, orderItems, categoryOf, pulloutDate: asDate(body.pulloutDate) ?? today(), returnBy: asDate(body.returnBy) };
 }
 
 /** The header a sheet writes, beyond its source and warehouse. */
@@ -588,7 +607,8 @@ async function writeLines(
   slipId: string,
   lines: z.infer<typeof lineSchema>[],
   balByItem: Map<string, { averageCost: Prisma.Decimal }>,
-  orderItems: Set<string> = new Set(),
+  orderItems: Set<string>,
+  categoryOf: (l: z.infer<typeof lineSchema>) => string | null,
 ) {
   await tx.pulloutItem.deleteMany({ where: { slipId } });
   await tx.pulloutItem.createMany({
@@ -606,6 +626,8 @@ async function writeLines(
         serialNo: l.serialNo?.trim() || null,
         condition: l.condition?.trim() || null,
         orderStock: orderItems.has(l.itemId),
+        // The order's own goods charge no project again, so they name no line.
+        costCategoryId: orderItems.has(l.itemId) ? null : categoryOf(l),
       };
     }),
   });
@@ -949,12 +971,14 @@ pulloutRoutes.get(
       });
       return;
     }
-    const [warehouses, stock] = await Promise.all([
+    const [warehouses, categories, stock] = await Promise.all([
       prisma.warehouse.findMany({ where: { isActive: true }, select: { id: true, code: true, name: true }, orderBy: { name: 'asc' } }),
+      // The project budget lines a row may be charged to (2026-12-25).
+      prisma.costCategory.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       warehouseId
         ? prisma.inventoryBalance.findMany({
             where: { warehouseId, item: { isActive: true } },
-            include: { item: { select: { id: true, code: true, partNumber: true, brand: true, name: true, unit: true } } },
+            include: { item: { select: { id: true, code: true, partNumber: true, brand: true, name: true, unit: true, costCategoryId: true } } },
             orderBy: { item: { name: 'asc' } },
           })
         : [],
@@ -985,6 +1009,7 @@ pulloutRoutes.get(
       source,
       purposes: Object.entries(PULLOUT_PURPOSES).map(([key, label]) => ({ key, label, noSource: OTHER_PURPOSES.includes(key as PulloutPurpose) })),
       warehouses,
+      categories,
       items: [...orderItems, ...companyItems],
       projectHolds: held.length
         ? { items: new Set(held.map((h) => h.itemId)).size, itemIds: [...new Set(held.map((h) => h.itemId))], places: [...new Set(held.map((h) => h.warehouse.name))] }
@@ -1004,7 +1029,7 @@ async function loadSlip(id: string) {
       preparedBy: { select: { id: true, name: true } },
       releasedBy: { select: { id: true, name: true } },
       requestedBy: { select: { id: true, name: true, position: true } },
-      items: { include: { item: { select: { id: true, code: true, partNumber: true, brand: true, name: true, description: true, unit: true } } }, orderBy: { sortOrder: 'asc' } },
+      items: { include: { item: { select: { id: true, code: true, partNumber: true, brand: true, name: true, description: true, unit: true, costCategoryId: true } } }, orderBy: { sortOrder: 'asc' } },
     },
   });
 }
@@ -1042,13 +1067,80 @@ async function sourceLinesOf(slip: LoadedSlip) {
   return new Map(rows.map((r) => [r.id, { title: r.name || r.description, unit: r.unit }]));
 }
 
+/**
+ * What a slip takes from its project's budget, by budget line (2026-12-25,
+ * help ticket GT-HT-2026-0063: "there's no option to deduct these expenses
+ * from the project budget" — they were, and nothing said so). Before it goes
+ * out: each line as Budget Monitoring reads it, what the request it answers
+ * already holds there, this slip at the warehouse's average, and what is
+ * left; over is said, never refused. Once out: what the ledger carries.
+ * Null where no project is charged — the project's own goods were charged on
+ * arrival.
+ */
+async function slipBudget(slip: LoadedSlip) {
+  const names = await prisma.costCategory.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true } });
+  const nameOf = (id: string | null) => (id ? (names.find((c) => c.id === id)?.name ?? null) : null);
+  const charges = !!slip.jobId && slip.kind !== 'PROJECT_STOCK';
+  const answered = charges && slip.kind === 'PURCHASE_REQUEST' ? slip.items.map((i) => i.sourceLineId).filter((x): x is string => !!x) : [];
+  const prLines = new Map(
+    (answered.length ? await prisma.purchaseRequestItem.findMany({ where: { id: { in: answered } }, select: { id: true, costCategoryId: true, estimatedCost: true } }) : []).map((l) => [l.id, l]),
+  );
+  /** The row's budget line: its own, else — a slip from before — the request line's, else the item's. */
+  const lineOf = new Map(
+    slip.items.map((i) => {
+      const id = !charges || i.orderStock ? null : (i.costCategoryId ?? (i.sourceLineId ? prLines.get(i.sourceLineId)?.costCategoryId : null) ?? i.item.costCategoryId);
+      return [i.id, id ? { id, name: nameOf(id) ?? '' } : null] as const;
+    }),
+  );
+  if (!charges || slip.status === 'CANCELLED') return { lineOf, budget: null };
+  const pool = await projectBudgetByLine(slip.jobId!);
+  const poolOf = (id: string) => pool.lines.find((l) => l.id === id);
+  const order = (a: { id: string }, b: { id: string }) => names.findIndex((n) => n.id === a.id) - names.findIndex((n) => n.id === b.id);
+  if (slip.status === 'PULLED_OUT') {
+    const posted = await prisma.jobCostEntry.groupBy({
+      by: ['costCategoryId'],
+      where: { jobId: slip.jobId!, sourceType: DOC, sourceId: slip.id, state: 'INCURRED' },
+      _sum: { amount: true },
+    });
+    const lines = posted
+      .map((p) => ({ id: p.costCategoryId, name: nameOf(p.costCategoryId) ?? '', budgeted: poolOf(p.costCategoryId)?.budgeted ?? 0, thisSlip: num(p._sum.amount), after: poolOf(p.costCategoryId)?.available ?? 0 }))
+      .filter((l) => l.thisSlip !== 0)
+      .sort(order);
+    return { lineOf, budget: { charged: true as const, lines: lines.map((l) => ({ ...l, before: null, held: 0, over: l.after < 0 })) } };
+  }
+  const takes = new Map<string, { slip: number; held: number }>();
+  for (const i of slip.items) {
+    const line = lineOf.get(i.id);
+    if (!line) continue;
+    const t = takes.get(line.id) ?? { slip: 0, held: 0 };
+    t.slip += num(i.amount);
+    const pr = i.sourceLineId ? prLines.get(i.sourceLineId) : undefined;
+    if (pr) t.held += num(i.quantity) * num(pr.estimatedCost);
+    takes.set(line.id, t);
+  }
+  const lines = [...takes]
+    .map(([id, t]) => {
+      const before = poolOf(id)?.available ?? 0;
+      const after = cents(before + t.held - t.slip);
+      return { id, name: nameOf(id) ?? '', budgeted: poolOf(id)?.budgeted ?? 0, before, held: cents(t.held), thisSlip: cents(t.slip), after, over: after < 0 };
+    })
+    .sort(order);
+  return { lineOf, budget: { charged: false as const, lines } };
+}
+
+/** The approvers' bell: each budget line and what the slip leaves on it. */
+const budgetWords = (b: Awaited<ReturnType<typeof slipBudget>>['budget']) =>
+  (b?.lines ?? []).map((l) => (l.over ? `${l.name} over by ${formatMoney(-l.after)}` : `${l.name} ${formatMoney(l.after)} left`)).join('; ');
+
 async function presentSlip(slip: LoadedSlip, me: ResolvedUser) {
   const draft = slip.status === 'DRAFT';
   const handles = mayHandle(me, slip);
   const route = draft ? await pickWorkflow(DOC, null, { requesterId: requesterOf(slip) }) : null;
   const lines = await sourceLinesOf(slip);
+  const { lineOf, budget } = await slipBudget(slip);
   return {
     ...slip,
+    budget,
     purpose: purposeOf(slip),
     purposeLabel: PULLOUT_PURPOSES[purposeOf(slip)],
     requestedBy: slip.requestedBy ?? { ...slip.preparedBy, position: null },
@@ -1062,6 +1154,7 @@ async function presentSlip(slip: LoadedSlip, me: ResolvedUser) {
     approvalRoute: draft && route ? await routeBrief(DOC, null, requesterOf(slip)) : null,
     items: slip.items.map((i) => ({
       ...i,
+      costCategory: lineOf.get(i.id) ?? null,
       quantity: num(i.quantity),
       sourceQty: i.sourceQty == null ? null : num(i.sourceQty),
       unitCost: num(i.unitCost),
@@ -1099,6 +1192,7 @@ pulloutRoutes.get(
     const me = currentUser(req);
     const slip = await visibleSlip(me, req.params.id, res.locals.deciderOnly === true);
     const lines = await sourceLinesOf(slip);
+    const { lineOf } = await slipBudget(slip);
     const requesterId = requesterOf(slip);
     const requester = slip.requestedBy ?? slip.preparedBy;
     const slots =
@@ -1149,7 +1243,7 @@ pulloutRoutes.get(
           return [
             String(n + 1),
             i.item.partNumber ?? i.item.code,
-            { title: i.item.name, body: [i.item.description && !i.item.name.toLowerCase().includes(i.item.description.toLowerCase()) ? i.item.description : null, i.item.brand, answers && answers !== i.item.name ? `For: ${answers}` : null].filter(Boolean).join(' · ') || undefined },
+            { title: i.item.name, body: [i.item.description && !i.item.name.toLowerCase().includes(i.item.description.toLowerCase()) ? i.item.description : null, i.item.brand, answers && answers !== i.item.name ? `For: ${answers}` : null, lineOf.get(i.id) ? `Budget line: ${lineOf.get(i.id)!.name}` : null].filter(Boolean).join(' · ') || undefined },
             i.serialNo ?? '',
             qty(num(i.quantity)),
             i.item.unit,
@@ -1213,7 +1307,7 @@ pulloutRoutes.post(
   handler(async (req, res) => {
     const me = currentUser(req);
     const body = parseBody(sheetSchema, req.body);
-    const { source, balByItem, orderItems, pulloutDate, returnBy } = await checkSheet(body);
+    const { source, balByItem, orderItems, categoryOf, pulloutDate, returnBy } = await checkSheet(body);
     const slip = await prisma.$transaction(async (tx) => {
       const number = await nextNumber(DOC, tx);
       const created = await tx.pulloutSlip.create({
@@ -1230,7 +1324,7 @@ pulloutRoutes.post(
           ...headerData(body, returnBy),
         },
       });
-      await writeLines(tx, created.id, body.lines, balByItem, orderItems);
+      await writeLines(tx, created.id, body.lines, balByItem, orderItems, categoryOf);
       return created;
     });
     await audit(
@@ -1267,7 +1361,7 @@ pulloutRoutes.put(
       throw badRequest('A slip keeps the document it pulls against — raise another for a different one');
     }
     if (body.version && new Date(body.version).getTime() !== slip.updatedAt.getTime()) throw badRequest(`${slip.number} changed a moment ago — reload to see it`);
-    const { source, balByItem, orderItems, pulloutDate, returnBy } = await checkSheet(body, slip.id);
+    const { source, balByItem, orderItems, categoryOf, pulloutDate, returnBy } = await checkSheet(body, slip.id);
     await prisma.$transaction(async (tx) => {
       const claimed = await tx.pulloutSlip.updateMany({
         where: { id: slip.id, status: 'DRAFT', updatedAt: slip.updatedAt },
@@ -1281,7 +1375,7 @@ pulloutRoutes.put(
         },
       });
       if (!claimed.count) throw badRequest(`${slip.number} changed a moment ago — reload to see it`);
-      await writeLines(tx, slip.id, body.lines, balByItem, orderItems);
+      await writeLines(tx, slip.id, body.lines, balByItem, orderItems, categoryOf);
     });
     await audit({ entityType: 'pullout_slip', entityId: slip.id, action: 'UPDATED', summary: `Modified ${slip.number}` }, req);
     res.json(await presentSlip((await loadSlip(slip.id))!, me));
@@ -1302,7 +1396,7 @@ async function recheck(slip: LoadedSlip) {
       reason: slip.reason,
       receivedByName: slip.receivedByName,
       notes: slip.notes,
-      lines: slip.items.map((i) => ({ sourceLineId: i.sourceLineId, itemId: i.itemId, quantity: num(i.quantity), sourceQty: i.sourceQty == null ? null : num(i.sourceQty) })),
+      lines: slip.items.map((i) => ({ sourceLineId: i.sourceLineId, itemId: i.itemId, quantity: num(i.quantity), sourceQty: i.sourceQty == null ? null : num(i.sourceQty), costCategoryId: i.costCategoryId })),
     },
     slip.id,
   );
@@ -1327,12 +1421,13 @@ pulloutRoutes.post(
     await recheck(slip);
     const claimed = await prisma.pulloutSlip.updateMany({ where: { id: slip.id, status: 'DRAFT', updatedAt: slip.updatedAt }, data: { status: 'PENDING_APPROVAL' } });
     if (!claimed.count) throw badRequest(`${slip.number} changed a moment ago — reload to see where it stands`);
+    const position = budgetWords((await slipBudget(slip)).budget);
     try {
       await submitForApproval({
         documentType: DOC,
         documentId: slip.id,
         documentNumber: slip.number,
-        subject: `${slip.salesOrder ? `${slip.salesOrder.number} — ${slip.salesOrder.customer.name}` : (slip.request?.number ?? PULLOUT_PURPOSES[purposeOf(slip)])} · ${slip.warehouse.name}`,
+        subject: `${slip.salesOrder ? `${slip.salesOrder.number} — ${slip.salesOrder.customer.name}` : (slip.request?.number ?? PULLOUT_PURPOSES[purposeOf(slip)])} · ${slip.warehouse.name}${slip.job && position ? ` · ${slip.job.number}: ${position}` : ''}`,
         amount: null,
         link: `/g-chain/pullout-slips/${slip.id}`,
         requesterId: requesterOf(slip),
@@ -1454,7 +1549,7 @@ async function postPullout(tx: Prisma.TransactionClient, slipId: string, actorId
         ? await issueOrderStock(tx, { ...move, salesOrderId: slip.salesOrderId! })
         : await issueStock(tx, move);
     await tx.pulloutItem.update({ where: { id: line.id }, data: { unitCost: D(moved.unitCost), amount: D(moved.amount) } });
-    let category = line.item.costCategoryId;
+    let category = line.costCategoryId ?? line.item.costCategoryId;
     if (slip.kind === 'PURCHASE_REQUEST' && line.sourceLineId) {
       const pr = prLines.get(line.sourceLineId);
       if (!pr) throw badRequest(`A line of ${slip.number} is no longer on its request`);

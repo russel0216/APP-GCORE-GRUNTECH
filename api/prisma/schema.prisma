@@ -1116,6 +1116,7 @@ model CostCategory {
   cashAdvances      CashAdvance[]         @relation("AdvanceCategory")
   claimLines        ExpenseClaimLine[]    @relation("ClaimLineCategory")
   requestItems      BudgetRequestItem[]   @relation("RequestItemCategory")
+  pulloutItems      PulloutItem[]         @relation("PulloutItemCategory")
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -3662,6 +3663,10 @@ model PulloutItem {
   /// Drawn from the sales order's own stock (2026-10-21) — what was bought
   /// for it and received into this warehouse — never the company's.
   orderStock   Boolean  @default(false)
+  /// The project budget line the row is charged to (2026-12-25), its item's to
+  /// start with; null — a slip from before, or nothing charged — reads the item's.
+  costCategoryId String?
+  costCategory   CostCategory? @relation("PulloutItemCategory", fields: [costCategoryId], references: [id], onDelete: SetNull)
 
   @@index([slipId])
   @@index([sourceLineId])

@@ -181,6 +181,8 @@ interface SourceLine {
   quantity: number;
   left: number;
   itemId: string | null;
+  /** A request line's own budget line. */
+  costCategoryId?: string | null;
   /** A service line — nothing on a shelf; left unticked at the foot (2026-11-25). */
   service?: boolean;
   /** The parts the same product left as last time, per unit of the line (2026-11-25). */
@@ -197,6 +199,8 @@ interface StockItem {
   available: number;
   /** Bought for the sales order and held for it at this warehouse (2026-10-21). */
   orderStock?: boolean;
+  /** The item's usual budget line — where a project's row starts (2026-12-25). */
+  costCategoryId?: string | null;
 }
 
 interface SourceData {
@@ -216,6 +220,8 @@ interface SourceData {
   /** For a project's own goods: where they are, "Delivered to site" first, with how many items each place holds. */
   warehouses: { id: string; code: string; name: string; isSite?: boolean; items?: number }[];
   items: StockItem[];
+  /** The project budget lines a row may be charged to. */
+  categories?: { id: string; name: string }[];
   /** A project request: goods already bought for its project, kept apart as its own stock (2026-11-06). */
   projectHolds?: { items: number; itemIds: string[]; places: string[] } | null;
 }
@@ -234,6 +240,8 @@ interface Part {
   quantity: string;
   serialNo: string;
   condition: string;
+  /** The budget line picked; blank follows the item's own. */
+  costCategoryId: string;
 }
 /** A source line on the slip: ticked or not, how much of it this slip completes, and its parts. */
 interface LinePick {
@@ -242,7 +250,7 @@ interface LinePick {
   parts: Part[];
 }
 let partSeq = 0;
-const newPart = (itemId = '', quantity = '', condition = 'Brand new'): Part => ({ key: `p${++partSeq}`, itemId, quantity, serialNo: '', condition });
+const newPart = (itemId = '', quantity = '', condition = 'Brand new'): Part => ({ key: `p${++partSeq}`, itemId, quantity, serialNo: '', condition, costCategoryId: '' });
 const round3 = (n: number) => String(Math.round(n * 1000) / 1000);
 /** What a line starts with: the parts it left in last time, scaled to what is left, else the item its part number names. */
 const startPick = (l: SourceLine): LinePick => ({
@@ -257,13 +265,15 @@ interface FreeLine {
   quantity: string;
   serialNo: string;
   condition: string;
+  /** The budget line picked; blank follows the item's own. */
+  costCategoryId: string;
 }
 
 /** The conditions a line usually leaves in; anything else may be typed. */
 const CONDITIONS = ['Brand new', 'Good', 'Calibrated', 'Used — good', 'For repair', 'For return'];
 
 let freeSeq = 0;
-const blankFree = (): FreeLine => ({ key: `f${++freeSeq}`, itemId: '', quantity: '', serialNo: '', condition: '' });
+const blankFree = (): FreeLine => ({ key: `f${++freeSeq}`, itemId: '', quantity: '', serialNo: '', condition: '', costCategoryId: '' });
 
 type Header = {
   warehouseId: string;
@@ -558,6 +568,7 @@ export function PulloutEditor() {
             sourceQty: number | null;
             serialNo: string | null;
             condition: string | null;
+            costCategory: { id: string } | null;
           }[];
           if (jobId) {
             setOwnPicks(
@@ -568,7 +579,14 @@ export function PulloutEditor() {
           } else if (none) {
             setFree(
               items.length
-                ? items.map((i) => ({ key: `f${++freeSeq}`, itemId: i.item.id, quantity: String(i.quantity), serialNo: i.serialNo ?? '', condition: i.condition ?? '' }))
+                ? items.map((i) => ({
+                    key: `f${++freeSeq}`,
+                    itemId: i.item.id,
+                    quantity: String(i.quantity),
+                    serialNo: i.serialNo ?? '',
+                    condition: i.condition ?? '',
+                    costCategoryId: i.costCategory?.id ?? '',
+                  }))
                 : [blankFree()],
             );
           } else {
@@ -582,7 +600,7 @@ export function PulloutEditor() {
               next[lineId] = {
                 include: true,
                 covers: round3(covers),
-                parts: rows.map((r) => ({ ...newPart(r.item.id, String(r.quantity), r.condition ?? ''), serialNo: r.serialNo ?? '' })),
+                parts: rows.map((r) => ({ ...newPart(r.item.id, String(r.quantity), r.condition ?? ''), serialNo: r.serialNo ?? '', costCategoryId: r.costCategory?.id ?? '' })),
               };
             }
             setPicks(next);
@@ -603,7 +621,7 @@ export function PulloutEditor() {
               : {}),
           });
           if (fromReq?.lines.length) {
-            setFree(fromReq.lines.map((l) => ({ key: `f${++freeSeq}`, itemId: l.itemId, quantity: String(l.quantity), serialNo: '', condition: 'Brand new' })));
+            setFree(fromReq.lines.map((l) => ({ key: `f${++freeSeq}`, itemId: l.itemId, quantity: String(l.quantity), serialNo: '', condition: 'Brand new', costCategoryId: '' })));
             setDirty(true);
           }
           setPicks(Object.fromEntries(src.lines.map((l) => [l.id, startPick(l)])));
@@ -687,6 +705,11 @@ export function PulloutEditor() {
   const inParts = source.kind === 'SALES_ORDER';
   // Service lines (testing, commissioning) sit at the foot, unticked: nothing on a shelf.
   const shownLines = [...source.lines.filter((l) => !l.service), ...source.lines.filter((l) => l.service)];
+  // Company stock charged to a project: each item names the budget line it is charged to (2026-12-25).
+  const charging = none ? !!form.jobId : !own && !!source.job;
+  const picksLine = charging && source.kind !== 'PURCHASE_REQUEST';
+  const lineFor = (l: { itemId: string; costCategoryId: string }) => l.costCategoryId || itemById.get(l.itemId)?.costCategoryId || '';
+  const categoryName = (cid?: string | null) => data.categories?.find((c) => c.id === cid)?.name;
   const freeSent = free.filter((l) => l.itemId || l.quantity);
   const problems: string[] = [];
   if (!form.warehouseId) problems.push(own ? 'say where the goods are' : 'choose the warehouse');
@@ -709,6 +732,7 @@ export function PulloutEditor() {
       const it = itemById.get(l.itemId);
       if (!l.itemId) problems.push(`choose the item on line ${n + 1}`);
       else if (!(Number(l.quantity) > 0)) problems.push(`give a quantity on line ${n + 1}`);
+      else if (picksLine && !lineFor(l)) problems.push(`choose the budget line on line ${n + 1}`);
       else if (it && (asked.get(l.itemId) ?? 0) > it.available + 0.0005) problems.push(`only ${it.available} ${it.unit} of ${it.name} is available`);
     });
   } else {
@@ -726,6 +750,7 @@ export function PulloutEditor() {
         const which = p.parts.length > 1 ? `part ${n + 1} of "${l.title}"` : `"${l.title}"`;
         if (!pt.itemId) problems.push(`choose the shelf item for ${which}`);
         else if (!(q > 0)) problems.push(`give a quantity for ${which}`);
+        else if (picksLine && !itemById.get(pt.itemId)?.orderStock && !lineFor(pt)) problems.push(`choose the budget line for ${which}`);
         else if (!inParts && q > l.left + 0.0005) problems.push(`only ${l.left} ${l.unit} of "${l.title}" is left`);
         else asked.set(pt.itemId, (asked.get(pt.itemId) ?? 0) + q);
       });
@@ -764,7 +789,13 @@ export function PulloutEditor() {
       lines: own
         ? ownChosen.map((p) => ({ itemId: p.itemId, quantity: Number(p.quantity), serialNo: t(p.serialNo), condition: t(p.condition) }))
         : freeMode
-        ? freeSent.map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity), serialNo: t(l.serialNo), condition: t(l.condition) }))
+        ? freeSent.map((l) => ({
+            itemId: l.itemId,
+            quantity: Number(l.quantity),
+            serialNo: t(l.serialNo),
+            condition: t(l.condition),
+            ...(picksLine ? { costCategoryId: lineFor(l) || null } : {}),
+          }))
         : chosen.flatMap((l) =>
             picks[l.id].parts.map((pt, n) => ({
               sourceLineId: l.id,
@@ -774,6 +805,7 @@ export function PulloutEditor() {
               ...(inParts ? { sourceQty: n === 0 ? Number(picks[l.id].covers) : 0 } : {}),
               serialNo: t(pt.serialNo),
               condition: t(pt.condition),
+              ...(picksLine ? { costCategoryId: lineFor(pt) || null } : {}),
             })),
           ),
     };
@@ -828,6 +860,20 @@ export function PulloutEditor() {
       {current && !stock.some((s) => s.id === current) && <option value={current}>{itemById.get(current)?.name ?? 'Not held in this warehouse'}</option>}
     </>
   );
+  const budgetSelect = (label: string, l: { itemId: string; costCategoryId: string }, disabled: boolean, pick: (v: string) => void) => {
+    const value = lineFor(l);
+    return (
+      <select aria-label={label} value={value} disabled={disabled} onChange={(e) => pick(e.target.value)}>
+        <option value="">— choose —</option>
+        {(data.categories ?? []).map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+        {value && !categoryName(value) && <option value={value}>The item’s own line (switched off)</option>}
+      </select>
+    );
+  };
   const currentRequester = (existing?.requestedBy as { id: string; name: string } | undefined) ?? source.owner;
 
   return (
@@ -951,7 +997,7 @@ export function PulloutEditor() {
               <Field
                 label="Charge to project"
                 required={form.purpose === 'PROJECT_USE'}
-                hint="Company stock going to a project with no requisition behind it — the project is charged at the warehouse's average, by each item's budget line"
+                hint="Company stock going to a project with no requisition behind it — the project is charged at the warehouse's average, to the budget line chosen on each item below"
                 error={attempted && form.purpose === 'PROJECT_USE' && !form.jobId ? 'Name the project the stock is for' : null}
               >
                 <SearchSelect value={form.jobId} onChange={set('jobId')}>
@@ -1106,6 +1152,7 @@ export function PulloutEditor() {
                     <th>Item from the shelf</th>
                     <th className="right">Available</th>
                     <th className="right proc-col-input">Quantity</th>
+                    {picksLine && <th>Budget line</th>}
                     <th>Serial / batch</th>
                     <th>Condition</th>
                     <th />
@@ -1118,7 +1165,7 @@ export function PulloutEditor() {
                       <tr key={l.key}>
                         <td>{n + 1}</td>
                         <td>
-                          <SearchSelect aria-label={`Item — line ${n + 1}`} placeholder="Type a part number or name…" value={l.itemId} onChange={(e) => setFreeLine(l.key, { itemId: e.target.value })}>
+                          <SearchSelect aria-label={`Item — line ${n + 1}`} placeholder="Type a part number or name…" value={l.itemId} onChange={(e) => setFreeLine(l.key, { itemId: e.target.value, costCategoryId: '' })}>
                             {itemOptions(l.itemId)}
                           </SearchSelect>
                         </td>
@@ -1136,6 +1183,9 @@ export function PulloutEditor() {
                             onChange={(e) => setFreeLine(l.key, { quantity: e.target.value })}
                           />
                         </td>
+                        {picksLine && (
+                          <td className="po-budget-cell">{budgetSelect(`Budget line — line ${n + 1}`, l, !l.itemId, (v) => setFreeLine(l.key, { costCategoryId: v }))}</td>
+                        )}
                         <td className="inc-unit-cell">
                           <input aria-label={`Serial or batch — line ${n + 1}`} value={l.serialNo} maxLength={120} onChange={(e) => setFreeLine(l.key, { serialNo: e.target.value })} />
                         </td>
@@ -1190,6 +1240,7 @@ export function PulloutEditor() {
                     <th>Item from the shelf</th>
                     <th className="right">Available</th>
                     <th className="right proc-col-input">Quantity</th>
+                    {charging && <th>Budget line</th>}
                     <th>Serial / batch</th>
                     <th>Condition</th>
                     {inParts && <th aria-label="Remove part" />}
@@ -1198,7 +1249,7 @@ export function PulloutEditor() {
                 <tbody>
                   {shownLines.map((l) => {
                     const p = picks[l.id] ?? { include: false, covers: '', parts: [newPart()] };
-                    const cols = inParts ? 10 : 8;
+                    const cols = (inParts ? 10 : 8) + (charging ? 1 : 0);
                     return (
                       <Fragment key={l.id}>
                         {p.parts.map((pt, n) => {
@@ -1255,7 +1306,7 @@ export function PulloutEditor() {
                                   placeholder="Type a part number or name…"
                                   value={pt.itemId}
                                   disabled={!p.include}
-                                  onChange={(e) => setPart(l.id, pt.key, { itemId: e.target.value })}
+                                  onChange={(e) => setPart(l.id, pt.key, { itemId: e.target.value, costCategoryId: '' })}
                                 >
                                   {itemOptions(pt.itemId)}
                                 </SearchSelect>
@@ -1284,6 +1335,17 @@ export function PulloutEditor() {
                                 />
                                 {it && <div className="faint">{it.unit}</div>}
                               </td>
+                              {charging && (
+                                <td className="po-budget-cell">
+                                  {it?.orderStock ? (
+                                    <span className="faint">not charged again</span>
+                                  ) : picksLine ? (
+                                    budgetSelect(`Budget line for ${name}`, pt, !p.include || !pt.itemId, (v) => setPart(l.id, pt.key, { costCategoryId: v }))
+                                  ) : (
+                                    (categoryName(l.costCategoryId ?? it?.costCategoryId) ?? <span className="faint">—</span>)
+                                  )}
+                                </td>
+                              )}
                               <td className="inc-unit-cell">
                                 <input
                                   aria-label={`Serial or batch of ${name}`}
@@ -1358,6 +1420,63 @@ export function PulloutEditor() {
 //  THE SLIP
 // ════════════════════════════════════════════════════════════════════
 
+/** What the slip takes from its project's budget, by budget line (2026-12-25) — the API's `slipBudget()`. */
+interface SlipBudget {
+  /** Once out: what was charged. Before: what it would take. */
+  charged: boolean;
+  lines: { id: string; name: string; budgeted: number; before: number | null; held: number; thisSlip: number; after: number; over: boolean }[];
+}
+
+function SlipBudgetCard({ budget, job }: { budget: SlipBudget; job: { id: string; number: string; name: string } }) {
+  const over = budget.lines.filter((l) => l.over);
+  const held = budget.lines.some((l) => l.held);
+  return (
+    <section className="card" aria-labelledby="po-budget">
+      <h3 id="po-budget" className="card-title">
+        {budget.charged ? `Charged to ${job.number}` : `Against the budget of ${job.number}`}
+      </h3>
+      {!budget.charged && over.length > 0 && (
+        <div className="alert warn">
+          This slip takes {over.map((l) => `${l.name} ${formatMoney(-l.after)}`).join(' and ')} over budget. It may still be approved.
+        </div>
+      )}
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Budget line</th>
+              <th className="right">Budgeted</th>
+              {!budget.charged && <th className="right">Available before</th>}
+              {held && <th className="right">Held by the request</th>}
+              <th className="right">{budget.charged ? 'This slip charged' : 'This slip'}</th>
+              <th className="right">{budget.charged ? 'Available now' : 'Available after'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {budget.lines.map((l) => (
+              <tr key={l.id}>
+                <td>{l.name}</td>
+                <td className="right mono">{formatMoney(l.budgeted)}</td>
+                {!budget.charged && <td className="right mono">{formatMoney(l.before ?? 0)}</td>}
+                {held && <td className="right mono">+ {formatMoney(l.held)}</td>}
+                <td className="right mono">{budget.charged ? formatMoney(l.thisSlip) : `− ${formatMoney(l.thisSlip)}`}</td>
+                <td className={`right mono${l.over ? ' del-danger' : ''}`}>
+                  <strong>{formatMoney(l.after)}</strong>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="faint proc-card-note">
+        {budget.charged
+          ? 'On the project’s cost ledger as spent. Available now is Budget Monitoring’s own figure today.'
+          : `Budget Monitoring’s own figures. The project is charged when the slip is approved, at the warehouse’s average cost that day.${held ? ' What the purchase request set aside for these items is given back.' : ''}`}
+      </p>
+    </section>
+  );
+}
+
 export function PulloutDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -1410,6 +1529,10 @@ export function PulloutDetail() {
     amount: number;
     item: { id: string; code: string; partNumber: string | null; brand: string | null; name: string; description?: string | null; unit: string };
     sourceLine: { title: string; unit: string } | null;
+    /** The project budget line it is charged to; null where nothing is charged. */
+    costCategory: { id: string; name: string } | null;
+    /** The sales order's own goods — charged when they were bought. */
+    orderStock?: boolean;
     /** How much of its order line the row completes — set on a part of a lot (2026-11-25). */
     sourceQty?: number | null;
   }[];
@@ -1439,7 +1562,11 @@ export function PulloutDetail() {
     navigate('/g-chain/pullout-slips');
   }
 
-  const charge = job ? ` ${job.number} is charged at the warehouse's average cost at that moment.` : '';
+  const budget = (slip.budget ?? null) as SlipBudget | null;
+  const overLines = budget && !budget.charged ? budget.lines.filter((l) => l.over) : [];
+  const charge = budget
+    ? ` ${job!.number} is charged at the warehouse's average cost at that moment.${overLines.length ? ` It takes ${overLines.map((l) => `${l.name} ${formatMoney(-l.after)}`).join(' and ')} over budget.` : ''}`
+    : '';
 
   return (
     <div>
@@ -1566,6 +1693,11 @@ export function PulloutDetail() {
       {status === 'PENDING_APPROVAL' && <div className="alert info">Waiting for approval. Nothing has left {warehouse.name} yet — its approval pulls it out.</div>}
       {status === 'CANCELLED' && typeof slip.cancelReason === 'string' && <div className="alert warn">Cancelled — {slip.cancelReason}</div>}
 
+      {budget && job && budget.lines.length > 0 && <SlipBudgetCard budget={budget} job={job} />}
+      {String(slip.kind) === 'PROJECT_STOCK' && job && (
+        <div className="alert info">These goods were bought for {job.number} and charged to its budget when they arrived. This slip charges nothing more.</div>
+      )}
+
       <div className="card">
         <h3 className="card-title">Release details</h3>
         <dl className="kv">
@@ -1618,6 +1750,7 @@ export function PulloutDetail() {
                 <th>Serial / batch</th>
                 <th>Condition</th>
                 {!!(so || pr) && <th>Against</th>}
+                {!!budget && <th>Budget line</th>}
                 <th className="right">Qty</th>
                 <th className="right">{pulledOut ? 'Unit cost' : 'Unit cost (est.)'}</th>
                 <th className="right">Amount</th>
@@ -1646,6 +1779,7 @@ export function PulloutDetail() {
                       )}
                     </td>
                   )}
+                  {!!budget && <td>{i.costCategory?.name ?? <span className="faint">{i.orderStock ? 'not charged again' : '—'}</span>}</td>}
                   <td className="right mono">
                     {i.quantity} {i.item.unit}
                   </td>
@@ -1656,7 +1790,7 @@ export function PulloutDetail() {
             </tbody>
             <tfoot>
               <tr>
-                <th colSpan={(so || pr ? 4 : 3) + 2} className="right">
+                <th colSpan={(so || pr ? 4 : 3) + (budget ? 1 : 0) + 2} className="right">
                   Total cost
                 </th>
                 <td className="right mono">

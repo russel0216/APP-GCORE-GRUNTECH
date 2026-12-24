@@ -312,7 +312,7 @@ async function loadDocs(ids: Map<string, Set<string>>): Promise<Map<string, { he
           where: { id: { in: ps } },
           select: {
             id: true, number: true, pulloutDate: true, reason: true, preparedBy: { select: { name: true } },
-            items: { orderBy: { sortOrder: 'asc' }, select: { quantity: true, unitCost: true, amount: true, item: { select: { ...ITEM_SELECT, unit: true } } } },
+            items: { orderBy: { sortOrder: 'asc' }, select: { quantity: true, unitCost: true, amount: true, costCategoryId: true, item: { select: { ...ITEM_SELECT, unit: true } } } },
           },
         })
         .then((rows) => {
@@ -320,7 +320,7 @@ async function loadDocs(ids: Map<string, Set<string>>): Promise<Map<string, { he
             out.set(key('pullout_slip', r.id), {
               head: { number: r.number, label: r.reason ?? 'Pulled out from stock', by: r.preparedBy.name, supplier: null, date: r.pulloutDate },
               lines: r.items.map((i) => ({
-                categoryId: null,
+                categoryId: i.costCategoryId,
                 productGroup: i.item.productGroup,
                 name: i.item.name,
                 partNumber: i.item.partNumber,
