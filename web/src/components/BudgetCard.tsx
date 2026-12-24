@@ -158,12 +158,14 @@ export function BudgetCard({
             ? `${noun} takes nothing from the budget.`
             : office
               ? `${noun} takes nothing more from the budget: what it spent is in the line’s actual.`
-              : `${noun} takes nothing more from the budget: what it spent is on the ledger as incurred.`
+              : b.source === 'sales_order'
+                ? `${noun} takes nothing more: what it spent is counted in the sales order’s cost.`
+                : `${noun} takes nothing more from the budget: what it spent is on the ledger as incurred.`
           : office
             ? `The Office Budget monitor’s own figures, with ${what}’s own money left out so it is never counted twice. Available = budget − cash out − actual; what else is waiting for approval is shown and not subtracted.`
             : b.source === 'project'
             ? `Budget Monitoring’s own figures, with ${what}’s own money left out so it is never counted twice. What else is waiting for approval is shown and not subtracted — it may still be returned or refused.`
-            : 'The record’s own cost, less what its purchasing and the other budget requests on it already hold — nothing posts to a project until one is built from it, which takes this request over.'}
+            : 'The record’s own cost, less what its purchasing and the budget requests and reimbursements on it already hold — nothing posts to a project until one is built from it, which takes this over.'}
       </p>
       {others.length > 0 && (
         <div className="table-wrap">

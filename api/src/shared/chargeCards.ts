@@ -2,6 +2,7 @@ import { prisma } from '../prisma';
 import { chargeAgainstBudget, type ChargeBasis } from './projectBudget';
 import { chargeAgainstOffice } from './officeBudget';
 import { chargeGroups, linesAsCharges, type LineCharge } from './lineCharges';
+import { salesOrderSpend } from './orderStock';
 import { requestGroups } from './budgetRequestCharges';
 
 /**
@@ -13,7 +14,58 @@ import { requestGroups } from './budgetRequestCharges';
  */
 export interface PlaceCard {
   title: string;
-  budget: NonNullable<Awaited<ReturnType<typeof chargeAgainstOffice>>> | Awaited<ReturnType<typeof chargeAgainstBudget>>;
+  budget: NonNullable<Awaited<ReturnType<typeof chargeAgainstOffice>>> | Awaited<ReturnType<typeof chargeAgainstBudget>> | OrderCharge;
+}
+
+/**
+ * "Against the sales order's cost" for a reimbursement (2026-12-24): the
+ * order's quoted cost less what was bought and spent for it
+ * (`salesOrderSpend()`), this claim, and what is left — the project card's
+ * shape, one whole-cost row. Over is said, never refused.
+ */
+export async function chargeAgainstOrder(input: { salesOrderId: string; amount: number; basis: ChargeBasis; claimId: string }) {
+  const settled = input.basis === 'settled' || input.basis === 'closed';
+  const spend = await salesOrderSpend(input.salesOrderId, prisma, settled ? {} : { excludeClaimId: input.claimId });
+  if (!spend) return null;
+  const line = {
+    id: 'whole',
+    code: '',
+    name: `Sales order ${spend.number}`,
+    budgeted: spend.quoted,
+    committed: spend.committed,
+    incurred: spend.incurred,
+    consumed: 0,
+    requested: spend.requested,
+    available: spend.left,
+  };
+  const thisDocument = settled ? 0 : Math.round(input.amount * 100) / 100;
+  const after = Math.round((spend.left - thisDocument) * 100) / 100;
+  return {
+    source: 'sales_order' as const,
+    perLine: false,
+    line,
+    lines: [line],
+    total: line,
+    availableBefore: spend.left,
+    thisRequest: thisDocument,
+    availableAfter: after,
+    over: after < 0,
+    overBy: after < 0 ? Math.round(-after * 100) / 100 : 0,
+    requested: spend.requested,
+    settled,
+    basis: input.basis,
+  };
+}
+
+export type OrderCharge = NonNullable<Awaited<ReturnType<typeof chargeAgainstOrder>>>;
+
+const claimBasis = (status: string): ChargeBasis =>
+  ['APPROVED', 'REIMBURSED', 'SETTLED'].includes(status) ? 'settled' : ['REJECTED', 'CANCELLED'].includes(status) ? 'closed' : 'asked';
+
+/** A claim charged whole to a sales order; null for any other. */
+export async function claimOrder(claim: { id: string; salesOrderId?: string | null; status: string; total: unknown }) {
+  if (!claim.salesOrderId) return null;
+  return chargeAgainstOrder({ salesOrderId: claim.salesOrderId, amount: Number(claim.total), basis: claimBasis(claim.status), claimId: claim.id });
 }
 
 async function cardsFor(
@@ -29,6 +81,9 @@ async function cardsFor(
     if (g.charge.officeBudgetLineId) {
       const card = await chargeAgainstOffice({ lineId: g.charge.officeBudgetLineId, amount: g.amount, basis, own });
       if (card) out.push({ title: `Office · ${card.office.name} · ${card.line.name}`, budget: card });
+    } else if (g.charge.salesOrderId && own.expenseClaimId) {
+      const card = await chargeAgainstOrder({ salesOrderId: g.charge.salesOrderId, amount: g.amount, basis, claimId: own.expenseClaimId });
+      if (card) out.push({ title: card.line.name, budget: card });
     } else if (g.charge.jobId && g.charge.costCategoryId) {
       const card = await chargeAgainstBudget({ jobId: g.charge.jobId, costCategoryId: g.charge.costCategoryId, amount: g.amount, basis, exclude, own });
       const job = jobs.find((j) => j.id === g.charge.jobId);
@@ -42,11 +97,9 @@ async function cardsFor(
 export async function claimCards(claim: { id: string; split: boolean; status: string; jobId: string | null; costCategoryId: string | null; officeBudgetLineId: string | null }): Promise<PlaceCard[]> {
   if (!claim.split) return [];
   const lines = await prisma.expenseClaimLine.findMany({ where: { claimId: claim.id }, orderBy: { sortOrder: 'asc' } });
-  const posted = ['APPROVED', 'REIMBURSED', 'SETTLED'].includes(claim.status);
-  const closed = ['REJECTED', 'CANCELLED'].includes(claim.status);
   return cardsFor(
     chargeGroups(linesAsCharges(claim, lines)),
-    posted ? 'settled' : closed ? 'closed' : 'asked',
+    claimBasis(claim.status),
     { expenseClaimId: claim.id },
     { sourceType: 'expense_claim', sourceId: claim.id },
   );

@@ -44,6 +44,7 @@ import {
   sourceSearch,
   type RequestSource,
   type SourceKind,
+  chargeableOrders,
 } from '../shared/budgetRequestSources';
 
 /**
@@ -592,17 +593,9 @@ budgetRequestRoutes.get(
     const owners = async (module: string) =>
       me.isSuperAdmin || me.permissions.has(`gops.${module}.view_all`) ? null : [me.id, ...visibleOwners(me, 'gops', module), ...(await reports())];
     if (kind === 'sales_order') {
-      const ids = await owners('sales_orders');
-      const rows = await prisma.salesOrder.findMany({
-        where: { status: 'ISSUED', ...(ids ? { ownerId: { in: ids } } : {}), ...(like ? { OR: [{ number: like }, { quotation: { subject: like } }, { customer: { name: like } }] } : {}) },
-        select: { id: true, number: true, quotationId: true, quotation: { select: { subject: true } }, customer: { select: { name: true } } },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-      });
       // One whose cost a project already holds (2026-11-14) is listed with
       // that project: the page charges the request to the project instead.
-      const pulled = await projectsOfQuotations([...new Set(rows.map((r) => r.quotationId))]);
-      res.json(rows.map((r) => ({ id: r.id, number: r.number, name: r.quotation.subject, sub: r.customer.name, project: pulled.get(r.quotationId) ?? null })));
+      res.json(await chargeableOrders(me, { q, take: 50 }));
       return;
     }
     if (kind === 'quotation') {

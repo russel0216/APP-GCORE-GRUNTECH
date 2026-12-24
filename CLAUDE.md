@@ -11030,3 +11030,34 @@ is the specification, push by push. The rules easy to break:
 - The employee reads their own released payslips (`/payroll/mine`, My Records
   › Payslips) with no right; the employer's share and HR's reasons are never
   sent there.
+
+## A reimbursement charged to a sales order (2026-12-24)
+
+Help ticket GT-HT-2026-0070 (Camille: supply orders have no project to
+charge), the owner's call on the proposal: per receipt, beside projects and
+office lines.
+
+- `ExpenseClaim.salesOrderId` / `ExpenseClaimLine.salesOrderId` (Restrict),
+  `LineCharge.salesOrderId` (optional — a budget request's items never carry
+  it; their own source does). One place each: an order beside a project or an
+  office line is a 400. `collapse()` keeps the claim whole or splits it as
+  ever. NEVER set on a liquidation — its budget request already counts on the
+  order.
+- **Which orders**: `chargeableOrders(me)` in `shared/budgetRequestSources.ts`
+  (the budget request picker's own list) — ISSUED, one the filer may read; one
+  whose cost a project holds is left off `GET /expense-claims/chargeable`'s
+  `salesOrders`. `checkOrderCharges()` refuses at save AND at submit (not
+  issued, not theirs, or "charge the receipt to GT-PRJ-… instead").
+- **It counts in `salesOrderSpend()`** through `orderClaims()`: pending is
+  requested, approved is incurred. No job ledger row. The card is
+  `chargeAgainstOrder()` / `claimOrder()` in `shared/chargeCards.ts` (the
+  order's quoted cost, one whole-cost row; over is said, never refused); the
+  order page's Purchasing card lists the claims for a cost viewer.
+- **A project built later takes them over** (`adoptOrderClaims()`, inside
+  `adoptBudgetRequests()`): claim and receipts take the project and the
+  Indirect Cost line, an approved amount is INCURRED there, one audit row each.
+- The route is the reimbursement's; "Project budget agreed" is passed over when
+  no project is charged. Commissions are untouched: they read the order's
+  declared cost.
+- A sales order named by a claim is not deleted or purged. verify-delivery pins
+  it (245).

@@ -70,8 +70,9 @@ interface ClaimAdvance {
 }
 
 /** A line's own place, on a claim charged line by line (2026-11-11). */
-export function linePlace(l: { job?: { number: string } | null; costCategory?: { name: string } | null; officeBudgetLine?: { code: string; name: string } | null }) {
+export function linePlace(l: { job?: { number: string } | null; costCategory?: { name: string } | null; officeBudgetLine?: { code: string; name: string } | null; salesOrder?: { number: string } | null }) {
   if (l.officeBudgetLine) return `Office · ${l.officeBudgetLine.code} ${l.officeBudgetLine.name}`;
+  if (l.salesOrder) return `Sales order ${l.salesOrder.number}`;
   if (l.job) return `${l.job.number}${l.costCategory ? ` · ${l.costCategory.name}` : ''}`;
   return 'Overheads';
 }
@@ -113,6 +114,8 @@ export interface Claim {
   costCategory: { id: string; name: string } | null;
   /** An office budget line instead of a project (2026-11-10). */
   officeBudgetLine?: CurrentOfficeLine | null;
+  /** A sales order with no project (2026-12-24). */
+  salesOrder?: { id: string; number: string; customer: { name: string } } | null;
   advance: ClaimAdvance | null;
   budgetRequest: ClaimAdvance | null;
   lines: {
@@ -132,6 +135,7 @@ export interface Claim {
     job?: { id: string; number: string; name: string } | null;
     costCategory?: { id: string; name: string } | null;
     officeBudgetLine?: CurrentOfficeLine | null;
+    salesOrder?: { id: string; number: string; customer: { name: string } } | null;
   }[];
   /** Charged line by line: each receipt names its own place. */
   split?: boolean;
@@ -202,7 +206,7 @@ export function Expenses() {
           <div>
             <div>{r.purpose}</div>
             <div className="faint">
-              {r.split ? 'Several places' : r.job ? <span className="mono">{r.job.number}</span> : r.officeBudgetLine ? `Office · ${r.officeBudgetLine.code} ${r.officeBudgetLine.name}` : 'Overheads'}
+              {r.split ? 'Several places' : r.job ? <span className="mono">{r.job.number}</span> : r.officeBudgetLine ? `Office · ${r.officeBudgetLine.code} ${r.officeBudgetLine.name}` : r.salesOrder ? `Sales order ${r.salesOrder.number}` : 'Overheads'}
               {source && (
                 <>
                   {' · liquidation of '}
@@ -417,6 +421,13 @@ export function ExpenseClaimDetail() {
                   {row.officeBudgetLine.code} {row.officeBudgetLine.name}
                 </Link>
               </>
+            ) : row.salesOrder ? (
+              <>
+                {' · charged to sales order '}
+                <Link to={`/g-ops/sales-orders/${row.salesOrder.id}`} className="mono">
+                  {row.salesOrder.number}
+                </Link>
+              </>
             ) : (
               ' · overheads'
             )}
@@ -505,8 +516,8 @@ export function ExpenseClaimDetail() {
       {(row.budgets ?? []).map((c) => (
         <BudgetCard key={c.title} budget={c.budget} lineName={c.budget.line?.name ?? ''} noun="This claim" title={c.title} />
       ))}
-      {row.budget && (row.budget.source === 'office' || row.costCategory) && (
-        <BudgetCard budget={row.budget} lineName={row.budget.source === 'office' ? (row.budget.line?.name ?? '') : (row.costCategory?.name ?? '')} noun="This claim" />
+      {row.budget && (row.budget.source !== 'project' || row.costCategory) && (
+        <BudgetCard budget={row.budget} lineName={row.budget.source !== 'project' ? (row.budget.line?.name ?? '') : (row.costCategory?.name ?? '')} noun="This claim" />
       )}
 
       {/* The receipts beside the decision: each file's first page is shown, so
@@ -651,6 +662,11 @@ export function ExpenseClaimDetail() {
                     {' '}
                     · {row.officeBudgetLine.code} {row.officeBudgetLine.name}
                   </span>
+                </>
+              ) : row.salesOrder ? (
+                <>
+                  Sales order <span className="mono">{row.salesOrder.number}</span>
+                  <span className="faint"> · {row.salesOrder.customer.name}</span>
                 </>
               ) : (
                 <span className="faint">overheads — no project charged</span>

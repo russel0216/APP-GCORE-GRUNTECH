@@ -118,7 +118,8 @@ import { exchangeRates } from '../shared/exchangeRates';
 import { QUOTATION_CURRENCIES, QUOTATION_CURRENCY_CODES } from '../shared/quotation';
 import { NO_CHARGE, chargeGroups, chargeKey, checkLineCharges, collapse, jobIdsOf, linesAsCharges, type LineCharge } from '../shared/lineCharges';
 import { requestPlaces } from '../shared/budgetRequestCharges';
-import { cardsPosition, claimCards } from '../shared/chargeCards';
+import { cardsPosition, claimCards, claimOrder, type OrderCharge } from '../shared/chargeCards';
+import { chargeableOrders, checkOrderCharges } from '../shared/budgetRequestSources';
 
 function asDate(value: string, label: string): Date {
   const date = new Date(value);
@@ -228,9 +229,10 @@ export function cashRequestSections(input: {
  * carries the position too. A settled or closed document prints the line
  * as it stands and says it takes nothing more.
  */
-export function budgetSections(b: ChargeBudget | OfficeCharge, lineName: string, noun: 'This claim' | 'This advance' | 'This request' | 'This bill', currency: string): PdfSection[] {
+export function budgetSections(b: ChargeBudget | OfficeCharge | OrderCharge, lineName: string, noun: 'This claim' | 'This advance' | 'This request' | 'This bill', currency: string): PdfSection[] {
   const money = (n: number) => formatMoney(n, currency);
   const office = b.source === 'office' ? b : null;
+  const order = b.source === 'sales_order';
   const rows: PdfTotal[] = [
     { label: `Budgeted — ${lineName}`, value: money(b.line?.budgeted ?? 0) },
     { label: office ? 'Cash out, to be accounted for' : 'Already committed', value: money(b.line?.committed ?? 0) },
@@ -249,12 +251,14 @@ export function budgetSections(b: ChargeBudget | OfficeCharge, lineName: string,
   return [
     {
       kind: 'text',
-      title: office ? `Against the office budget — ${office.office.name}` : 'Against the project budget',
+      title: office ? `Against the office budget — ${office.office.name}` : order ? "Against the sales order's cost" : 'Against the project budget',
       body: b.settled
         ? b.basis === 'settled'
           ? office
             ? `${noun} takes nothing more from the budget: what it spent is in the line's actual.`
-            : `${noun} takes nothing more from the budget: what it spent is on the ledger as incurred.`
+            : order
+              ? `${noun} takes nothing more from the budget: what it spent is counted in the order's cost.`
+              : `${noun} takes nothing more from the budget: what it spent is on the ledger as incurred.`
           : `${noun} takes nothing from the budget.`
         : office
           ? `The office budget's own figures for ${lineName}. Available = budget - cash out - actual; what is waiting for approval is shown and not subtracted.` +
@@ -263,7 +267,9 @@ export function budgetSections(b: ChargeBudget | OfficeCharge, lineName: string,
                 ? ` Over this line — room on: ${office.suggest.map((x) => `${x.code} ${x.name} (${money(x.remaining)})`).join('; ')}.`
                 : ' Over this line, and no other line of this budget has room for it.'
               : '')
-          : `Budget Monitoring's own figures for ${lineName}. Available = budgeted - committed - spent; what is waiting for approval is shown and not subtracted.`,
+          : order
+            ? `The quoted cost of ${lineName}, less what was bought and spent for it. What is waiting for approval is shown and not subtracted.`
+            : `Budget Monitoring's own figures for ${lineName}. Available = budgeted - committed - spent; what is waiting for approval is shown and not subtracted.`,
     },
     { kind: 'totals', rows },
   ];
@@ -3701,11 +3707,15 @@ registerAttachmentGuard('expense_claim', async (user, id) => {
   add: (user, id) => claimFileRule(user, id, ['DRAFT', 'PENDING_APPROVAL']),
 });
 
+/** The sales order a claim, or one of its receipts, is charged to (2026-12-24). */
+const CLAIM_ORDER_SELECT = { select: { id: true, number: true, customer: { select: { name: true } } } } satisfies Prisma.SalesOrderDefaultArgs;
+
 export const claimInclude = {
   claimedBy: { select: { id: true, name: true, email: true, ...USER_TEAM_SELECT.select } },
   job: { select: { id: true, number: true, name: true } },
   costCategory: { select: { id: true, name: true } },
   officeBudgetLine: OFFICE_LINE_SELECT,
+  salesOrder: CLAIM_ORDER_SELECT,
   // `amountRefunded`: unspent cash already handed back — the liquidation
   // report's paper takes it off what it says is owed back.
   advance: {
@@ -3718,7 +3728,7 @@ export const claimInclude = {
   // Each receipt's own place, on a claim charged line by line (2026-11-11).
   lines: {
     orderBy: { sortOrder: 'asc' },
-    include: { job: { select: { id: true, number: true, name: true } }, costCategory: { select: { id: true, name: true } }, officeBudgetLine: OFFICE_LINE_SELECT },
+    include: { job: { select: { id: true, number: true, name: true } }, costCategory: { select: { id: true, name: true } }, officeBudgetLine: OFFICE_LINE_SELECT, salesOrder: CLAIM_ORDER_SELECT },
   },
 } satisfies Prisma.ExpenseClaimInclude;
 
@@ -3832,8 +3842,9 @@ expenseRoutes.get(
 expenseRoutes.get(
   '/chargeable',
   requireAny('gfin.expenses.create', 'gfin.cash_advances.create'),
-  handler(async (_req, res) => {
-    const [jobs, categories] = await Promise.all([
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const [jobs, categories, orders] = await Promise.all([
       prisma.job.findMany({
         where: { status: { notIn: ['CANCELLED'] } },
         select: { id: true, number: true, name: true },
@@ -3845,8 +3856,10 @@ expenseRoutes.get(
         select: { id: true, name: true },
         orderBy: { sortOrder: 'asc' },
       }),
+      // Supply orders with no project (2026-12-24): one a project holds is the project's.
+      chargeableOrders(me, { take: 1000 }),
     ]);
-    res.json({ jobs, categories });
+    res.json({ jobs, categories, salesOrders: orders.filter((o) => !o.project).map(({ id, number, name, sub }) => ({ id, number, name, sub })) });
   }),
 );
 
@@ -3999,6 +4012,7 @@ expenseRoutes.get(
           job: { select: { number: true } },
           costCategory: { select: { name: true } },
           officeBudgetLine: { select: { code: true, name: true } },
+          salesOrder: { select: { number: true, customer: { select: { name: true } } } },
           ...LIQUIDATION_SOURCES,
         },
         orderBy: orderBy(q, CLAIM_SORTS, { claimDate: 'desc' }),
@@ -4051,7 +4065,7 @@ expenseRoutes.get(
             { title: r.claimedBy.name, body: r.purpose },
             source ? { title: 'Liquidation', body: source.number } : 'Reimbursement',
             formatShortDate(r.claimDate),
-            r.job ? { title: r.job.number, body: r.costCategory?.name ?? undefined } : r.officeBudgetLine ? { title: r.officeBudgetLine.code, body: r.officeBudgetLine.name } : 'Overheads',
+            r.job ? { title: r.job.number, body: r.costCategory?.name ?? undefined } : r.officeBudgetLine ? { title: r.officeBudgetLine.code, body: r.officeBudgetLine.name } : r.salesOrder ? { title: `Sales order ${r.salesOrder.number}`, body: r.salesOrder.customer.name } : r.split ? 'Several places' : 'Overheads',
             bracketed(formatAmount(num(r.total)), inSum),
             owed > 0 ? formatAmount(owed) : '',
             statusLabel(r.status),
@@ -4116,7 +4130,7 @@ expenseRoutes.get(
       // Budget Monitoring reads it, this claim and what is left after — so the
       // approver sees the remaining budget before anything posts.
       // Charged to an office budget line instead (2026-11-10): that line's position.
-      budget: row.split ? null : ((await claimBudget(row)) ?? (await claimOffice(row))),
+      budget: row.split ? null : ((await claimBudget(row)) ?? (await claimOffice(row)) ?? (await claimOrder(row))),
       // Charged line by line (2026-11-11): one card per place its receipts land.
       budgets: await claimCards(row),
     });
@@ -4130,6 +4144,8 @@ const claimSchema = z.object({
   costCategoryId: z.string().optional().nullable(),
   /** An office budget line instead of a project (2026-11-10). */
   officeBudgetLineId: z.string().optional().nullable(),
+  /** Or a sales order with no project (2026-12-24). */
+  salesOrderId: z.string().optional().nullable(),
   /** Set when this claim liquidates a cash advance. */
   advanceId: z.string().optional().nullable(),
   /** Set when this claim liquidates a budget request (project cash). Never both. */
@@ -4154,6 +4170,7 @@ const claimSchema = z.object({
         jobId: z.string().optional().nullable(),
         costCategoryId: z.string().optional().nullable(),
         officeBudgetLineId: z.string().optional().nullable(),
+        salesOrderId: z.string().optional().nullable(),
       }),
     )
     .min(1, 'A claim needs at least one line'),
@@ -4195,15 +4212,21 @@ function claimLines(input: z.infer<typeof claimSchema>['lines'], charges?: LineC
  * item by item names each receipt's place, which must be one of the request's.
  */
 async function claimCharges(
+  me: ResolvedUser,
   body: z.infer<typeof claimSchema>,
   header: LineCharge,
-  opts: { forced?: boolean; splitSource?: { number: string; places: LineCharge[] } | null; keepOffice?: (string | null)[] },
+  opts: { forced?: boolean; splitSource?: { number: string; places: LineCharge[] } | null; keepOffice?: (string | null)[]; keepOrders?: (string | null)[] },
 ) {
   if (opts.forced) return { split: false, header, lines: body.lines.map(() => NO_CHARGE) };
-  const sent = body.lines.map((l) => ({ jobId: l.jobId || null, costCategoryId: l.costCategoryId || null, officeBudgetLineId: l.officeBudgetLineId || null }));
+  const sent = body.lines.map((l) => ({ jobId: l.jobId || null, costCategoryId: l.costCategoryId || null, officeBudgetLineId: l.officeBudgetLineId || null, salesOrderId: l.salesOrderId || null }));
+  // One place each: a sales order never beside a project or an office line.
+  if ([header, ...sent].some((c) => c.salesOrderId && (c.jobId || c.officeBudgetLineId))) {
+    throw badRequest('Charge it to one place — a sales order, a project or an office budget line');
+  }
   const out = collapse(sent, header);
   const places = out.split ? out.lines : [out.header];
   await checkLineCharges(places, { keepOffice: opts.keepOffice, requireCharge: !!opts.splitSource });
+  await checkOrderCharges(me, places.map((p) => p.salesOrderId), opts.keepOrders);
   if (opts.splitSource) {
     const allowed = new Set(opts.splitSource.places.map(chargeKey));
     for (const [i, c] of places.entries()) {
@@ -4307,11 +4330,12 @@ expenseRoutes.post(
       costCategoryId = null;
     }
 
-    const charged = await claimCharges(body, { jobId, costCategoryId, officeBudgetLineId }, {
+    const charged = await claimCharges(me, body, { jobId, costCategoryId, officeBudgetLineId, salesOrderId: body.advanceId || body.budgetRequestId ? null : body.salesOrderId || null }, {
       forced: !!body.advanceId || (!!body.budgetRequestId && !splitSource),
       splitSource,
     });
     ({ jobId, costCategoryId, officeBudgetLineId } = charged.header);
+    const salesOrderId = charged.header.salesOrderId ?? null;
     const { total, lines } = claimLines(body.lines, charged.lines);
     const claim = await prisma.$transaction(async (tx) => {
       const number = await nextNumber('expense', tx);
@@ -4322,6 +4346,7 @@ expenseRoutes.post(
           jobId,
           costCategoryId,
           officeBudgetLineId,
+          salesOrderId,
           split: charged.split,
           advanceId: body.advanceId || null,
           budgetRequestId: body.budgetRequestId || null,
@@ -4373,7 +4398,7 @@ expenseRoutes.put(
       include: {
         advance: { select: { number: true, jobId: true, costCategoryId: true, officeBudgetLineId: true } },
         budgetRequest: { select: { id: true, number: true, jobId: true, costCategoryId: true, officeBudgetLineId: true, split: true } },
-        lines: { select: { officeBudgetLineId: true } },
+        lines: { select: { officeBudgetLineId: true, salesOrderId: true } },
       },
     });
     if (!existing) throw notFound('Expense claim not found');
@@ -4416,7 +4441,7 @@ expenseRoutes.put(
       jobId = body.jobId || null;
       costCategoryId = body.costCategoryId || null;
       // Left out, the line stays; null clears it.
-      officeBudgetLineId = body.officeBudgetLineId === undefined ? (jobId ? null : existing.officeBudgetLineId) : body.officeBudgetLineId || null;
+      officeBudgetLineId = body.officeBudgetLineId === undefined ? (jobId || body.salesOrderId ? null : existing.officeBudgetLineId) : body.officeBudgetLineId || null;
       if (officeBudgetLineId) {
         assertOneCharge(jobId, officeBudgetLineId);
         costCategoryId = null;
@@ -4424,12 +4449,14 @@ expenseRoutes.put(
     }
     const splitSource =
       existing.budgetRequest?.split ? { number: existing.budgetRequest.number, places: await requestPlaces(existing.budgetRequest.id) } : null;
-    const charged = await claimCharges(body, { jobId, costCategoryId, officeBudgetLineId }, {
+    const charged = await claimCharges(me, body, { jobId, costCategoryId, officeBudgetLineId, salesOrderId: source ? null : body.salesOrderId || null }, {
       forced: !!source && !splitSource,
       splitSource,
       keepOffice: [existing.officeBudgetLineId, ...existing.lines.map((l) => l.officeBudgetLineId)],
+      keepOrders: [existing.salesOrderId, ...existing.lines.map((l) => l.salesOrderId)],
     });
     ({ jobId, costCategoryId, officeBudgetLineId } = charged.header);
+    const salesOrderId = charged.header.salesOrderId ?? null;
 
     const { total, lines } = claimLines(body.lines, charged.lines);
     const claimDate = body.claimDate ? asDate(body.claimDate, 'Claim date') : existing.claimDate;
@@ -4440,6 +4467,7 @@ expenseRoutes.put(
           jobId,
           costCategoryId,
           officeBudgetLineId,
+          salesOrderId,
           split: charged.split,
           claimDate,
           purpose: body.purpose,
@@ -4552,12 +4580,17 @@ expenseRoutes.post(
     const budget = claim.split ? null : await claimBudget(claim);
     const currency = await companyCurrency();
     const office = budget || claim.split ? null : await claimOffice(claim);
+    // The order may have been reopened, or a project built from it, since the draft was saved.
+    await checkOrderCharges(me, [claim.salesOrderId, ...claim.lines.map((l) => l.salesOrderId)], [claim.salesOrderId, ...claim.lines.map((l) => l.salesOrderId)]);
+    const order = claim.split ? null : await claimOrder(claim);
     const cards = await claimCards(claim);
     const position =
       budget && claim.costCategory
         ? ` (${budgetPosition(budget, claim.costCategory.name, (n) => formatMoney(n, currency))})`
         : office
           ? ` (${officePosition(office, (n) => formatMoney(n, currency))})`
+          : order
+            ? ` (${cardsPosition([{ title: order.line.name, budget: order }], (n) => formatMoney(n, currency))})`
           : cards.length
             ? ` (${cardsPosition(cards, (n) => formatMoney(n, currency))})`
             : '';
@@ -4691,7 +4724,7 @@ async function claimNotApplied(claimId: string, outcome: ApprovalOutcome) {
 export const settleExpense = async (approval: ApprovalRequest, outcome: ApprovalOutcome) => {
   const claim = await prisma.expenseClaim.findUnique({
     where: { id: approval.documentId },
-    include: { claimedBy: true, job: true, advance: true, budgetRequest: true },
+    include: { claimedBy: true, job: true, salesOrder: { select: { number: true } }, advance: true, budgetRequest: true },
   });
   if (!claim) return;
   if (claim.status !== 'PENDING_APPROVAL') return claimNotApplied(claim.id, outcome);
@@ -4719,12 +4752,15 @@ export const settleExpense = async (approval: ApprovalRequest, outcome: Approval
   const total = num(claim.total);
   // Each place the receipts are charged (2026-11-11): one INCURRED row per
   // project and budget line; the office lines read the claim off the lines.
-  const claimLinesNow = await prisma.expenseClaimLine.findMany({ where: { claimId: claim.id }, include: { job: { select: { number: true } } } });
+  const claimLinesNow = await prisma.expenseClaimLine.findMany({ where: { claimId: claim.id }, include: { job: { select: { number: true } }, salesOrder: { select: { number: true } } } });
   const groups = chargeGroups(linesAsCharges(claim, claimLinesNow)).filter((g) => g.charge.jobId && g.charge.costCategoryId && g.amount > 0);
   const postable = groups.length > 0 && total > 0;
   const chargedTo = claim.split
     ? [...new Set(claimLinesNow.filter((l) => l.jobId).map((l) => l.job!.number))].join(', ')
     : claim.job?.number ?? '';
+  // A sales order has no ledger: its cost reads the claim (`salesOrderSpend`).
+  const onOrders = [...new Set([claim.salesOrder?.number, ...claimLinesNow.map((l) => l.salesOrder?.number)].filter((n): n is string => !!n))];
+  const orderWords = onOrders.length ? `, counted in the cost of sales order ${onOrders.join(', ')}` : '';
   const payable = claimPayable(claim);
   const released = source ? num(source.amountReleased) : 0;
   const refundDue = source ? cents(Math.max(0, released - total)) : 0;
@@ -4785,8 +4821,8 @@ export const settleExpense = async (approval: ApprovalRequest, outcome: Approval
     summary: source
       ? `${claim.number} approved — ${total} spent against ${source.number}${postable ? `, charged to ${chargedTo}` : ''}; ${payable > 0 ? `${payable} owed to ${claim.claimedBy.name}` : refundDue > 0 ? `${refundDue} owed back` : 'settled exactly'}`
       : postable
-        ? `${claim.number} approved — ${total} charged to ${chargedTo} and owed to ${claim.claimedBy.name}`
-        : `${claim.number} approved — ${total} owed to ${claim.claimedBy.name}, no project charged`,
+        ? `${claim.number} approved — ${total} charged to ${chargedTo} and owed to ${claim.claimedBy.name}${orderWords}`
+        : `${claim.number} approved — ${total} owed to ${claim.claimedBy.name}${orderWords || ', no project charged'}`,
   });
 };
 onApprovalSettled('expense', settleExpense);
@@ -5008,12 +5044,16 @@ expenseRoutes.get(
           { label: 'Claimed by', value: claim.claimedBy.name },
           { label: 'Purpose', value: claim.purpose },
           {
-            label: claim.officeBudgetLine ? 'Office budget' : 'Project',
-            value: claim.job
+            label: claim.officeBudgetLine ? 'Office budget' : claim.salesOrder ? 'Sales order' : 'Project',
+            value: claim.split
+              ? 'Several places'
+              : claim.job
               ? `${claim.job.number} — ${claim.job.name}`
               : claim.officeBudgetLine
                 ? `${claim.officeBudgetLine.budget.name} — ${claim.officeBudgetLine.code} ${claim.officeBudgetLine.name}`
-                : 'Overheads',
+                : claim.salesOrder
+                  ? `${claim.salesOrder.number} — ${claim.salesOrder.customer.name}`
+                  : 'Overheads',
           },
           { label: 'Budget line', value: claim.costCategory?.name ?? '—' },
           ...(claim.advance ? [{ label: 'Liquidates', value: claim.advance.number }] : []),
@@ -5049,6 +5089,8 @@ expenseRoutes.get(
     if (budget) sections.push(...budgetSections(budget, claim.costCategory?.name ?? '—', 'This claim', currency));
     const office = budget || claim.split ? null : await claimOffice(claim);
     if (office) sections.push(...budgetSections(office, office.line.name, 'This claim', currency));
+    const onOrder = budget || office || claim.split ? null : await claimOrder(claim);
+    if (onOrder) sections.push(...budgetSections(onOrder, onOrder.line.name, 'This claim', currency));
     // Charged line by line: one block per place.
     for (const card of await claimCards(claim)) sections.push(...budgetSections(card.budget, card.title, 'This claim', currency));
     if (claim.notes) sections.push({ kind: 'text', title: 'Notes', body: claim.notes });

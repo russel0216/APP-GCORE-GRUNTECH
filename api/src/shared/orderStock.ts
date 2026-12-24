@@ -137,6 +137,29 @@ const PR_LIVE = ['APPROVED', 'PARTIALLY_ORDERED', 'ORDERED'] as const;
 const PO_OPEN = ['ISSUED', 'PARTIALLY_RECEIVED'] as const;
 
 /**
+ * The reimbursements charged to a sales order (2026-12-24, GT-HT-2026-0070: a
+ * supply order has no project to charge) — whole, or by the receipts that name
+ * it — waiting for approval or approved, each with the amount that is the
+ * order's. A liquidation names no order: its budget request is counted instead.
+ */
+export async function orderClaims(salesOrderId: string, db: Tx | typeof prisma = prisma, excludeClaimId?: string) {
+  const rows = await db.expenseClaim.findMany({
+    where: {
+      status: { in: ['PENDING_APPROVAL', 'APPROVED', 'REIMBURSED', 'SETTLED'] },
+      OR: [{ split: false, salesOrderId }, { split: true, lines: { some: { salesOrderId } } }],
+      ...(excludeClaimId ? { id: { not: excludeClaimId } } : {}),
+    },
+    select: { id: true, number: true, status: true, split: true, total: true, claimDate: true, purpose: true, claimedBy: { select: { name: true } }, lines: { where: { salesOrderId }, select: { amount: true } } },
+    orderBy: { claimDate: 'desc' },
+  });
+  return rows.map(({ lines, split, total, claimedBy, ...r }) => ({
+    ...r,
+    claimedBy: claimedBy.name,
+    amount: split ? cents(lines.reduce((t, l) => t + num(l.amount), 0)) : num(total),
+  }));
+}
+
+/**
  * What a sales order has spent buying for itself, read off the documents —
  * the deal's Actual cost card and the requisition page's budget panel. All in
  * pesos: the order's quoted cost at its quotation's rate.
@@ -148,8 +171,8 @@ const PO_OPEN = ['ISSUED', 'PARTIALLY_RECEIVED'] as const;
  * - incurred: what incoming reports received (at the cost taken in);
  * - left: quoted − committed − incurred.
  */
-export async function salesOrderSpend(salesOrderId: string, db: Tx | typeof prisma = prisma, opts: { excludeBudgetRequestId?: string } = {}) {
-  const [order, requests, orders, received, cash] = await Promise.all([
+export async function salesOrderSpend(salesOrderId: string, db: Tx | typeof prisma = prisma, opts: { excludeBudgetRequestId?: string; excludeClaimId?: string } = {}) {
+  const [order, requests, orders, received, cash, receipts] = await Promise.all([
     db.salesOrder.findUnique({
       where: { id: salesOrderId },
       select: {
@@ -195,6 +218,7 @@ export async function salesOrderSpend(salesOrderId: string, db: Tx | typeof pris
       },
       select: REQUEST_MONEY,
     }),
+    orderClaims(salesOrderId, db, opts.excludeClaimId),
   ]);
   if (!order) return null;
   const quoted = inBase(
@@ -220,6 +244,11 @@ export async function salesOrderSpend(salesOrderId: string, db: Tx | typeof pris
     const m = requestMoney(r);
     committed += m.cashOut;
     incurred += m.spent;
+  }
+  // Reimbursements charged to the order (2026-12-24): asked while they wait, spent once approved.
+  for (const c of receipts) {
+    if (c.status === 'PENDING_APPROVAL') requested += c.amount;
+    else incurred += c.amount;
   }
   return {
     salesOrderId: order.id,

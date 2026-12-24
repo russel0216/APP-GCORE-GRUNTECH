@@ -15,28 +15,41 @@ export interface LineCharge {
   jobId: string;
   costCategoryId: string;
   officeBudgetLineId: string;
+  /** A reimbursement's only (2026-12-24): a sales order with no project. */
+  salesOrderId?: string;
 }
 
 export const NO_CHARGE: LineCharge = { jobId: '', costCategoryId: '', officeBudgetLineId: '' };
 
-export const chargeKey = (c: LineCharge) => (c.officeBudgetLineId ? `o:${c.officeBudgetLineId}` : c.jobId ? `p:${c.jobId}:${c.costCategoryId}` : 'none');
+export const chargeKey = (c: LineCharge) => (c.officeBudgetLineId ? `o:${c.officeBudgetLineId}` : c.salesOrderId ? `s:${c.salesOrderId}` : c.jobId ? `p:${c.jobId}:${c.costCategoryId}` : 'none');
 
 /** The place as the API takes it: nulls, never empty strings. */
 export const chargeBody = (c: LineCharge) => ({
   jobId: c.jobId || null,
   costCategoryId: c.jobId ? c.costCategoryId || null : null,
   officeBudgetLineId: c.jobId ? null : c.officeBudgetLineId || null,
+  salesOrderId: c.jobId || c.officeBudgetLineId ? null : c.salesOrderId || null,
 });
 
 /** A line's own place, as the API sent it back. */
-export function chargeOf(l: { job?: { id: string } | null; costCategory?: { id: string } | null; officeBudgetLine?: { id: string } | null }): LineCharge {
-  return { jobId: l.job?.id ?? '', costCategoryId: l.costCategory?.id ?? '', officeBudgetLineId: l.officeBudgetLine?.id ?? '' };
+export function chargeOf(l: { job?: { id: string } | null; costCategory?: { id: string } | null; officeBudgetLine?: { id: string } | null; salesOrder?: { id: string } | null }): LineCharge {
+  return { jobId: l.job?.id ?? '', costCategoryId: l.costCategory?.id ?? '', officeBudgetLineId: l.officeBudgetLine?.id ?? '', salesOrderId: l.salesOrder?.id ?? '' };
+}
+
+export interface SalesOrderOption {
+  id: string;
+  number: string;
+  /** What the deal is for, and its customer. */
+  name: string;
+  sub: string;
 }
 
 export interface ChargeChoices {
   jobs: { id: string; number: string; name: string }[];
   categories: { id: string; name: string }[];
   officeBudgets: OfficeBudgetOption[];
+  /** Issued sales orders with no project (a reimbursement's choice). */
+  salesOrders?: SalesOrderOption[];
   /** A place a line already carries that the lists no longer offer (a closed line, a project since finished). */
   kept?: { value: string; label: string }[];
   /** Overheads (no budget) allowed — a reimbursement; never on a budget request's split line. */
@@ -51,6 +64,10 @@ export function chargeLabel(c: LineCharge, choices: ChargeChoices): string {
       if (l) return `Office · ${l.code} ${l.name}`;
     }
     return choices.kept?.find((k) => k.value === `o:${c.officeBudgetLineId}`)?.label ?? 'Office budget line';
+  }
+  if (c.salesOrderId) {
+    const so = choices.salesOrders?.find((o) => o.id === c.salesOrderId);
+    return so ? `Sales order ${so.number}` : (choices.kept?.find((k) => k.value === `s:${c.salesOrderId}`)?.label ?? 'Sales order');
   }
   if (c.jobId) {
     const job = choices.jobs.find((j) => j.id === c.jobId);
@@ -77,9 +94,9 @@ export function ChargeCell({
   label: string;
   invalid?: boolean;
 }) {
-  const where = value.officeBudgetLineId ? `o:${value.officeBudgetLineId}` : value.jobId ? `p:${value.jobId}` : '';
+  const where = value.officeBudgetLineId ? `o:${value.officeBudgetLineId}` : value.salesOrderId ? `s:${value.salesOrderId}` : value.jobId ? `p:${value.jobId}` : '';
   const keptHere = (choices.kept ?? []).filter(
-    (k) => k.value === where && !choices.jobs.some((j) => `p:${j.id}` === k.value) && !choices.officeBudgets.some((b) => b.lines.some((l) => `o:${l.id}` === k.value)),
+    (k) => k.value === where && !choices.jobs.some((j) => `p:${j.id}` === k.value) && !choices.officeBudgets.some((b) => b.lines.some((l) => `o:${l.id}` === k.value)) && !(choices.salesOrders ?? []).some((o) => `s:${o.id}` === k.value),
   );
   return (
     <div className="fin-line-stack line-charge">
@@ -91,6 +108,7 @@ export function ChargeCell({
           const v = e.target.value;
           if (v.startsWith('p:')) onChange({ jobId: v.slice(2), costCategoryId: value.jobId === v.slice(2) ? value.costCategoryId : '', officeBudgetLineId: '' });
           else if (v.startsWith('o:')) onChange({ jobId: '', costCategoryId: '', officeBudgetLineId: v.slice(2) });
+          else if (v.startsWith('s:')) onChange({ ...NO_CHARGE, salesOrderId: v.slice(2) });
           else onChange(NO_CHARGE);
         }}
       >
@@ -105,6 +123,15 @@ export function ChargeCell({
             {choices.jobs.map((j) => (
               <option key={j.id} value={`p:${j.id}`}>
                 {j.number} — {j.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {(choices.salesOrders ?? []).length > 0 && (
+          <optgroup label="Sales orders with no project">
+            {choices.salesOrders!.map((o) => (
+              <option key={o.id} value={`s:${o.id}`}>
+                {o.number} — {o.sub} — {o.name}
               </option>
             ))}
           </optgroup>

@@ -10,7 +10,7 @@ import { todayLocal } from '../../lib/day';
 import type { Route } from '../chain/PurchaseRequisitionEditor';
 import type { Claim } from './Expenses';
 import { OfficeLineAdvice, OfficeLineSelect, useOfficeLines, type CurrentOfficeLine } from '../../components/OfficeLine';
-import { ChargeCell, chargeBody, chargeKey, chargeOf, type LineCharge } from '../../components/LineCharge';
+import { ChargeCell, chargeBody, chargeKey, chargeOf, type LineCharge, type SalesOrderOption } from '../../components/LineCharge';
 import { SearchSelect } from '../../components/SearchSelect';
 import { MemoryInput } from '../../components/MemoryInput';
 import { PendingFiles } from '../../components/PendingFiles';
@@ -73,6 +73,8 @@ interface Header {
   jobId: string;
   costCategoryId: string;
   officeBudgetLineId: string;
+  /** A sales order with no project (2026-12-24) — instead of a project or an office line. */
+  salesOrderId: string;
 }
 
 let nextKey = 0;
@@ -125,7 +127,8 @@ export function ClaimEditor() {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [attempted, setAttempted] = useState(false);
-  const [header, setHeader] = useState<Header>({ claimDate: today, purpose: '', jobId: '', costCategoryId: '', officeBudgetLineId: '' });
+  const [header, setHeader] = useState<Header>({ claimDate: today, purpose: '', jobId: '', costCategoryId: '', officeBudgetLineId: '', salesOrderId: '' });
+  const [salesOrders, setSalesOrders] = useState<SalesOrderOption[]>([]);
   const officeBudgets = useOfficeLines();
   const [lines, setLines] = useState<Line[]>(() => [blankLine(today)]);
   const [files, setFiles] = useState<File[]>([]);
@@ -158,7 +161,7 @@ export function ClaimEditor() {
               split: !!from.split,
             };
           }
-          h = { claimDate: id ? row.claimDate.slice(0, 10) : today, purpose: row.purpose, jobId: row.job?.id ?? '', costCategoryId: row.costCategory?.id ?? '', officeBudgetLineId: row.officeBudgetLine?.id ?? '' };
+          h = { claimDate: id ? row.claimDate.slice(0, 10) : today, purpose: row.purpose, jobId: row.job?.id ?? '', costCategoryId: row.costCategory?.id ?? '', officeBudgetLineId: row.officeBudgetLine?.id ?? '', salesOrderId: row.salesOrder?.id ?? '' };
           ls = row.lines.length
             ? row.lines.map((l) => ({
                 key: newKey(),
@@ -216,11 +219,13 @@ export function ClaimEditor() {
           // Not /jobs/lookup: naming the project you spent money on is not the
           // same right as project-management access, and the filing roles hold none.
           const c = await api
-            .get<{ jobs: typeof jobs; categories: typeof categories }>('/expense-claims/chargeable')
-            .catch(() => ({ jobs: [], categories: [] }));
+            .get<{ jobs: typeof jobs; categories: typeof categories; salesOrders?: SalesOrderOption[] }>('/expense-claims/chargeable')
+            .catch(() => ({ jobs: [], categories: [], salesOrders: [] }));
           if (!live) return;
           setJobs(c.jobs);
           setCategories(c.categories);
+          // A liquidation is charged where its cash was approved to go, never to an order.
+          if (!src) setSalesOrders(c.salesOrders ?? []);
         }
         if (!live) return;
         setSource(src);
@@ -245,7 +250,7 @@ export function ClaimEditor() {
   // A liquidation of something charged whole keeps that place; one of a
   // request charged item by item names each receipt's.
   const perLine = !source || !!source.split;
-  const headerCharge: LineCharge = { jobId: header.jobId, costCategoryId: header.jobId ? header.costCategoryId : '', officeBudgetLineId: header.jobId ? '' : header.officeBudgetLineId };
+  const headerCharge: LineCharge = { jobId: header.jobId, costCategoryId: header.jobId ? header.costCategoryId : '', officeBudgetLineId: header.jobId || header.salesOrderId ? '' : header.officeBudgetLineId, salesOrderId: header.jobId ? '' : header.salesOrderId };
   const placeOf = (l: Line): LineCharge => l.charge ?? headerCharge;
   const places = new Set(sent.map((l) => chargeKey(placeOf(l))));
   const chargedJobIds = [...new Set((perLine ? sent.map(placeOf) : [source?.job ? { jobId: source.job.id } : { jobId: '' }]).map((c) => c.jobId).filter(Boolean))];
@@ -339,7 +344,8 @@ export function ClaimEditor() {
       budgetRequestId: source?.kind === 'budgetRequest' ? source.id : null,
       jobId: source ? source.job?.id ?? null : header.jobId || null,
       costCategoryId: source ? source.costCategory?.id ?? null : header.jobId ? header.costCategoryId || null : null,
-      officeBudgetLineId: source ? null : header.jobId ? null : header.officeBudgetLineId || null,
+      officeBudgetLineId: source ? null : header.jobId || header.salesOrderId ? null : header.officeBudgetLineId || null,
+      salesOrderId: source || header.jobId ? null : header.salesOrderId || null,
       lines: sent.map((l) => ({
         spentOn: l.spentOn,
         description: l.description.trim(),
@@ -501,12 +507,12 @@ export function ClaimEditor() {
                 </Field>
               ) : (
                 <>
-                  <Field label="Charge to project" hint="Every receipt takes this unless its own line says otherwise. Leave empty for an office expense — then choose its office budget line">
+                  <Field label="Charge to project" hint="Every receipt takes this unless its own line says otherwise. Leave empty for a sales order or an office expense — then choose it below">
                     <SearchSelect
                       value={header.jobId}
-                      onChange={(e) => setHeader((h) => ({ ...h, jobId: e.target.value, costCategoryId: e.target.value ? h.costCategoryId : '', officeBudgetLineId: e.target.value ? '' : h.officeBudgetLineId }))}
+                      onChange={(e) => setHeader((h) => ({ ...h, jobId: e.target.value, costCategoryId: e.target.value ? h.costCategoryId : '', officeBudgetLineId: e.target.value ? '' : h.officeBudgetLineId, salesOrderId: e.target.value ? '' : h.salesOrderId }))}
                     >
-                      <option value="">— none (office) —</option>
+                      <option value="">— none —</option>
                       {existing?.job && !jobs.some((j) => j.id === existing.job?.id) && (
                         <option value={existing.job.id}>
                           {existing.job.number} — {existing.job.name}
@@ -531,7 +537,24 @@ export function ClaimEditor() {
                       </select>
                     </Field>
                   )}
-                  {!header.jobId && (officeBudgets.length > 0 || header.officeBudgetLineId) && (
+                  {!header.jobId && (salesOrders.length > 0 || header.salesOrderId) && (
+                    <Field label="Sales order" hint="For a supply order with no project. An order that has a project is charged through the project">
+                      <SearchSelect value={header.salesOrderId} onChange={(e) => setHeader((h) => ({ ...h, salesOrderId: e.target.value, officeBudgetLineId: e.target.value ? '' : h.officeBudgetLineId }))}>
+                        <option value="">— none —</option>
+                        {existing?.salesOrder && !salesOrders.some((o) => o.id === existing.salesOrder?.id) && (
+                          <option value={existing.salesOrder.id}>
+                            {existing.salesOrder.number} — {existing.salesOrder.customer.name}
+                          </option>
+                        )}
+                        {salesOrders.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.number} — {o.sub} — {o.name}
+                          </option>
+                        ))}
+                      </SearchSelect>
+                    </Field>
+                  )}
+                  {!header.jobId && !header.salesOrderId && (officeBudgets.length > 0 || header.officeBudgetLineId) && (
                     <Field
                       label="Office budget line"
                       hint={<OfficeLineAdvice budgets={officeBudgets} value={header.officeBudgetLineId} amount={total} onPick={(id) => setHeader((h) => ({ ...h, officeBudgetLineId: id }))} />}
@@ -565,7 +588,7 @@ export function ClaimEditor() {
               <p className="prq-hint">
                 {source?.split
                   ? `${source.number} was approved for several places — say which one each receipt is charged to.`
-                  : 'Each receipt is charged to the claim’s “Charge to” unless you change its own line — a credit card statement can spread over several projects and the office.'}
+                  : 'Each receipt is charged to the claim’s “Charge to” unless you change its own line — a credit card statement can spread over several projects, sales orders and the office.'}
                 {places.size > 1 ? ` This claim is charged to ${places.size} places.` : ''}
               </p>
             )}
@@ -694,10 +717,12 @@ export function ClaimEditor() {
                                 jobs,
                                 categories,
                                 officeBudgets,
+                                salesOrders,
                                 allowNone: !source,
                                 kept: existing?.lines.flatMap((x) => [
                                   ...(x.job ? [{ value: `p:${x.job.id}`, label: `${x.job.number} — ${x.job.name}` }] : []),
                                   ...(x.officeBudgetLine ? [{ value: `o:${x.officeBudgetLine.id}`, label: `${x.officeBudgetLine.code} ${x.officeBudgetLine.name} (closed)` }] : []),
+                                  ...(x.salesOrder ? [{ value: `s:${x.salesOrder.id}`, label: `${x.salesOrder.number} — ${x.salesOrder.customer.name}` }] : []),
                                 ]),
                               }}
                               onChange={(c) => setLine(l.key, { charge: c })}

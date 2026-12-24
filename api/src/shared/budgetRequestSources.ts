@@ -7,7 +7,7 @@ import { postJobCost } from './inventory';
 import { inBase, RATE_SELECT } from './exchangeRates';
 import { revisionCostingIds } from './costingSets';
 import { valueRevision } from './pipeline';
-import { salesOrderSpend } from './orderStock';
+import { orderClaims, salesOrderSpend } from './orderStock';
 import { visibleOwners } from './team';
 import type { ResolvedUser } from '../permissions/resolve';
 import { OFFICE_LINE_SELECT, officeLineFor } from './officeBudget';
@@ -291,6 +291,99 @@ export async function checkSource(me: ResolvedUser, body: SourceInput, keepOffic
   return { columns: { ...columns, costingId: c.id }, number: c.number, kind: 'costing' as const };
 }
 
+/**
+ * The issued sales orders `me` may charge something to, newest first — their
+ * own, their team's, their reports' or everybody's (View All) — each with the
+ * project that already holds its cost, if any. The budget request's picker and
+ * the reimbursement's read this one list.
+ */
+export async function chargeableOrders(me: ResolvedUser, opts: { q?: string; take: number }) {
+  const like = opts.q ? { contains: opts.q, mode: 'insensitive' as const } : undefined;
+  let ids: string[] | null = null;
+  if (!me.isSuperAdmin && !me.permissions.has('gops.sales_orders.view_all')) {
+    const reports = await prisma.user.findMany({ where: { supervisorId: me.id }, select: { id: true } });
+    ids = [me.id, ...visibleOwners(me, 'gops', 'sales_orders'), ...reports.map((u) => u.id)];
+  }
+  const rows = await prisma.salesOrder.findMany({
+    where: { status: 'ISSUED', ...(ids ? { ownerId: { in: ids } } : {}), ...(like ? { OR: [{ number: like }, { quotation: { subject: like } }, { customer: { name: like } }] } : {}) },
+    select: { id: true, number: true, quotationId: true, quotation: { select: { subject: true } }, customer: { select: { name: true } } },
+    orderBy: { createdAt: 'desc' },
+    take: opts.take,
+  });
+  // One whose cost a project already holds (2026-11-14) carries that project.
+  const pulled = await projectsOfQuotations([...new Set(rows.map((r) => r.quotationId))]);
+  return rows.map((r) => ({ id: r.id, number: r.number, name: r.quotation.subject, sub: r.customer.name, project: pulled.get(r.quotationId) ?? null }));
+}
+
+/**
+ * May a reimbursement be charged to these sales orders (2026-12-24)? The
+ * budget request's rule: issued, one the filer may read, and no project
+ * holding its cost — then the receipt is the project's. `keep` are orders the
+ * draft already names, so finance may correct a claim on an order of someone
+ * else's; what the order IS (issued, no project) is still asked.
+ */
+export async function checkOrderCharges(me: ResolvedUser, orderIds: (string | null | undefined)[], keep: (string | null | undefined)[] = []) {
+  for (const id of new Set(orderIds.filter((x): x is string => !!x))) {
+    const so = await prisma.salesOrder.findUnique({ where: { id }, select: { number: true, status: true, ownerId: true, quotationId: true } });
+    if (!so) throw badRequest('That sales order is not on file');
+    if (so.status !== 'ISSUED') throw badRequest(`${so.number} is not issued — a receipt is charged to an issued sales order`);
+    if (!keep.includes(id) && !(await mayRaiseOn(me, 'sales_orders', so.ownerId))) throw forbidden(`You cannot charge a receipt to ${so.number}`);
+    const job = await projectOfQuotation(so.quotationId);
+    if (job) throw badRequest(`${so.number}'s cost is already in project ${job.number}'s budget — charge the receipt to ${job.number} instead`);
+  }
+}
+
+/**
+ * Reimbursements charged to a sales order become its project's when one is
+ * built (2026-12-24): each receipt takes the project and the Indirect Cost
+ * line, and an approved claim's amount is INCURRED there now, as its own
+ * approval would have. A draft or pending one posts when it is approved.
+ */
+async function adoptOrderClaims(tx: Tx, jobId: string, jobNumber: string, orderIds: string[], actor?: { id: string; name: string }) {
+  if (!orderIds.length) return;
+  const category =
+    (await tx.costCategory.findFirst({ where: { code: 'IND' }, select: { id: true } })) ??
+    (await tx.costCategory.findFirst({ orderBy: { sortOrder: 'desc' }, select: { id: true } }));
+  if (!category) return;
+  const to = { salesOrderId: null, jobId, costCategoryId: category.id };
+  for (const orderId of orderIds) {
+    // Approved ones first, while they still name the order.
+    for (const c of await orderClaims(orderId, tx)) {
+      if (c.status === 'PENDING_APPROVAL' || c.amount <= 0) continue;
+      await postJobCost(tx, {
+        jobId,
+        costCategoryId: category.id,
+        state: 'INCURRED',
+        amount: c.amount,
+        sourceType: 'expense_claim',
+        sourceId: c.id,
+        sourceNumber: c.number,
+        description: `${c.claimedBy} — ${c.purpose} (charged to the sales order before the project was built)`,
+      });
+      await tx.expenseClaim.update({ where: { id: c.id }, data: { postedToJob: true, postedAt: new Date() } });
+    }
+    const touched = await tx.expenseClaim.findMany({
+      where: { OR: [{ salesOrderId: orderId }, { lines: { some: { salesOrderId: orderId } } }] },
+      select: { id: true, number: true },
+    });
+    await tx.expenseClaim.updateMany({ where: { salesOrderId: orderId }, data: to });
+    await tx.expenseClaimLine.updateMany({ where: { salesOrderId: orderId }, data: to });
+    for (const c of touched) {
+      await audit(
+        {
+          entityType: 'expense_claim',
+          entityId: c.id,
+          action: 'UPDATED',
+          summary: `${c.number} — what it charged to the sales order is now project ${jobNumber}'s`,
+          ...(actor ? { actorId: actor.id, actorName: actor.name } : {}),
+        },
+        undefined,
+        tx,
+      );
+    }
+  }
+}
+
 export interface PoolLine {
   id: string;
   code: string;
@@ -322,11 +415,11 @@ async function quotationCostings(quotationId: string, db: Db = prisma) {
 }
 
 /** The quotations whose revisions were costed from any of these costings. */
-async function quotationsOfCostings(costingIds: string[]) {
+async function quotationsOfCostings(costingIds: string[], db: Db = prisma) {
   if (!costingIds.length) return [];
   const [direct, linked] = await Promise.all([
-    prisma.quotationRevision.findMany({ where: { costingId: { in: costingIds } }, select: { quotationId: true } }),
-    prisma.quotationRevisionCosting.findMany({ where: { costingId: { in: costingIds } }, select: { revision: { select: { quotationId: true } } } }),
+    db.quotationRevision.findMany({ where: { costingId: { in: costingIds } }, select: { quotationId: true } }),
+    db.quotationRevisionCosting.findMany({ where: { costingId: { in: costingIds } }, select: { revision: { select: { quotationId: true } } } }),
   ]);
   return [...new Set([...direct.map((d) => d.quotationId), ...linked.map((l) => l.revision.quotationId)])];
 }
@@ -417,6 +510,13 @@ export async function adoptBudgetRequests(tx: Tx, jobId: string, from: { costing
   }
   if (!or.length) return [];
   const job = await tx.job.findUnique({ where: { id: jobId }, select: { number: true } });
+  // The sales orders whose cost the project now holds — `projectOfQuotation()`'s rule.
+  const held = from.costingIds.length ? await quotationsOfCostings(from.costingIds, tx) : [];
+  const quotationIds = [...new Set([...held, ...(from.quotationId ? [from.quotationId] : [])])];
+  if (quotationIds.length) {
+    const orders = await tx.salesOrder.findMany({ where: { quotationId: { in: quotationIds } }, select: { id: true } });
+    await adoptOrderClaims(tx, jobId, job?.number ?? '', orders.map((o) => o.id), from.actor);
+  }
   const requests = await tx.budgetRequest.findMany({
     where: { jobId: null, OR: or, status: { notIn: ['REJECTED', 'CANCELLED'] } },
     include: {

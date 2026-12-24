@@ -29,13 +29,16 @@ export interface LineCharge {
   jobId: string | null;
   costCategoryId: string | null;
   officeBudgetLineId: string | null;
+  /** A reimbursement's only (2026-12-24): a sales order with no project. Left out everywhere else. */
+  salesOrderId?: string | null;
 }
 
 export const NO_CHARGE: LineCharge = { jobId: null, costCategoryId: null, officeBudgetLineId: null };
 
-/** One key per place: an office line, a project's budget line, or nowhere (overheads). */
+/** One key per place: an office line, a sales order, a project's budget line, or nowhere (overheads). */
 export function chargeKey(c: LineCharge): string {
   if (c.officeBudgetLineId) return `o:${c.officeBudgetLineId}`;
+  if (c.salesOrderId) return `s:${c.salesOrderId}`;
   if (c.jobId) return `p:${c.jobId}:${c.costCategoryId ?? ''}`;
   return 'none';
 }
@@ -43,6 +46,7 @@ export function chargeKey(c: LineCharge): string {
 /** A line's own place, else the document's default. */
 function effective(line: Partial<LineCharge>, header: LineCharge): LineCharge {
   if (line.officeBudgetLineId) return { jobId: null, costCategoryId: null, officeBudgetLineId: line.officeBudgetLineId };
+  if (line.salesOrderId) return { jobId: null, costCategoryId: null, officeBudgetLineId: null, salesOrderId: line.salesOrderId };
   if (line.jobId) return { jobId: line.jobId, costCategoryId: line.costCategoryId || null, officeBudgetLineId: null };
   return header;
 }
@@ -61,6 +65,8 @@ export function collapse(lines: Partial<LineCharge>[], header: LineCharge): { sp
 /**
  * Every place is real: a project on file and not cancelled, with a budget
  * line; an office line open (or the one a line already carries — `keep`).
+ * A sales order's own rule needs the caller: `checkOrderCharges()` in
+ * budgetRequestSources.ts, asked beside this by the claim routes.
  * `requireCharge`: a split document's line must name somewhere.
  */
 export async function checkLineCharges(lines: LineCharge[], opts: { keepOffice?: (string | null)[]; requireCharge?: boolean } = {}) {
@@ -72,6 +78,7 @@ export async function checkLineCharges(lines: LineCharge[], opts: { keepOffice?:
   ]);
   for (const [i, l] of lines.entries()) {
     const n = i + 1;
+    if (l.salesOrderId && (l.jobId || l.officeBudgetLineId)) throw badRequest(`Line ${n}: charge it to one place — a sales order, a project or an office budget line`);
     if (l.jobId && l.officeBudgetLineId) throw badRequest(`Line ${n}: charge it to a project or to an office budget line, not both`);
     if (l.jobId) {
       const job = jobs.find((j) => j.id === l.jobId);
@@ -80,7 +87,7 @@ export async function checkLineCharges(lines: LineCharge[], opts: { keepOffice?:
       if (!categories.some((c) => c.id === l.costCategoryId)) throw badRequest(`Line ${n}: that budget line is not on file`);
     } else if (l.officeBudgetLineId) {
       await officeLineFor(l.officeBudgetLineId, (opts.keepOffice ?? []).includes(l.officeBudgetLineId) ? l.officeBudgetLineId : null);
-    } else if (opts.requireCharge) {
+    } else if (opts.requireCharge && !l.salesOrderId) {
       throw badRequest(`Line ${n}: say which project or office budget line it is charged to`);
     }
   }
@@ -104,7 +111,7 @@ export function linesAsCharges<L extends Partial<LineCharge> & { amount: Prisma.
   lines: L[],
 ): { charge: LineCharge; amount: number }[] {
   return lines.map((l) => ({
-    charge: doc.split ? { jobId: l.jobId ?? null, costCategoryId: l.costCategoryId ?? null, officeBudgetLineId: l.officeBudgetLineId ?? null } : doc,
+    charge: doc.split ? { jobId: l.jobId ?? null, costCategoryId: l.costCategoryId ?? null, officeBudgetLineId: l.officeBudgetLineId ?? null, salesOrderId: l.salesOrderId ?? null } : doc,
     amount: Number(l.amount),
   }));
 }

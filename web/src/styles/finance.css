@@ -169,6 +169,8 @@ tr.line-drop-target > td {
 /* Where one line is charged (2026-11-11): a project and its budget line, or an office line. */
 .line-charge {
   min-width: 15rem;
+  /* The open list wraps long names rather than stretching the column (2026-12-24). */
+  max-width: 18rem;
 }
 .line-charge select {
   width: 100%;

@@ -1491,7 +1491,7 @@ export function OrderSpendPanel({ spend, asked }: { spend: OrderSpend | null; as
         <dd className="mono">{formatMoney(spend.quoted)}</dd>
         <dt>Committed</dt>
         <dd className="mono">{formatMoney(spend.committed)}</dd>
-        <dt>Received</dt>
+        <dt>Received and spent</dt>
         <dd className="mono">{formatMoney(spend.incurred)}</dd>
         {spend.requested > 0 && (
           <>

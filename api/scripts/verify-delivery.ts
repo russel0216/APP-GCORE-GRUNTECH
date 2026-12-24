@@ -12,11 +12,13 @@ import { claimRouteOption } from '../src/shared/moneyRoutes';
 import { holidaysAside, holidaysBack, putHolidays } from './lib/holidays';
 import bcrypt from 'bcryptjs';
 import { PDFDocument } from 'pdf-lib';
-import { Prisma } from '@prisma/client';
+import { Prisma, type ApprovalRequest } from '@prisma/client';
 import { prisma } from '../src/prisma';
 import { rolesLike } from './lib/roles';
 import { env } from '../src/env';
 import { nextNumber } from '../src/shared/numbering';
+import { settleExpense } from '../src/routes/finance';
+import { salesOrderSpend } from '../src/shared/orderStock';
 import { submitForApproval, act, approversForStep, routePreview, pickWorkflow } from '../src/shared/approvals';
 import { financeSettings, refreshSettlement, settleable, addDays, dayKey } from '../src/shared/finance';
 import { signToken } from '../src/auth/middleware';
@@ -2738,6 +2740,65 @@ async function main() {
         `${orderPanel.status} ${JSON.stringify(orderPanel.body?.lines?.[0] ?? orderPanel.body)}`,
       );
 
+      // A reimbursement charged to the sales order (2026-12-24, GT-HT-2026-0070):
+      // whole, or by one of its receipts, against the order's own cost.
+      const claimLine = (receiptNo: string, amount: number, place: Record<string, unknown> = {}) => ({ spentOn: '2026-03-02', description: 'Fare', receiptNo, amount, ...place });
+      const offered = await http(engT, 'GET', '/expense-claims/chargeable');
+      const wholeClaim = await http(engT, 'POST', '/expense-claims', { purpose: `${TAG} on the order`, salesOrderId: order.id, lines: [claimLine('SO-1', 3_000)] });
+      const wc = wholeClaim.body?.id ? (await http(engT, 'GET', `/expense-claims/${wholeClaim.body.id}`)).body : {};
+      check(
+        'a reimbursement is charged to an issued sales order: offered on the form, checked against its cost (50,000 less 8,000 released, less 3,000)',
+        (offered.body.salesOrders ?? []).some((o: { id: string }) => o.id === order.id) &&
+          wholeClaim.status === 201 &&
+          wc.salesOrder?.id === order.id &&
+          wc.budget?.source === 'sales_order' &&
+          money(wc.budget?.availableBefore ?? -1, 42_000) &&
+          money(wc.budget?.availableAfter ?? -1, 39_000),
+        `${offered.status} ${wholeClaim.status} ${wholeClaim.body?.error ?? ''} ${wc.budget?.source} ${wc.budget?.availableBefore} → ${wc.budget?.availableAfter}`,
+      );
+      const splitClaim = await http(engT, 'POST', '/expense-claims', {
+        purpose: `${TAG} order and project`,
+        lines: [claimLine('SO-2', 1_000, { salesOrderId: order.id }), claimLine('SO-3', 500, { jobId: job.id, costCategoryId: materials.id })],
+      });
+      const sc = splitClaim.body?.id ? (await http(engT, 'GET', `/expense-claims/${splitClaim.body.id}`)).body : {};
+      const draftOrder = await prisma.salesOrder.create({
+        data: { number: `${TAG}-SO-DR`, quotationId: quotationB.id, customerId: customer.id, ownerId: engineer.id, status: 'DRAFT', orderDate: new Date('2026-03-01') },
+      });
+      const onDraftOrder = await http(engT, 'POST', '/expense-claims', { purpose: `${TAG} draft order`, salesOrderId: draftOrder.id, lines: [claimLine('SO-4', 10)] });
+      const twoPlaces = await http(engT, 'POST', '/expense-claims', {
+        purpose: `${TAG} two places`,
+        lines: [claimLine('SO-5', 10, { salesOrderId: order.id, jobId: job.id, costCategoryId: materials.id })],
+      });
+      check(
+        'one receipt on the order and one on a project split the claim, a card each; an order not issued, or a receipt naming two places, is refused',
+        splitClaim.status === 201 && sc.split === true && sc.salesOrder === null && (sc.budgets ?? []).length === 2 && sc.lines?.[0]?.salesOrder?.id === order.id && onDraftOrder.status === 400 && twoPlaces.status === 400,
+        `${splitClaim.status} ${splitClaim.body?.error ?? ''} split ${sc.split} cards ${sc.budgets?.length} · draft ${onDraftOrder.status} · two ${twoPlaces.status}`,
+      );
+      for (const id of [wholeClaim.body?.id, splitClaim.body?.id].filter(Boolean)) {
+        await prisma.expenseClaim.update({ where: { id }, data: { status: 'PENDING_APPROVAL' } });
+      }
+      const waitingSpend = await salesOrderSpend(order.id);
+      for (const id of [wholeClaim.body?.id, splitClaim.body?.id].filter(Boolean)) {
+        await settleExpense({ documentId: id } as ApprovalRequest, 'APPROVED');
+      }
+      const spentSpend = await salesOrderSpend(order.id);
+      const claimIds = [wholeClaim.body?.id, splitClaim.body?.id].filter(Boolean) as string[];
+      const orderLedger = await prisma.jobCostEntry.findMany({ where: { sourceType: 'expense_claim', sourceId: { in: claimIds } } });
+      check(
+        'waiting, 4,000 is requested on the order; approved, it is spent there and only the project receipt (500) reaches a ledger',
+        money(waitingSpend?.requested ?? -1, 4_000) &&
+          money(waitingSpend?.left ?? -1, 42_000) &&
+          money(spentSpend?.incurred ?? -1, 4_000) &&
+          money(spentSpend?.requested ?? -1, 0) &&
+          money(spentSpend?.left ?? -1, 38_000) &&
+          orderLedger.length === 1 &&
+          orderLedger[0].jobId === job.id &&
+          money(num(orderLedger[0].amount), 500),
+        JSON.stringify({ waitingSpend, spentSpend, ledger: orderLedger.length }),
+      );
+      const keptOrder = await http(engT, 'GET', `/expense-claims/${wholeClaim.body?.id}/pdf?attachments=0`, undefined).then((r) => r.status, () => 0);
+      check('the claim charged to an order prints', keptOrder === 200, String(keptOrder));
+
       // A project built from the quotation takes over the requests on the
       // quotation, on its costing and on its sales order — released cash now
       // committed on the project's ledger.
@@ -2763,6 +2824,20 @@ async function main() {
           afterRead.raisedOn?.kind === 'sales_order' &&
           afterRead.budget?.source === 'project',
         `${built.status} ${built.body?.error ?? ''} · ${adopted.map((r) => r.jobId === builtId).join(',')} · ${num(committed?._sum.amount)} · ${afterRead.for?.kind}/${afterRead.raisedOn?.kind}/${afterRead.budget?.source}`,
+      );
+      const movedClaims = await prisma.expenseClaim.findMany({ where: { id: { in: claimIds } }, include: { lines: true } });
+      const takenOver = builtId
+        ? await prisma.jobCostEntry.aggregate({ where: { jobId: builtId, sourceType: 'expense_claim', sourceId: { in: claimIds }, state: 'INCURRED' }, _sum: { amount: true } })
+        : null;
+      const lateClaim = await http(engT, 'POST', '/expense-claims', { purpose: `${TAG} late on the order`, salesOrderId: order.id, lines: [claimLine('SO-6', 10)] });
+      check(
+        'the project takes over the order’s receipts too — 4,000 incurred, none left on the order — and a later receipt is refused, naming the project',
+        money(num(takenOver?._sum.amount), 4_000) &&
+          movedClaims.every((c) => !c.salesOrderId && c.lines.every((l) => !l.salesOrderId)) &&
+          money((await salesOrderSpend(order.id))?.incurred ?? -1, 0) &&
+          lateClaim.status === 400 &&
+          String(lateClaim.body?.error).includes(String(built.body?.number)),
+        `${num(takenOver?._sum.amount)} ${lateClaim.status} ${lateClaim.body?.error}`,
       );
       // Once the project holds the budget, a new request is the project's
       // (2026-11-14, the owner's call) — travel requests included.

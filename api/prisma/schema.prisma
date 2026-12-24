@@ -1872,6 +1872,8 @@ model SalesOrder {
   invoiceRequests    InvoiceRequest[]
 
   budgetRequests BudgetRequest[]
+  expenseClaims  ExpenseClaim[]
+  expenseClaimLines ExpenseClaimLine[] @relation("ClaimLineOrder")
   overtime       OvertimeRequest[]
 
   @@index([quotationId])
@@ -5193,6 +5195,12 @@ model ExpenseClaim {
   officeBudgetLineId String?
   officeBudgetLine   OfficeBudgetLine? @relation(fields: [officeBudgetLineId], references: [id], onDelete: Restrict)
 
+  /// The SALES ORDER it is charged to (2026-12-24, GT-HT-2026-0070) — a supply
+  /// deal with no project. Instead of a project or an office line, never beside
+  /// one; never set on a liquidation. Read by `salesOrderSpend()`.
+  salesOrderId String?
+  salesOrder   SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
   /// Set when this claim LIQUIDATES a cash advance. The lines are the receipts
   /// against it; total − advance.amountReleased is the excess owed to the
   /// person (settled here like any claim) or, when negative, the unspent cash
@@ -5235,6 +5243,7 @@ model ExpenseClaim {
   @@index([jobId])
   @@index([advanceId])
   @@index([officeBudgetLineId])
+  @@index([salesOrderId])
 }
 
 model ExpenseClaimLine {
@@ -5271,8 +5280,12 @@ model ExpenseClaimLine {
   costCategory       CostCategory?     @relation("ClaimLineCategory", fields: [costCategoryId], references: [id], onDelete: Restrict)
   officeBudgetLineId String?
   officeBudgetLine   OfficeBudgetLine? @relation("ClaimLineOffice", fields: [officeBudgetLineId], references: [id], onDelete: Restrict)
+  /// Or a sales order with no project (2026-12-24).
+  salesOrderId       String?
+  salesOrder         SalesOrder?       @relation("ClaimLineOrder", fields: [salesOrderId], references: [id], onDelete: Restrict)
 
   @@index([claimId])
+  @@index([salesOrderId])
   @@index([jobId])
   @@index([officeBudgetLineId])
 }

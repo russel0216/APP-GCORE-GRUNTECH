@@ -179,6 +179,8 @@ interface SalesOrderDetailRow extends SalesOrderRow {
     spend: OrderSpend | null;
     requests: { id: string; number: string; status: string; purpose: string | null; estimated: number }[];
     orders: { id: string; number: string; status: string; supplier: string; total: number; currency: string | null }[];
+    /** Reimbursements charged to it (2026-12-24) — sent only to a cost viewer. */
+    claims?: { id: string; number: string; status: string; purpose: string; claimedBy: string; amount: number }[];
   };
   /** Optional routes the submitter may tick — "Add the CEO as approver". */
   approvalOptions?: { id: string; label: string }[];
@@ -1129,7 +1131,7 @@ function PurchasingCard({ orderId, purchasing }: { orderId: string; purchasing: 
         )}
       </div>
       <OrderSpendPanel spend={purchasing.spend} />
-      {purchasing.requests.length === 0 && purchasing.orders.length === 0 ? (
+      {purchasing.requests.length === 0 && purchasing.orders.length === 0 && !purchasing.claims?.length ? (
         <p className="muted">Nothing bought for it yet — a purchase request for the order needs no project.</p>
       ) : (
         <div className="table-wrap fin-gap-top">
@@ -1168,6 +1170,22 @@ function PurchasingCard({ orderId, purchasing }: { orderId: string; purchasing: 
                   <td className="num">{formatMoney(o.total, o.currency ?? 'PHP')}</td>
                   <td>
                     <StatusBadge status={o.status} />
+                  </td>
+                </tr>
+              ))}
+              {(purchasing.claims ?? []).map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    <Link to={`/g-fin/expenses/${c.id}`} className="mono">
+                      {c.number}
+                    </Link>
+                  </td>
+                  <td>
+                    {c.purpose} <span className="faint">· reimbursement, {c.claimedBy}</span>
+                  </td>
+                  <td className="num">{formatMoney(c.amount)}</td>
+                  <td>
+                    <StatusBadge status={c.status} />
                   </td>
                 </tr>
               ))}

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { handOverToSalesOrder } from '../shared/quotationBuying';
-import { salesOrderSpend } from '../shared/orderStock';
+import { orderClaims, salesOrderSpend } from '../shared/orderStock';
 import { refreshAdvance } from '../shared/finance';
 import { exchangeRates, inBase, RATE_SELECT, rateOf, storedRate } from '../shared/exchangeRates';
 import { z } from 'zod';
@@ -883,6 +883,8 @@ async function orderPurchasing(me: ReturnType<typeof currentUser>, order: { id: 
     canRequest: order.status === 'ISSUED' && can(me, 'gchain.purchase_requests.create'),
     canOrder: order.status === 'ISSUED' && can(me, 'gchain.purchase_orders.create'),
     spend: showCost ? await salesOrderSpend(order.id) : null,
+    // Reimbursements charged to it (2026-12-24) — part of its cost, so shown with it.
+    claims: showCost ? await orderClaims(order.id) : [],
     requests: requests.map((r) => ({
       id: r.id,
       number: r.number,
@@ -1970,7 +1972,7 @@ async function refuseWhileRequested(orderId: string, number: string, verb: strin
 async function documentsOnOrder(orderId: string): Promise<string[]> {
   const where = { salesOrderId: orderId };
   const sel = { select: { number: true, status: true } } as const;
-  const [invoices, invoiceRequests, commissions, requests, orders, issues, pullouts, budgetRequests] = await Promise.all([
+  const [invoices, invoiceRequests, commissions, requests, orders, issues, pullouts, budgetRequests, claims] = await Promise.all([
     prisma.invoice.findMany({ where, ...sel }),
     prisma.invoiceRequest.findMany({ where, ...sel }),
     prisma.commissionRequest.findMany({ where, ...sel }),
@@ -1979,6 +1981,7 @@ async function documentsOnOrder(orderId: string): Promise<string[]> {
     prisma.stockIssue.findMany({ where, ...sel }),
     prisma.pulloutSlip.findMany({ where, ...sel }),
     prisma.budgetRequest.findMany({ where, ...sel }),
+    prisma.expenseClaim.findMany({ where: { OR: [where, { lines: { some: where } }] }, ...sel }),
   ]);
   const named = (kind: string, rows: { number: string | null; status: string }[]) =>
     rows.map((r) => `${kind} ${r.number ?? '(draft)'} (${statusLabel(r.status).toLowerCase()})`);
@@ -1991,6 +1994,7 @@ async function documentsOnOrder(orderId: string): Promise<string[]> {
     ...named('outgoing slip', issues),
     ...named('pull-out slip', pullouts),
     ...named('budget request', budgetRequests),
+    ...named('reimbursement', claims),
   ];
 }
 
@@ -2166,6 +2170,8 @@ salesOrderRoutes.delete(
       select: { number: true },
     });
     blockers.push(...shared.map((p) => `collection ${p.number} also settles another document`));
+    const claims = await prisma.expenseClaim.findMany({ where: { OR: [on, { lines: { some: on } }] }, select: { number: true } });
+    blockers.push(...claims.map((c) => `reimbursement ${c.number} is charged to it`));
     if (blockers.length) throw badRequest(`${order.number} cannot be purged — ${blockers.join('; ')}. Undo that first`);
 
     const shares = commissions.flatMap((c) => c.shares);
