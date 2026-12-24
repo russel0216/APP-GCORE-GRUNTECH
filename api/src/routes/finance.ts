@@ -72,6 +72,7 @@ import {
 import {
   cents,
   D,
+  rateD,
   num,
   taxBreakdown,
   currentRates,
@@ -1340,9 +1341,9 @@ function manualInvoiceMoney(
     tax,
     figures: {
       grossAmount: D(tax.grossAmount),
-      vatRate: D(tax.vatRate),
+      vatRate: rateD(tax.vatRate),
       vatAmount: D(tax.vatAmount),
-      ewtRate: D(tax.ewtRate),
+      ewtRate: rateD(tax.ewtRate),
       ewtAmount: D(tax.ewtAmount),
       invoiceTotal: D(tax.invoiceTotal),
       netCollectible: D(tax.netCollectible),
@@ -1577,7 +1578,7 @@ invoiceRoutes.put(
         ? (() => {
             const rate = parseBody(z.object({ ewtRate: z.number().min(0).max(0.15) }), raw).ewtRate;
             const tax = taxBreakdown(num(existing.grossAmount), num(existing.vatRate), rate);
-            return { ewtRate: D(tax.ewtRate), ewtAmount: D(tax.ewtAmount), netCollectible: D(tax.netCollectible) };
+            return { ewtRate: rateD(tax.ewtRate), ewtAmount: D(tax.ewtAmount), netCollectible: D(tax.netCollectible) };
           })()
         : null;
 
@@ -1720,9 +1721,9 @@ invoiceRoutes.put(
         ? (() => {
             const tax = taxBreakdown(num(existing.grossAmount), vatRate, ewtRate);
             return {
-              vatRate: D(tax.vatRate),
+              vatRate: rateD(tax.vatRate),
               vatAmount: D(tax.vatAmount),
-              ewtRate: D(tax.ewtRate),
+              ewtRate: rateD(tax.ewtRate),
               ewtAmount: D(tax.ewtAmount),
               invoiceTotal: D(tax.invoiceTotal),
               netCollectible: D(tax.netCollectible),
@@ -1893,7 +1894,7 @@ invoiceRoutes.post(
         termsDays,
         dueDate,
         ...(issuing ? { status: 'ISSUED' as const, issuedAt: new Date() } : {}),
-        ...(clearEwt ? { ewtRate: D(0), ewtAmount: D(0), ewtAsBilled: null, netCollectible: invoice.invoiceTotal } : {}),
+        ...(clearEwt ? { ewtRate: rateD(0), ewtAmount: D(0), ewtAsBilled: null, netCollectible: invoice.invoiceTotal } : {}),
       },
     });
     if (!claimed.count) throw badRequest('It changed a moment ago — reload to see where it stands');
@@ -2888,10 +2889,10 @@ function billMoney(body: Pick<BillBody, 'lines' | 'vatInclusive' | 'ewtRate'>, v
     foreign,
     figures: {
       subtotal: D(peso.subtotal),
-      vatRate: D(vatRate),
+      vatRate: rateD(vatRate),
       vatAmount: D(peso.vatAmount),
       total: D(peso.total),
-      ewtRate: D(body.ewtRate),
+      ewtRate: rateD(body.ewtRate),
       ewtAmount: D(peso.ewtAmount),
       netPayable: D(peso.netPayable),
       foreignSubtotal: foreign ? D(foreign.subtotal) : null,
@@ -3068,7 +3069,7 @@ billRoutes.post(
           terms: body.terms ?? `${termsDays} days`,
           ...money.figures,
           currency: cur.currency,
-          exchangeRate: cur.rate == null ? null : D(cur.rate),
+          exchangeRate: cur.rate == null ? null : rateD(cur.rate),
           notes: body.notes || null,
           createdById: me.id,
           lines: { create: money.lines },
@@ -3217,7 +3218,7 @@ billRoutes.put(
           terms: body.termsDays !== undefined ? `${termsDays} days` : keep(body.terms, existing.terms),
           ...money.figures,
           currency: cur.currency,
-          exchangeRate: cur.rate == null ? null : D(cur.rate),
+          exchangeRate: cur.rate == null ? null : rateD(cur.rate),
           notes: keep(body.notes, existing.notes),
         },
       });
@@ -4192,7 +4193,7 @@ function claimLines(input: z.infer<typeof claimSchema>['lines'], charges?: LineC
     amount: cents(l.amount),
     foreignCurrency: l.foreignCurrency ? l.foreignCurrency.toUpperCase() : null,
     foreignAmount: l.foreignCurrency && l.foreignAmount ? D(cents(l.foreignAmount)) : null,
-    exchangeRate: l.foreignCurrency && l.exchangeRate ? D(Math.round(l.exchangeRate * 1e6) / 1e6) : null,
+    exchangeRate: l.foreignCurrency && l.exchangeRate ? rateD(Math.round(l.exchangeRate * 1e6) / 1e6) : null,
     perDiem: !!l.perDiem,
     ...(charges?.[i] ?? NO_CHARGE),
   }));

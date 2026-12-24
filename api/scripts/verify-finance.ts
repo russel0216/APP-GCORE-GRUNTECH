@@ -2234,6 +2234,36 @@ async function main() {
       `${billable.status} ${noSupplier.status} ${importBill.status} ${JSON.stringify(importBill.body).slice(0, 160)}`,
     );
     if (importBill.body.id) await prisma.supplierBill.delete({ where: { id: String(importBill.body.id) } }).catch(() => {});
+    // The rates the bill form offers besides 1% and 2% (help tickets GT-HT-2026-0064 / 0069).
+    const rated: string[] = [];
+    for (const [ewtRate, withheld, net] of [[0.005, 5, 1_115], [0.05, 50, 1_070], [0.1, 100, 1_020]] as const) {
+      const b = await fin('POST', '/supplier-bills', {
+        supplierId: order.supplierId,
+        vatRate: 0.12,
+        ewtRate,
+        notes: `${TAG} withheld ${ewtRate}`,
+        lines: [{ description: `${TAG} withheld`, quantity: 1, unitPrice: 1_000 }],
+      });
+      if (!(b.status === 201 && b.body.ewtRate === ewtRate && b.body.ewtAmount === withheld && b.body.netPayable === net)) {
+        rated.push(`${ewtRate}: ${b.status} ${JSON.stringify(b.body).slice(0, 160)}`);
+      }
+      if (b.body.id) await prisma.supplierBill.delete({ where: { id: String(b.body.id) } }).catch(() => {});
+    }
+    const fineRate = await fin('POST', '/supplier-bills', {
+      supplierId: order.supplierId,
+      currency: 'USD',
+      exchangeRate: 58.3475,
+      vatRate: 0,
+      notes: `${TAG} exact rate`,
+      lines: [{ description: `${TAG} exact rate`, quantity: 1, unitPrice: 1_000 }],
+    });
+    check(
+      'an exchange rate is kept as typed, not rounded to the centavo',
+      fineRate.status === 201 && fineRate.body.exchangeRate === 58.3475 && fineRate.body.total === 58_347.5,
+      `${fineRate.status} ${JSON.stringify(fineRate.body).slice(0, 160)}`,
+    );
+    if (fineRate.body.id) await prisma.supplierBill.delete({ where: { id: String(fineRate.body.id) } }).catch(() => {});
+    check('a supplier bill withholds 0.5%, 5% or 10% of the subtotal, never of the VAT', rated.length === 0, rated.join(' / '));
     // Money on paper: a total names the company's currency, a table's figures do not.
     const currency = (await prisma.company.findUnique({ where: { id: 'company' }, select: { currency: true } }))?.currency?.trim() || 'PHP';
     const peso = (n: number) => `${currency} ${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

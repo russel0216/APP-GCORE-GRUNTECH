@@ -11061,3 +11061,14 @@ office lines.
   declared cost.
 - A sales order named by a claim is not deleted or purged. verify-delivery pins
   it (245).
+
+## EWT rates on a supplier bill (2026-12-25)
+
+Help tickets GT-HT-2026-0064 (5%, 10%) and 0069 (0.5%). The bill form's
+"Withhold from this supplier" offers None, `COMMON_EWT_RATES` (0.5, 1, 2, 5,
+10%) and the two Finance Settings rates (said as goods / services), and
+**Other…**, a typed rate of 35% at most (`Payables.tsx`); a draft's own odd rate
+opens under Other. **A rate is written with `rateD()`, never `D()`**
+(`shared/finance.ts`): `D` rounds to the centavo and stored 0.5% as 1% and an
+exchange rate of 58.3475 as 58.35 (the pesos were always right). verify-finance
+pins both.

@@ -126,6 +126,12 @@ interface PayablesSummary {
   overdueCount: number;
 }
 
+/** What is commonly withheld from a supplier; the BIR's highest rate is the most a bill may take. */
+const COMMON_EWT_RATES = [0.005, 0.01, 0.02, 0.05, 0.1];
+const MAX_EWT_RATE = 0.35;
+/** "0.5%", "2%" — a fraction as a percentage, two decimals at most. */
+const ratePct = (rate: number) => `${Number((rate * 100).toFixed(2))}%`;
+
 /** The terms the A/P form offers as chips, and the filter's choices. */
 const BILL_TERMS = [7, 15, 30, 45, 60];
 const termsWords = (d: number) => (d === 0 ? 'On delivery' : `${d} Day${d === 1 ? '' : 's'}`);
@@ -599,6 +605,7 @@ function NewBillModal({
     ewtRate: existing?.ewtRate ?? 0,
     notes: existing?.notes ?? '',
   });
+  const [typingEwt, setTypingEwt] = useState(false);
   // The currency the supplier billed in (2026-12-01): the lines are typed in
   // it and the API converts them to pesos at the rate.
   const [currencies, setCurrencies] = useState<BillCurrencies | null>(null);
@@ -724,8 +731,12 @@ function NewBillModal({
   const vatRate = applyVat ? fullRate : 0;
   const goodsRate = settings?.supplierEwtGoods ?? 0.01;
   const servicesRate = settings?.supplierEwtServices ?? 0.02;
-  // A rate the settings no longer offer stays choosable on the draft that has it.
-  const otherRate = form.ewtRate > 0 && form.ewtRate !== goodsRate && form.ewtRate !== servicesRate ? form.ewtRate : null;
+  // The rates offered (help tickets GT-HT-2026-0064 and 0069): the common ones
+  // and the two Finance Settings names. Any other, one already on the draft
+  // included, is typed under "Other".
+  const ewtRates = [...new Set([...COMMON_EWT_RATES, goodsRate, servicesRate])].filter((x) => x > 0).sort((a, b) => a - b);
+  const otherEwt = typingEwt || (form.ewtRate > 0 && !ewtRates.includes(form.ewtRate));
+  const ewtTooHigh = form.ewtRate > MAX_EWT_RATE;
   const linesGross = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
   // The order's discount, on what is left of its lines: a line of its own.
   const discountPct = orderLines?.discountPct ?? 0;
@@ -839,7 +850,7 @@ function NewBillModal({
           <button
             className="btn btn-primary"
             onClick={create}
-            disabled={busy || !supplier || lineTotal <= 0}
+            disabled={busy || !supplier || lineTotal <= 0 || ewtTooHigh}
           >
             {busy ? 'Saving…' : 'Save'}
           </button>
@@ -1191,15 +1202,37 @@ function NewBillModal({
             hint="Withheld on the subtotal, never on the VAT. Zero unless you are sure."
           >
             <select
-              value={form.ewtRate}
-              onChange={(e) => setForm({ ...form, ewtRate: Number(e.target.value) })}
+              value={otherEwt ? 'other' : form.ewtRate}
+              onChange={(e) => {
+                const other = e.target.value === 'other';
+                setTypingEwt(other);
+                if (!other) setForm({ ...form, ewtRate: Number(e.target.value) });
+              }}
             >
               <option value={0}>None</option>
-              <option value={goodsRate}>Goods — {(goodsRate * 100).toFixed(0)}%</option>
-              <option value={servicesRate}>Services / subcontract — {(servicesRate * 100).toFixed(0)}%</option>
-              {otherRate !== null && <option value={otherRate}>As entered — {(otherRate * 100).toFixed(2)}%</option>}
+              {ewtRates.map((x) => (
+                <option key={x} value={x}>
+                  {ratePct(x)}
+                  {x === goodsRate ? ' — goods' : x === servicesRate ? ' — services / subcontract' : ''}
+                </option>
+              ))}
+              <option value="other">Other…</option>
             </select>
           </Field>
+          {otherEwt && (
+            <Field
+              label="Withholding rate (%)"
+              error={ewtTooHigh ? `Enter ${ratePct(MAX_EWT_RATE)} or less` : undefined}
+            >
+              <NumberInput
+                kind="percent"
+                min={0}
+                max={MAX_EWT_RATE * 100}
+                value={form.ewtRate ? Number((form.ewtRate * 100).toFixed(2)) : ''}
+                onChange={(e) => setForm({ ...form, ewtRate: Number((Number(e.target.value) / 100).toFixed(4)) || 0 })}
+              />
+            </Field>
+          )}
           <Field label="Notes">
             <textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
@@ -1498,7 +1531,7 @@ export function BillDetail() {
             </dd>
             {row.ewtAmount > 0 && (
               <>
-                <dt>Less: withheld {(row.ewtRate * 100).toFixed(0)}%</dt>
+                <dt>Less: withheld {ratePct(row.ewtRate)}</dt>
                 <dd className="mono">({formatMoney(row.ewtAmount)})</dd>
               </>
             )}

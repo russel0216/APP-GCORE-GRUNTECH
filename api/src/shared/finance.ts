@@ -27,6 +27,11 @@ type Tx = Prisma.TransactionClient | typeof prisma;
 
 export const cents = (n: number) => Math.round(n * 100) / 100;
 export const D = (v: number) => new Prisma.Decimal(cents(v));
+/**
+ * A RATE, never a peso figure: `D` rounds to the centavo, which kept a 0.5%
+ * withholding as 1% and a 58.3475 exchange rate as 58.35 (2026-12-25).
+ */
+export const rateD = (v: number) => new Prisma.Decimal(v.toFixed(6));
 export const num = (v: Prisma.Decimal | null | undefined) => (v == null ? 0 : Number(v));
 
 /**
