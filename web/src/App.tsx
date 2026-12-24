@@ -59,7 +59,7 @@ import { OutgoingEditor, StockIssueDetail, StockIssues } from './pages/chain/Out
 import { ChainReports } from './pages/chain/ChainReports';
 import { ProcurementSettings } from './pages/chain/ProcurementSettings';
 import { PayrollSettings } from './pages/hr/PayrollSettings';
-import { PayrollRuns, PayrollRunPage, PayslipPage } from './pages/hr/Payroll';
+import { MyPayslipPage, PayrollRuns, PayrollRunPage, PayslipPage } from './pages/hr/Payroll';
 import { RfqDetail, RfqEditor, Rfqs } from './pages/chain/Rfq';
 import {
   PurchaseOrders,
@@ -1316,19 +1316,17 @@ function Routed() {
         />
         <Route
           path="/g-hr/payroll/runs/:id"
-          element={
-            <Guard permission="ghr.payroll_runs.view_all">
-              <PayrollRunPage />
-            </Guard>
-          }
+          // No Guard: whoever its approval waits on opens it too — the API decides.
+          element={<PayrollRunPage />}
         />
         <Route
           path="/g-hr/payroll/runs/:id/payslips/:payslipId"
-          element={
-            <Guard permission="ghr.payroll_runs.view_all">
-              <PayslipPage />
-            </Guard>
-          }
+          element={<PayslipPage />}
+        />
+        <Route
+          path="/g-hr/my-records/payslips/:payslipId"
+          // No Guard: only ever the caller's own.
+          element={<MyPayslipPage />}
         />
         <Route
           path="/g-hr/payroll/settings"

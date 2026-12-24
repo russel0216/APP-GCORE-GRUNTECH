@@ -9,6 +9,7 @@ import { PriorModal } from './Overtime';
 import { AttendanceIssues } from './AttendanceIssues';
 import { Attachments } from '../../components/Attachments';
 import { MemosReceived } from './Memos';
+import { MyPayslips } from './Payroll';
 
 /**
  * G-HR › MY RECORDS (2026-10-20, the owner's G-HR Records spec): the signed-in
@@ -105,9 +106,9 @@ interface Records {
   };
 }
 
-const TABS = ['attendance', 'file', 'memos', 'plantilla'] as const;
+const TABS = ['attendance', 'payslips', 'file', 'memos', 'plantilla'] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { attendance: 'Attendance', file: 'Employee 201 File', memos: 'Memos Received', plantilla: 'Plantilla' };
+const TAB_LABEL: Record<Tab, string> = { attendance: 'Attendance', payslips: 'Payslips', file: 'Employee 201 File', memos: 'Memos Received', plantilla: 'Plantilla' };
 
 const DTR_LABEL: Record<DtrStatus, string> = {
   NOT_EMPLOYED: 'Not yet hired',
@@ -188,6 +189,7 @@ export function MyRecords() {
             ))}
           </div>
           {tab === 'attendance' && <AttendanceTab data={data} onCutoff={(k) => set('cutoff', k)} onFiled={load} />}
+          {tab === 'payslips' && <MyPayslips />}
           {tab === 'file' && <FileTab file={data.file} />}
           {tab === 'memos' && <MemosReceived />}
           {tab === 'plantilla' && <PlantillaTab p={data.plantilla} />}

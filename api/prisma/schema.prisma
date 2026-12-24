@@ -203,6 +203,8 @@ model User {
   evaluationRunsCreated       EvaluationRun[]           @relation("EvaluationRunCreator")
   evaluationRunAssignments    EvaluationRunAssignment[] @relation("EvaluationRunEvaluator")
   payrollRunsCreated          PayrollRun[]              @relation("PayrollRunCreatedBy")
+  payrollRunsApproved         PayrollRun[]              @relation("PayrollRunApprovedBy")
+  payrollRunsReleased         PayrollRun[]              @relation("PayrollRunReleasedBy")
 
   @@index([isActive])
   @@index([supervisorId])
@@ -5349,6 +5351,8 @@ model CashAdvance {
 
   liquidations         ExpenseClaim[]
   commissionDeductions CommissionShare[]
+  /// Payslip deductions that repay it (2026-12-24).
+  payslipLines         PayslipLine[]
   allocations          PaymentAllocation[]
   /// The breakdown of what the cash buys (2026-10-19); the amount is their sum.
   items                CashAdvanceItem[]
@@ -5455,6 +5459,8 @@ model Payment {
   /// Lines typed by hand on a collection (2026-10-16, the owner's call): money
   /// received on account, against no invoice on file — applied to one later.
   commissionPayouts CommissionShare[]   @relation("CommissionPayout")
+  /// The payslip deduction a payroll release recorded as this repayment.
+  payslipLines      PayslipLine[]
   lines             PaymentLine[]
 
   createdAt DateTime @default(now())
@@ -7467,6 +7473,16 @@ model PayrollRun {
   createdById String?
   createdBy   User?            @relation("PayrollRunCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   generatedAt DateTime?
+  /// Push 4 (2026-12-24): the HR Manager's approval, then the release — the
+  /// day paid, each payslip open to its employee, the advances repaid.
+  approvedAt   DateTime?
+  approvedById String?
+  approvedBy   User?     @relation("PayrollRunApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  payDate      DateTime? @db.Date
+  releasedAt   DateTime?
+  releasedById String?
+  releasedBy   User?     @relation("PayrollRunReleasedBy", fields: [releasedById], references: [id], onDelete: SetNull)
+  cancelReason String?
   payslips    Payslip[]
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
@@ -7534,6 +7550,13 @@ model PayslipLine {
   overrideReason String?
   taxable        Boolean         @default(true)
   sortOrder      Int             @default(0)
+  /// The cash advance this deduction repays, and the repayment the release recorded.
+  cashAdvanceId  String?
+  cashAdvance    CashAdvance?    @relation(fields: [cashAdvanceId], references: [id], onDelete: SetNull)
+  paymentId      String?
+  payment        Payment?        @relation(fields: [paymentId], references: [id], onDelete: SetNull)
 
   @@index([payslipId])
+  @@index([cashAdvanceId])
+  @@index([paymentId])
 }

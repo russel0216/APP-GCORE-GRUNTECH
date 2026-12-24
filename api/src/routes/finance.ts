@@ -5106,6 +5106,7 @@ export const paymentRoutes = Router();
 paymentRoutes.use(authenticate);
 
 const paymentInclude = {
+  payslipLines: { select: { id: true } },
   customer: { select: { id: true, name: true } },
   supplier: { select: { id: true, name: true } },
   payeeUser: { select: { id: true, name: true } },
@@ -6169,13 +6170,15 @@ paymentRoutes.post(
  */
 function mayModifyPayment(
   me: ResolvedUser,
-  row: { kind: PaymentKind; method: PaymentMethod; allocations: { commissionShareId: string | null }[] },
+  row: { kind: PaymentKind; method: PaymentMethod; allocations: { commissionShareId: string | null }[]; payslipLines: { id: string }[] },
 ): string | null {
   const key = row.kind === 'RECEIPT' ? 'gfin.ar.edit_all' : 'gfin.ap.edit_all';
   if (!me.isSuperAdmin && !me.permissions.has(key)) return `Changing a ${row.kind === 'RECEIPT' ? 'collection' : 'payment out'} needs "${key}"`;
   if (row.method === 'COMMISSION_DEDUCTION' || row.allocations.some((a) => a.commissionShareId)) {
     return 'This payment is a commission payout or its cash advance deduction — it is not changed on its own';
   }
+  // A payroll release's repayment is the payslip's own deduction (2026-12-24).
+  if (row.payslipLines.length) return 'This repayment was deducted on a released payslip — it is not changed on its own';
   return null;
 }
 
@@ -6222,7 +6225,7 @@ paymentRoutes.patch(
     const body = parseBody(paymentEditSchema, req.body);
     const payment = await prisma.payment.findUnique({
       where: { id: req.params.id },
-      include: { allocations: true, lines: true },
+      include: { allocations: true, lines: true, payslipLines: { select: { id: true } } },
     });
     if (!payment || !mayReadPayment(me, payment)) throw notFound('Payment not found');
     const refusal = mayModifyPayment(me, payment);
@@ -6393,9 +6396,10 @@ paymentRoutes.delete(
   handler(async (req, res) => {
     const payment = await prisma.payment.findUnique({
       where: { id: req.params.id },
-      include: { allocations: true },
+      include: { allocations: true, payslipLines: { select: { id: true } } },
     });
     if (!payment) throw notFound('Payment not found');
+    if (payment.payslipLines.length) throw badRequest('This repayment was deducted on a released payslip — it is not reversed on its own');
     // A commission's payout and the advance repayment it deducted are one
     // decision, written together by POST /commissions/:id/pay (2026-10-16);
     // reversing half of it would pay a beneficiary twice or forgive a loan.

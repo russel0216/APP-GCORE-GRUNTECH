@@ -3,12 +3,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { DataList, type Column } from '../../components/DataList';
-import { ErrorBox, Field, Loading, Modal, ModalFoot, StatusBadge, formatDate, formatMoney, useToast } from '../../components/ui';
+import { Empty, ErrorBox, Field, PdfButton, Loading, Modal, ModalFoot, StatusBadge, formatDate, formatMoney, useToast } from '../../components/ui';
 import { RecordHeader } from '../../components/RecordHeader';
 import { useConfirm } from '../../components/Confirm';
 import { useBackLink } from '../../components/Navigation';
 import { Stat } from '../../components/charts';
 import { NumberInput } from '../../components/NumberInput';
+import { ApprovalStepper, DecisionNote, DocumentApproval, previewSteps, type PreviewRoute } from '../../components/ApprovalStepper';
+import { dayKeyOf } from '../../lib/day';
 
 /**
  * G-HR › Payroll › Payroll Runs (2026-12-03, push 2): a run per cutoff — the
@@ -190,7 +192,17 @@ interface RunDetail {
   people: RunPerson[];
   problems: { code: string; words: string; people: number; notice: boolean }[];
   totals: { people: number; included: number; payslips: number; gross: number; deductions: number; net: number; employerShare: number };
+  approvedAt: string | null;
+  approvedBy: { id: string; name: string } | null;
+  payDate: string | null;
+  releasedAt: string | null;
+  releasedBy: { id: string; name: string } | null;
+  cancelReason: string | null;
+  approvalRoute: PreviewRoute | null;
   canEdit: boolean;
+  canWithdraw: boolean;
+  canCancel: boolean;
+  canRelease: boolean;
   canDelete: boolean;
 }
 
@@ -214,9 +226,17 @@ export function PayrollRunPage() {
   const [basis, setBasis] = useState('');
   const [problem, setProblem] = useState('');
   const [shown, setShown] = useState<'all' | 'in' | 'out'>('all');
+  const [releasing, setReleasing] = useState(false);
+  const [reload, setReload] = useState(0);
 
   const load = useCallback(() => {
-    api.get<RunDetail>(`/payroll/runs/${id}`).then(setRun).catch(setError);
+    api
+      .get<RunDetail>(`/payroll/runs/${id}`)
+      .then((r) => {
+        setRun(r);
+        setReload((n) => n + 1);
+      })
+      .catch(setError);
   }, [id]);
   useEffect(load, [load]);
 
@@ -266,6 +286,13 @@ export function PayrollRunPage() {
     load();
   }
 
+  async function submit() {
+    if (!run) return;
+    await api.post(`/payroll/runs/${run.id}/submit`);
+    toast('ok', 'Sent for approval');
+    load();
+  }
+
   const fixable = run.problems.filter((p) => !p.notice).reduce((t, p) => t + p.people, 0);
   const allShownTicked = rows.length > 0 && rows.every((r) => ticked.has(r.employeeId));
 
@@ -283,12 +310,49 @@ export function PayrollRunPage() {
         print={run.totals.payslips ? `/api/payroll/runs/${run.id}/register.pdf` : undefined}
         actions={
           run.canEdit ? (
-            <button className="btn btn-primary" onClick={generate} disabled={busy || run.totals.included === 0}>
-              {busy ? 'Generating…' : run.totals.payslips ? 'Generate payslips again' : 'Generate payslips'}
+            <>
+              <button className={`btn${run.totals.payslips ? '' : ' btn-primary'}`} onClick={generate} disabled={busy || run.totals.included === 0}>
+                {busy ? 'Generating…' : run.totals.payslips ? 'Generate payslips again' : 'Generate payslips'}
+              </button>
+              {run.totals.payslips > 0 && (
+                <button
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={() =>
+                    confirm.ask({
+                      title: `Submit ${run.number} for approval?`,
+                      body: `${run.totals.payslips} payslips.${fixable ? ` ${fixable} ${fixable === 1 ? 'person still has' : 'people still have'} a problem in their records.` : ''} If a record was corrected since the payslips were generated, generate them again first.`,
+                      confirmLabel: 'Submit for approval',
+                      tone: 'primary',
+                      onConfirm: submit,
+                    })
+                  }
+                >
+                  Submit for approval
+                </button>
+              )}
+            </>
+          ) : run.canRelease && !releasing ? (
+            <button className="btn btn-primary" onClick={() => setReleasing(true)}>
+              Release payslips
             </button>
           ) : null
         }
         more={[
+          run.canWithdraw && {
+            label: 'Pull back to draft',
+            confirm: {
+              title: `Pull ${run.number} back to draft?`,
+              body: 'It is withdrawn from the approver, who is told.',
+              confirmLabel: 'Pull back',
+              tone: 'primary',
+              onConfirm: async () => {
+                await api.post(`/payroll/runs/${run.id}/withdraw`);
+                toast('ok', 'Pulled back to draft');
+                load();
+              },
+            },
+          },
           run.totals.payslips > 0 && {
             label: 'Register in Excel',
             onSelect: () => registerExcel(run.id).catch(setError),
@@ -299,6 +363,22 @@ export function PayrollRunPage() {
               const out = await api.post<{ added: number }>(`/payroll/runs/${run.id}/people`, {});
               toast('ok', out.added ? `${out.added} added` : 'Everyone employed in the cutoff is already on the run');
               load();
+            },
+          },
+          run.canCancel && {
+            label: 'Cancel payroll run',
+            danger: true,
+            confirm: {
+              title: `Cancel ${run.number}?`,
+              body: 'Nobody is paid from it, and a new run may be opened for the cutoff.',
+              reason: 'required',
+              minReason: 3,
+              confirmLabel: 'Cancel payroll run',
+              onConfirm: async (reason: string) => {
+                await api.post(`/payroll/runs/${run.id}/cancel`, { reason });
+                toast('ok', 'Cancelled');
+                load();
+              },
             },
           },
           run.canDelete && {
@@ -318,7 +398,36 @@ export function PayrollRunPage() {
       />
       {confirm.bar}
       <ErrorBox error={error} />
-      {run.cutoffOpen && (
+      {releasing && run.canRelease && (
+        <ReleasePanel
+          run={run}
+          onClose={() => setReleasing(false)}
+          onDone={() => {
+            setReleasing(false);
+            load();
+          }}
+        />
+      )}
+      {run.status === 'APPROVED' && (
+        <div className="alert info">
+          Approved by {run.approvedBy?.name ?? '—'} — not released yet. Employees see their payslips, and cash advance deductions are recorded, only on release.
+        </div>
+      )}
+      {run.status === 'RELEASED' && (
+        <div className="alert ok">
+          Released by {run.releasedBy?.name ?? '—'} · paid {run.payDate ? formatDate(run.payDate) : '—'}. Each employee reads their own payslip under My Records › Payslips.
+        </div>
+      )}
+      {run.status === 'CANCELLED' && <div className="alert warn">Cancelled — {run.cancelReason}</div>}
+      <DecisionNote documentType="payroll_run" documentId={run.id} reloadToken={reload} />
+      {run.status === 'DRAFT' && run.approvalRoute && (
+        <div className="card">
+          <h3 className="card-title">Submit for approval sends it to</h3>
+          <ApprovalStepper steps={previewSteps(run.approvalRoute)} />
+        </div>
+      )}
+      {run.status !== 'DRAFT' && <DocumentApproval documentType="payroll_run" documentId={run.id} reloadToken={reload} />}
+      {run.status === 'DRAFT' && run.cutoffOpen && (
         <div className="alert warn">The cutoff is not over yet ({shortDate(run.periodEnd)}): days still to come are not counted as absences, and the records may still change.</div>
       )}
 
@@ -327,13 +436,12 @@ export function PayrollRunPage() {
         <Stat label="To fix first" value={fixable.toLocaleString()} accent={fixable ? 'warn' : 'ok'} hint="people with a problem in their records" />
         <Stat label="Payslips" value={run.totals.payslips.toLocaleString()} />
         <Stat label="Gross" value={formatMoney(run.totals.gross)} />
-        <Stat label="Net pay" value={formatMoney(run.totals.net)} />
         <Stat label="Employer share" value={formatMoney(run.totals.employerShare)} hint="SSS, PhilHealth, Pag-IBIG — the company’s cost" />
       </div>
 
       {run.totals.payslips > 0 && <RegisterCard runId={run.id} stamp={run.generatedAt ?? ''} />}
 
-      <div className="card">
+      <div className="card stack">
         <div className="card-head">
           <h3 className="card-title">Checking</h3>
         </div>
@@ -352,7 +460,7 @@ export function PayrollRunPage() {
               </button>
             ))}
         </div>
-        <div className="list-toolbar">
+        <div className="rep-grid">
           <input type="search" placeholder="Search name or employee no.…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />
           <select value={team} onChange={(e) => setTeam(e.target.value)} aria-label="Team">
             <option value="">Every team</option>
@@ -488,6 +596,47 @@ export function PayrollRunPage() {
   );
 }
 
+/** The day paid, then the release: payslips open, cash advance deductions recorded. */
+function ReleasePanel({ run, onClose, onDone }: { run: RunDetail; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const today = dayKeyOf(new Date());
+  const [payDate, setPayDate] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  async function release() {
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await api.post<{ released: number; told: number; repayments: number }>(`/payroll/runs/${run.id}/release`, { payDate });
+      toast('ok', `${out.released} payslips released — ${out.told} told${out.repayments ? `, ${out.repayments} cash advance repayments recorded` : ''}`);
+      onDone();
+    } catch (err) {
+      setError(err);
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3 className="card-title">Release {run.totals.payslips} payslips</h3>
+      </div>
+      <ErrorBox error={error} />
+      <Field label="Pay date" required hint="Printed on the payslips; cash advance deductions are recorded as repayments on this day.">
+        <input type="date" value={payDate} min={run.periodStart} max={today} onChange={(e) => setPayDate(e.target.value)} />
+      </Field>
+      <p className="muted">Each employee is told and can open their payslip. A released run is final: put a mistake right as an adjustment on the next one.</p>
+      <div className="row">
+        <button type="button" className="btn btn-sm" onClick={onClose} disabled={busy}>
+          Not yet
+        </button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={release} disabled={busy || !payDate}>
+          {busy ? 'Releasing…' : 'Release'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ── The register (push 3) ────────────────────────────────────────────────────
 
 type RegisterKey =
@@ -613,11 +762,19 @@ interface Line {
   overrideReason: string | null;
   taxable: boolean;
   manual: boolean;
+  cashAdvance: { id: string; number: string } | null;
+}
+
+interface OpenAdvance {
+  id: string;
+  number: string;
+  balance: number;
+  free: number;
 }
 
 interface PayslipDetail {
   id: string;
-  run: { id: string; number: string; status: string; cutoffLabel: string };
+  run: { id: string; number: string; status: string; cutoffLabel: string; payDate: string | null };
   employee: { id: string; employeeNo: string | null; name: string; position: string | null; team: { code: string } | null };
   generatedAt: string | null;
   payBasis: string | null;
@@ -636,11 +793,13 @@ interface PayslipDetail {
   grossPay: number;
   taxableIncome: number;
   contributions: number;
-  employerShare: number;
+  /** Left out of the employee's own reading, as canEdit and advances are. */
+  employerShare?: number;
   withholdingTax: number;
   deductions: number;
   netPay: number;
-  canEdit: boolean;
+  canEdit?: boolean;
+  advances?: OpenAdvance[];
   lines: Line[];
 }
 
@@ -650,7 +809,7 @@ const qty = (l: Line) => (l.quantity == null ? '' : `${l.quantity.toLocaleString
 /** What a change to a line sends: an override, or a line added by hand. */
 type LineEdit =
   | { line: Line; amount: string; reason: string }
-  | { add: 'EARNING' | 'DEDUCTION'; label: string; amount: string; taxable: boolean; reason: string };
+  | { add: 'EARNING' | 'DEDUCTION'; label: string; amount: string; taxable: boolean; reason: string; advanceId: string };
 
 function LineTable({
   title,
@@ -660,6 +819,7 @@ function LineTable({
   canEdit,
   add,
   base,
+  advances = [],
   onChanged,
 }: {
   title: string;
@@ -670,6 +830,8 @@ function LineTable({
   /** The kind a line added by hand on this card is. */
   add?: 'EARNING' | 'DEDUCTION';
   base?: string;
+  /** The person's cash advances still being repaid, for a deduction. */
+  advances?: OpenAdvance[];
   onChanged?: () => void;
 }) {
   const confirm = useConfirm();
@@ -683,7 +845,7 @@ function LineTable({
     setError(null);
     try {
       if ('line' in edit) await api.put(`${base}/lines/${edit.line.id}`, { amount: Number(edit.amount), reason: edit.reason });
-      else await api.post(`${base}/lines`, { kind: edit.add, label: edit.label, amount: Number(edit.amount), taxable: edit.taxable, reason: edit.reason });
+      else await api.post(`${base}/lines`, { kind: edit.add, label: edit.label, amount: Number(edit.amount), taxable: edit.taxable, reason: edit.reason, cashAdvanceId: edit.advanceId || null });
       setEdit(null);
       onChanged?.();
     } catch (err) {
@@ -693,21 +855,40 @@ function LineTable({
     }
   }
 
+  const repaying = edit && 'add' in edit ? advances.find((a) => a.id === edit.advanceId) : undefined;
   const panel = edit && (
     <tr>
       <td colSpan={canEdit ? 5 : 4}>
         <div className="stack">
           <ErrorBox error={error} />
           <div className="grid grid-2">
-            {'add' in edit && (
+            {'add' in edit && edit.add === 'DEDUCTION' && advances.length > 0 && (
+              <Field label="Repays a cash advance" hint="Recorded as its repayment when the payroll is released">
+                <select
+                  value={edit.advanceId}
+                  onChange={(e) => {
+                    const a = advances.find((x) => x.id === e.target.value);
+                    setEdit({ ...edit, advanceId: a?.id ?? '', label: a ? `Cash advance ${a.number}` : '', amount: a ? String(a.free) : '', reason: a ? `Repayment of ${a.number}` : '' });
+                  }}
+                >
+                  <option value="">— no, another deduction —</option>
+                  {advances.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.number} — {formatMoney(a.free)} left to deduct
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {'add' in edit && !repaying && (
               <Field label={edit.add === 'EARNING' ? 'Adjustment paid' : 'Deduction'} required>
-                <input value={edit.label} maxLength={80} placeholder={edit.add === 'EARNING' ? 'Salary adjustment, refund …' : 'Cash advance, loan …'} onChange={(e) => setEdit({ ...edit, label: e.target.value })} />
+                <input value={edit.label} maxLength={80} placeholder={edit.add === 'EARNING' ? 'Salary adjustment, refund …' : 'Loan, uniform …'} onChange={(e) => setEdit({ ...edit, label: e.target.value })} />
               </Field>
             )}
             <Field label={'line' in edit ? `Amount — the rules give ${formatMoney(edit.line.computedAmount)}` : 'Amount'} required>
               <NumberInput kind="money" value={edit.amount} onChange={(e) => setEdit({ ...edit, amount: e.target.value })} />
             </Field>
-            <Field label="Why" required hint="Kept on the payslip">
+            <Field label="Why" required hint="HR’s record — the employee does not see it">
               <input value={edit.reason} maxLength={500} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} />
             </Field>
             {'add' in edit && edit.add === 'EARNING' && (
@@ -736,7 +917,7 @@ function LineTable({
       <div className="card-head">
         <h3 className="card-title">{title}</h3>
         {canEdit && add && !edit && (
-          <button type="button" className="btn btn-sm" onClick={() => setEdit({ add, label: '', amount: '', taxable: false, reason: '' })}>
+          <button type="button" className="btn btn-sm" onClick={() => setEdit({ add, label: '', amount: '', taxable: false, reason: '', advanceId: '' })}>
             + Add line
           </button>
         )}
@@ -835,7 +1016,7 @@ export function PayslipPage() {
   const { id = '', payslipId = '' } = useParams();
   const [slip, setSlip] = useState<PayslipDetail | null>(null);
   const [error, setError] = useState<unknown>(null);
-  useBackLink(`${BASE}/${id}`, slip ? `Back to ${slip.run.number}` : 'Back to the run');
+  useBackLink(`${BASE}/${id}`, slip ? slip.run.number : 'the run');
 
   const load = useCallback(() => {
     api.get<PayslipDetail>(`/payroll/runs/${id}/payslips/${payslipId}`).then(setSlip).catch(setError);
@@ -845,7 +1026,88 @@ export function PayslipPage() {
 
   if (error && !slip) return <ErrorBox error={error} />;
   if (!slip) return <Loading />;
+  return <PayslipView slip={slip} base={base} print={slip.generatedAt ? `/api${base}/pdf` : undefined} onChanged={load} />;
+}
 
+/** The employee's own payslip, once released (My Records › Payslips): no right needed, nobody else's opens. */
+export function MyPayslipPage() {
+  const { payslipId = '' } = useParams();
+  const [slip, setSlip] = useState<PayslipDetail | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  useBackLink('/g-hr/my-records?tab=payslips', 'My Records');
+  useEffect(() => {
+    setSlip(null);
+    api.get<PayslipDetail>(`/payroll/mine/${payslipId}`).then(setSlip).catch(setError);
+  }, [payslipId]);
+  if (error) return <ErrorBox error={error} />;
+  if (!slip) return <Loading />;
+  return <PayslipView slip={slip} print={`/api/payroll/mine/${slip.id}/pdf`} />;
+}
+
+interface MyPayslipRow {
+  id: string;
+  number: string;
+  cutoffLabel: string;
+  payDate: string | null;
+  grossPay: number;
+  deductions: number;
+  netPay: number;
+}
+
+/** My Records › Payslips: the caller's own released payslips, the newest first. */
+export function MyPayslips() {
+  const [rows, setRows] = useState<MyPayslipRow[] | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => {
+    api.get<{ rows: MyPayslipRow[] }>('/payroll/mine').then((r) => setRows(r.rows)).catch(setError);
+  }, []);
+  if (error) return <ErrorBox error={error} />;
+  if (!rows) return <Loading />;
+  if (!rows.length) return <Empty title="No payslip yet" hint="Your payslip appears here once HR releases the payroll of a cutoff." />;
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3 className="card-title">Payslips</h3>
+      </div>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Cutoff</th>
+              <th>Paid on</th>
+              <th className="right">Gross</th>
+              <th className="right">Deductions</th>
+              <th className="right">Net pay</th>
+              <th>Payroll</th>
+              <th>PDF</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <Link to={`/g-hr/my-records/payslips/${r.id}`}>{r.cutoffLabel}</Link>
+                </td>
+                <td>{r.payDate ? formatDate(r.payDate) : '—'}</td>
+                <td className="right">{formatMoney(r.grossPay)}</td>
+                <td className="right">{formatMoney(r.deductions)}</td>
+                <td className="right">
+                  <strong>{formatMoney(r.netPay)}</strong>
+                </td>
+                <td className="mono">{r.number}</td>
+                <td>
+                  <PdfButton path={`/api/payroll/mine/${r.id}/pdf`} label={`Payslip for ${r.cutoffLabel}`} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function PayslipView({ slip, base, print, onChanged: load }: { slip: PayslipDetail; base?: string; print?: string; onChanged?: () => void }) {
   const of = (...kinds: Line['kind'][]) => slip.lines.filter((l) => kinds.includes(l.kind));
   return (
     <div className="stack">
@@ -856,6 +1118,7 @@ export function PayslipPage() {
         meta={`${slip.run.cutoffLabel} · ${[slip.employee.employeeNo, slip.employee.position, slip.employee.team?.code].filter(Boolean).join(' · ')}`}
         amount={formatMoney(slip.netPay)}
         amountLabel="Net pay"
+        print={print}
       />
       {!slip.generatedAt && <div className="alert info">Not generated yet — generate the payslips on the run.</div>}
       <div className="grid grid-2">
@@ -864,6 +1127,12 @@ export function PayslipPage() {
             <h3 className="card-title">Pay</h3>
           </div>
           <dl className="kv">
+            {slip.run.payDate && (
+              <>
+                <dt>Paid on</dt>
+                <dd>{formatDate(slip.run.payDate)}</dd>
+              </>
+            )}
             <dt>Paid by</dt>
             <dd>{slip.payBasis ? BASIS_WORDS[slip.payBasis] : '—'}</dd>
             {slip.monthlyRate != null && (
@@ -919,6 +1188,7 @@ export function PayslipPage() {
         canEdit={slip.canEdit}
         add="DEDUCTION"
         base={base}
+        advances={slip.advances}
         onChanged={load}
       />
       <div className="card">
@@ -933,7 +1203,9 @@ export function PayslipPage() {
           </dd>
         </dl>
       </div>
-      <LineTable title="Employer share (not deducted — the company’s cost)" lines={of('EMPLOYER')} total={slip.employerShare} totalLabel="Employer share" />
+      {slip.employerShare != null && (
+        <LineTable title="Employer share (not deducted — the company’s cost)" lines={of('EMPLOYER')} total={slip.employerShare} totalLabel="Employer share" />
+      )}
     </div>
   );
 }

@@ -11009,3 +11009,24 @@ equal by verify-finance).
   `/g-fin/commissions/new?basis=job` or `?jobOrder=`); the Commissions card
   sits on a finished job order's page; the register filters `?basis=`.
 - verify-finance pins it (536), verify-aftermarket the crew (308).
+
+## Payroll (2026-12-03 to 2026-12-24)
+
+G-HR › Payroll (`ghr.payroll_runs`, `ghr.payroll_settings`; the HR Officer and
+HR Manager alone), replacing HR's Excel. `docs/notes/P-payroll-2026-12-03.md`
+is the specification, push by push. The rules easy to break:
+
+- `shared/payroll.ts` is the one computation; a run is one cutoff, its figures
+  SNAPSHOTTED at Generate; HR's overrides and hand-added lines survive a
+  regenerate. Overtime is paid from approved filings only.
+- **Pay figures never reach an audit row, a bell or the approval request** —
+  names, counts and reasons only.
+- Route `payroll_run`: the HR Manager alone, no stand-ins. DRAFT →
+  PENDING_APPROVAL → APPROVED → RELEASED (final), or CANCELLED. Release opens
+  each payslip to its employee and records the cash advance deductions as
+  SALARY_DEDUCTION repayments in one transaction.
+- `openAdvances()` (`shared/openAdvances.ts`) is the one reading of what is
+  left to deduct of an advance, for commissions and payslips alike.
+- The employee reads their own released payslips (`/payroll/mine`, My Records
+  › Payslips) with no right; the employer's share and HR's reasons are never
+  sent there.

@@ -118,6 +118,7 @@ import {
   type PayDay,
 } from '../src/shared/payroll';
 import { PAYROLL_ROLES } from '../src/shared/payrollAccess';
+import { openAdvances } from '../src/shared/openAdvances';
 import { holidaysAside, holidaysBack } from './lib/holidays';
 import { cutoffFor, cutoffByKey, shiftCutoff, daysOf, dtrDay, serviceLength, taxStatusLabel, TAX_STATUSES, type CutoffRule, type DtrPunch } from '../src/shared/records';
 import {
@@ -217,6 +218,13 @@ async function cleanup() {
   // Approvals route to whoever really holds the role, so real people were told
   // about this script's documents too. Every such title carries TAG.
   await prisma.notification.deleteMany({ where: { title: { contains: TAG } } });
+  // A payroll run's bells and request name the cutoff, not TAG: found by the run (2026-12-24).
+  for (const r of await prisma.payrollRun.findMany({ where: { createdBy: { email: { endsWith: '@verifyhr.local' } } }, select: { id: true } })) {
+    await prisma.notification.deleteMany({ where: { link: { contains: r.id } } });
+    await prisma.approvalRequest.deleteMany({ where: { documentType: 'payroll_run', documentId: r.id } });
+  }
+  await prisma.payment.deleteMany({ where: { recordedBy: { email: { endsWith: '@verifyhr.local' } } } });
+  await prisma.cashAdvance.deleteMany({ where: { requestedBy: { email: { endsWith: '@verifyhr.local' } } } });
   // Payroll runs (2026-12-03) hold their people's payslips by a Restrict.
   await prisma.payrollRun.deleteMany({ where: { createdBy: { email: { endsWith: '@verifyhr.local' } } } });
   await prisma.payslip.deleteMany({ where: { employee: { employeeNo: { startsWith: TAG } } } });
@@ -6277,6 +6285,88 @@ async function main() {
       check('the run lists and prints', (await api(pT, 'GET', '/payroll/runs?status=DRAFT')).status === 200 && (await fetch(`${BASE}/payroll/runs/pdf`, { headers: { Authorization: `Bearer ${pT}` } })).status === 200);
       check('its preparer may delete the draft', after.canDelete === true);
       check('the draft run is deleted, payslips and all', (await api(pT, 'DELETE', `/payroll/runs/${runId}`)).status === 204 && (await prisma.payslip.count({ where: { runId } })) === 0);
+
+      // Push 4 (2026-12-24): approval, release, the employee's own, the advance repaid.
+      const mgrRole = await prisma.role.findUniqueOrThrow({ where: { key: 'hr_manager' } });
+      const boss = await makeUser(`${TAG} Payroll Manager`, 'payrollmgr@verifyhr.local', [mgrRole.id, runRole.id]);
+      const paid = await makeUser(`${TAG} Daily Paid`, 'payrollpaid@verifyhr.local', []);
+      const bT = signToken(boss.id, boss.email);
+      const eT = signToken(paid.id, paid.email);
+      await prisma.employee.update({ where: { id: daily.id }, data: { userId: paid.id } });
+      const loan = await prisma.cashAdvance.create({
+        data: { number: `${TAG}-CA1`, status: 'RELEASED', requestedById: paid.id, requestDate: new Date('2020-03-01T00:00:00Z'), purpose: `${TAG} loan`, amount: 1000, amountReleased: 1000, repayable: true, releasedAt: new Date('2020-03-01T00:00:00Z') },
+      });
+      await prisma.payment.create({
+        data: { number: `${TAG}-DV1`, kind: 'DISBURSEMENT', method: 'CASH', paymentDate: new Date('2020-03-01T00:00:00Z'), amount: 1000, payeeUserId: paid.id, recordedById: preparer.id, allocations: { create: [{ advanceId: loan.id, amount: 1000 }] } },
+      });
+      const runB = String((await api(pT, 'POST', '/payroll/runs', { cutoffKey: CUT })).body.id);
+      const people = ((await api(pT, 'GET', `/payroll/runs/${runB}`)).body as RunBody).people;
+      const slipId = people.find((p) => p.employeeId === daily.id)!.payslipId;
+      const pathB = `/payroll/runs/${runB}`;
+      // Everybody real is left out: a release tells the people it pays.
+      const others = people.filter((p) => p.employeeId !== daily.id && p.employeeId !== norate.id).map((p) => p.employeeId);
+      if (others.length) await api(pT, 'PUT', `${pathB}/include`, { employeeIds: others, included: false });
+      await api(pT, 'POST', `${pathB}/generate`, {});
+      const early = await api(pT, 'POST', `${pathB}/submit`);
+      check('a run is not submitted while somebody included has no payslip, and says who', early.status === 400 && /No Rate/.test(String(early.body.error)), JSON.stringify(early.body));
+      await api(pT, 'PUT', `${pathB}/include`, { employeeIds: [norate.id], included: false, reason: 'No rate yet' });
+      type SlipB = SlipBody & { advances: { id: string; free: number }[] };
+      const readB = async () => (await api(pT, 'GET', `${pathB}/payslips/${slipId}`)).body as SlipB;
+      const c0 = await readB();
+      check('the payslip offers the cash advance the person is repaying', c0.advances?.length === 1 && c0.advances[0].id === loan.id && c0.advances[0].free === 1000, JSON.stringify(c0.advances));
+      const overCa = await api(pT, 'POST', `${pathB}/payslips/${slipId}/lines`, { kind: 'DEDUCTION', amount: 1000.5, cashAdvanceId: loan.id });
+      check('a deduction above what the advance has left is refused', overCa.status === 400, JSON.stringify(overCa.body));
+      check('the advance is deducted on the payslip', (await api(pT, 'POST', `${pathB}/payslips/${slipId}/lines`, { kind: 'DEDUCTION', amount: 400, cashAdvanceId: loan.id })).status === 201);
+      check('…once', (await api(pT, 'POST', `${pathB}/payslips/${slipId}/lines`, { kind: 'DEDUCTION', amount: 100, cashAdvanceId: loan.id })).status === 400);
+      await api(pT, 'POST', `${pathB}/generate`, {});
+      check('generating again keeps the deduction tied to its advance', (await prisma.payslipLine.count({ where: { payslipId: slipId, cashAdvanceId: loan.id, amount: 400 } })) === 1);
+      check('what an unreleased payslip deducts is not offered twice', ((await openAdvances([paid.id])).get(paid.id) ?? [])[0]?.free === 600);
+      const c1 = await readB();
+      const mineOf = async () => ((await api(eT, 'GET', '/payroll/mine')).body as { rows: { id: string; netPay: number }[] }).rows;
+      check('an unreleased payslip is not the employee’s to read', (await mineOf()).length === 0 && (await api(eT, 'GET', `/payroll/mine/${slipId}`)).status === 404);
+      const draftPaper = await printed(pT, `${pathB}/payslips/${slipId}/pdf`);
+      check('a draft payslip prints saying so', draftPaper.status === 200 && /NOT YET RELEASED/.test(flat(draftPaper.text)), flat(draftPaper.text).slice(0, 200));
+      const sent = await api(pT, 'POST', `${pathB}/submit`);
+      check('the run is submitted for approval', sent.status === 200, JSON.stringify(sent.body));
+      const request = await prisma.approvalRequest.findFirst({ where: { documentType: 'payroll_run', documentId: runB, status: 'PENDING' } });
+      check('the request carries no amount', !!request && request.amount == null);
+      check('nothing changes while it waits', (await api(pT, 'POST', `${pathB}/generate`, {})).status === 400);
+      check('the preparer cannot approve it', (await api(pT, 'POST', `/approvals/${request!.id}/act`, { action: 'APPROVED' })).status >= 400);
+      check('it is pulled back, and sent again', (await api(pT, 'POST', `${pathB}/withdraw`)).status === 200 && (await api(pT, 'POST', `${pathB}/submit`)).status === 200);
+      check('it is not released before it is approved', (await api(bT, 'POST', `${pathB}/release`, {})).status === 400);
+      const again = await prisma.approvalRequest.findFirstOrThrow({ where: { documentType: 'payroll_run', documentId: runB, status: 'PENDING' } });
+      const okd = await api(bT, 'POST', `/approvals/${again.id}/act`, { action: 'APPROVED' });
+      check('the HR Manager’s one approval approves it', okd.status === 200 && (await prisma.payrollRun.findUniqueOrThrow({ where: { id: runB } })).approvedById === boss.id, JSON.stringify(okd.body).slice(0, 200));
+      check('the preparer does not release it', (await api(pT, 'POST', `${pathB}/release`, {})).status === 403);
+      check('someone with no payroll right does not either', (await api(oT, 'POST', `${pathB}/release`, {})).status === 403);
+      check('nor on a day to come', (await api(bT, 'POST', `${pathB}/release`, { payDate: '2099-01-01' })).status === 400);
+      const released = await api(bT, 'POST', `${pathB}/release`, { payDate: '2020-04-03' });
+      check('the HR Manager releases it: one payslip, one person told, one repayment', released.status === 200 && released.body.released === 1 && released.body.told === 1 && released.body.repayments === 1, JSON.stringify(released.body));
+      check('…once', (await api(bT, 'POST', `${pathB}/release`, {})).status === 400);
+      const loanNow = await prisma.cashAdvance.findUniqueOrThrow({ where: { id: loan.id } });
+      const repay = await prisma.payment.findFirst({ where: { method: 'SALARY_DEDUCTION', allocations: { some: { advanceId: loan.id } } } });
+      check('the advance is repaid by the deduction, on the pay date', Number(loanNow.amountRefunded) === 400 && loanNow.status === 'RELEASED' && Number(repay?.amount) === 400 && repay?.paymentDate.toISOString().slice(0, 10) === '2020-04-03');
+      const undoRole = await makeRole('zzhr_payroll_undo', `${TAG} Payments`, ['gfin.ar.view_all', 'gfin.ar.edit_all', 'gfin.ar.delete', 'gfin.payments.view_all']);
+      const undoer = await makeUser('ZZ Payroll Undoer', 'payrollundo@verifyhr.local', [undoRole.id]);
+      const uT = signToken(undoer.id, undoer.email);
+      check('that repayment is neither changed nor reversed on its own', (await api(uT, 'DELETE', `/payments/${repay!.id}`)).status === 400 && (await api(uT, 'PATCH', `/payments/${repay!.id}`, { notes: 'x', reason: 'try' })).status === 403);
+      const mine = await mineOf();
+      check('the employee, with no right at all, reads their own payslip', mine.length === 1 && mine[0].id === slipId && mine[0].netPay === c1.netPay, JSON.stringify(mine));
+      const own = (await api(eT, 'GET', `/payroll/mine/${slipId}`)).body as SlipBody & { employerShare?: number };
+      check('…without the employer’s share or HR’s reasons', own.employerShare === undefined && !/"EMPLOYER"|Repayment of|_ER"/.test(JSON.stringify(own)) && own.lines.some((l) => l.code === 'BASIC'));
+      check('nobody else’s payslip opens', (await api(uT, 'GET', `/payroll/mine/${slipId}`)).status === 404 && (await api(uT, 'GET', `/payroll/mine/${slipId}/pdf`)).status === 404 && (await api(eT, 'GET', pathB)).status === 403);
+      const paper = await printed(eT, `/payroll/mine/${slipId}/pdf`);
+      const ptext = flat(paper.text);
+      check('the payslip prints the net pay, the pay date and who approved it, never the employer’s share', paper.status === 200 && squash(paper.text).includes(squash(formatMoney(c1.netPay))) && /April 3, 2020/.test(ptext) && /Payroll Manager/.test(ptext) && !/employer/i.test(ptext) && !/NOT YET RELEASED/.test(ptext), ptext.slice(0, 600));
+      const bell = await prisma.notification.findFirst({ where: { userId: paid.id, link: { contains: slipId } } });
+      check('the employee is told, with no figure in the words', !!bell && !/PHP|₱|\d,\d{3}/.test(`${bell.title} ${bell.body}`), JSON.stringify(bell));
+      check('a released run is not pulled back, changed or deleted', (await api(bT, 'POST', `/approvals/reopen/payroll_run/${runB}`, { reason: 'try' })).status >= 400 && (await api(pT, 'DELETE', pathB)).status === 400 && (await api(pT, 'POST', `${pathB}/cancel`, { reason: 'try it' })).status === 400);
+      const trail4 = await prisma.auditLog.findMany({ where: { entityType: 'payroll_run', entityId: runB } });
+      const figures = [c1.netPay, c1.grossPay, 400].map((v) => formatAmount(v));
+      check('the trail never says what is paid', trail4.length > 5 && !trail4.some((t) => figures.some((f) => `${t.summary} ${JSON.stringify(t.after ?? null)}`.includes(f))));
+      // A cancelled run frees its cutoff.
+      const freed = await prisma.payrollRun.update({ where: { id: runB }, data: { status: 'DRAFT' } });
+      check('a draft run is cancelled with its reason, and the cutoff may be run again', (await api(pT, 'POST', `${pathB}/cancel`, { reason: 'Wrong cutoff' })).status === 200 && freed.id === runB && (await api(pT, 'POST', '/payroll/runs', { cutoffKey: CUT })).status === 201);
     } else {
       check('API is reachable for the payroll run checks', false, `nothing answered at ${BASE}`);
     }

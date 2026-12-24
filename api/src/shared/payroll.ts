@@ -663,6 +663,8 @@ export interface PaidLine extends PayLine {
   computedAmount: number;
   overridden: boolean;
   overrideReason: string | null;
+  /** The cash advance a deduction repays, recorded as its repayment at release. */
+  cashAdvanceId?: string | null;
 }
 
 /** An adjustment HR adds by hand (a refund, a cash advance deduction …): its code starts so. */

@@ -50,6 +50,7 @@ const KIND_LABELS: Record<string, string> = {
   schedule_change: 'Phase date changes',
   training_certification: 'Training certificates',
   commission: 'Commission requests',
+  payroll_run: 'Payroll runs',
 };
 
 function kindLabel(type: string): string {

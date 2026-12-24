@@ -34,6 +34,7 @@ import { cents, num, refreshAdvance, settleable } from '../shared/finance';
 import { dayKey, manilaDayStart, manilaDayEnd } from '../shared/day';
 import { quotationTeamOf, reportsTo, visibleOwners } from '../shared/team';
 import { usersHolding } from '../shared/clearance';
+import { openAdvances as advancesOf } from '../shared/openAdvances';
 import { orderNet, orderInvoices } from '../shared/billingInvoice';
 import { quotationTotals } from '../shared/quotation';
 import { commissionFigures, jobCommissionFigures, JOB_COMMISSION_POOL, JOB_ROLE_RATES, SALES_ROLE_RATES, ratePctText, salesRateNote, type JobRole } from '../shared/commission';
@@ -288,31 +289,7 @@ async function dealPeople(src: Awaited<ReturnType<typeof orderSource>>) {
  * what of each is FREE to deduct: the balance less the deductions other
  * unpaid commission requests already reserve on it.
  */
-async function openAdvances(userIds: string[], exceptRequestId?: string) {
-  if (!userIds.length) return new Map<string, { id: string; number: string; balance: number; reserved: number; free: number }[]>();
-  const rows = await prisma.cashAdvance.findMany({
-    where: { requestedById: { in: userIds }, repayable: true, status: 'RELEASED' },
-    orderBy: { releasedAt: 'asc' },
-    select: {
-      id: true,
-      number: true,
-      requestedById: true,
-      amountReleased: true,
-      amountRefunded: true,
-      commissionDeductions: { where: { request: { status: { in: UNPAID }, ...(exceptRequestId ? { id: { not: exceptRequestId } } : {}) } }, select: { caDeduction: true } },
-    },
-  });
-  const out = new Map<string, { id: string; number: string; balance: number; reserved: number; free: number }[]>();
-  for (const r of rows) {
-    const balance = cents(num(r.amountReleased) - num(r.amountRefunded));
-    if (balance <= 0.005) continue;
-    const reserved = cents(r.commissionDeductions.reduce((s, d) => s + num(d.caDeduction), 0));
-    const list = out.get(r.requestedById) ?? [];
-    list.push({ id: r.id, number: r.number, balance, reserved, free: cents(Math.max(0, balance - reserved)) });
-    out.set(r.requestedById, list);
-  }
-  return out;
-}
+const openAdvances = (userIds: string[], exceptRequestId?: string) => advancesOf(userIds, { commissionId: exceptRequestId });
 
 // ── The job order behind it (2026-12-23) ─────────────────────────────────────
 

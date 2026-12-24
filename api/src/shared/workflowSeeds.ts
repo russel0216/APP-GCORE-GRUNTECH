@@ -72,6 +72,15 @@ export const WORKFLOWS: WorkflowSeed[] = [
       { sequence: 2, name: 'HR approval', approverType: 'HR' },
     ],
   },
+  {
+    // A payroll run (2026-12-24, the owner's call): the HR Officer prepares,
+    // the HR Manager alone approves. Nobody stands in and the preparer signs
+    // nothing — pay is these two roles' to see. A run the HR Manager prepared
+    // goes to their "Reports to" (the engine's rule for a step one holds alone).
+    documentType: 'payroll_run',
+    name: 'Payroll run — HR Manager',
+    steps: [{ sequence: 1, name: 'HR Manager', approverType: 'ROLE', roleKey: 'hr_manager' }],
+  },
   // ── Time Appeals by who files them (2026-12-03, the owner's call) ──────
   // Picked by `timeAppealRoute()` (shared/timeAppealRoutes.ts) from the
   // requester's roles, by option label; anyone it places nowhere keeps the

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Prisma } from '@prisma/client';
+import { Prisma, type ApprovalRequest } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../prisma';
 import {
@@ -7,6 +7,7 @@ import {
   badRequest,
   conflict,
   deleteOrRefuse,
+  forbidden,
   handler,
   idsFilter,
   listQuery,
@@ -17,7 +18,7 @@ import {
   parseBody,
   type ListQuery,
 } from '../http/kit';
-import { authenticate, currentUser, requireAny } from '../auth/middleware';
+import { authenticate, currentUser, requireAny, requireAnyOrDecider } from '../auth/middleware';
 import type { ResolvedUser } from '../permissions/resolve';
 import { audit } from '../shared/audit';
 import { assertCanEdit, assertCanView, mayEdit, ownOnly, requireEdit, requireView } from '../shared/ownScope';
@@ -26,7 +27,23 @@ import { holidays } from '../shared/holidays';
 import { manilaDayKey } from '../shared/day';
 import { nextNumber } from '../shared/numbering';
 import { cutoffByKey, cutoffFor, daysOf, shiftCutoff, type Cutoff, type CutoffRule } from '../shared/records';
-import { renderDocument, statusLabel } from '../shared/pdf';
+import { companyCurrency, formatAmount, formatDate, formatMoney, renderDocument, statusLabel } from '../shared/pdf';
+import { contentDisposition, paperFileName } from '../shared/paperName';
+import {
+  approvalSlots,
+  cancelOpenRequest,
+  contactOf,
+  mayDecide,
+  onApprovalReopened,
+  onApprovalSettled,
+  routeBrief,
+  slotSignatories,
+  submitForApproval,
+  type ApprovalOutcome,
+} from '../shared/approvals';
+import { notify } from '../shared/notifications';
+import { refreshAdvance, settleable } from '../shared/finance';
+import { openAdvances } from '../shared/openAdvances';
 import { LIST_CAP, listReference, sendListPdf } from '../shared/listPaper';
 import {
   PAYROLL_DEFAULTS,
@@ -176,6 +193,7 @@ const EDIT_KEYS = ['ghr.payroll_runs.edit_all', 'ghr.payroll_runs.edit_team', 'g
 
 const PERSON_SELECT = {
   id: true,
+  userId: true,
   employeeNo: true,
   firstName: true,
   lastName: true,
@@ -493,12 +511,28 @@ payrollRoutes.post(
   }),
 );
 
-async function loadRun(me: ResolvedUser, id: string) {
-  const run = await prisma.payrollRun.findUnique({ where: { id }, include: { createdBy: { select: { id: true, name: true } } } });
+const PERSON = { select: { id: true, name: true } } as const;
+
+/**
+ * The run, for whoever may read it: the Payroll Runs rights, or — holding
+ * none (`deciderOnly`, `requireAnyOrDecider`) — whoever its approval waits on
+ * or who gave it (a run the HR Manager prepared goes to their "Reports to").
+ */
+async function loadRun(me: ResolvedUser, id: string, deciderOnly = false) {
+  const run = await prisma.payrollRun.findUnique({ where: { id }, include: { createdBy: PERSON, approvedBy: PERSON, releasedBy: PERSON } });
+  if (deciderOnly) {
+    if (run && (run.approvedById === me.id || (await mayDecide(me.id, DOC, [run.id])))) return run;
+    throw forbidden('Payroll is open to the HR Officer and the HR Manager');
+  }
   if (!run) throw notFound('Payroll run not found');
   assertCanView(me, M, S, run.createdById === me.id, run.createdById);
   return run;
 }
+
+/** The HR Manager releases, or whoever approved the run (the owner's call: "HR Manager approves and releases"). */
+const mayRelease = (me: ResolvedUser, run: { status: string; approvedById: string | null }) =>
+  run.status === 'APPROVED' &&
+  (me.isSuperAdmin || run.approvedById === me.id || (me.roleKeys.includes('hr_manager') && me.permissions.has('ghr.payroll_runs.edit_all')));
 
 async function runForEdit(me: ResolvedUser, id: string) {
   const run = await loadRun(me, id);
@@ -510,10 +544,10 @@ async function runForEdit(me: ResolvedUser, id: string) {
 /** The run, its people and what the checking says about each. */
 payrollRoutes.get(
   '/runs/:id',
-  requireAny(...KEYS),
+  requireAnyOrDecider(...KEYS),
   handler(async (req, res) => {
     const me = currentUser(req);
-    const run = await loadRun(me, req.params.id);
+    const run = await loadRun(me, req.params.id, res.locals.deciderOnly === true);
     const c = cutoffOfRun(run, await cutoffRule());
     const slips = await prisma.payslip.findMany({
       where: { runId: run.id },
@@ -565,6 +599,12 @@ payrollRoutes.get(
       createdBy: run.createdBy,
       createdAt: run.createdAt,
       generatedAt: run.generatedAt,
+      approvedAt: run.approvedAt,
+      approvedBy: run.approvedBy,
+      payDate: run.payDate ? key(run.payDate) : null,
+      releasedAt: run.releasedAt,
+      releasedBy: run.releasedBy,
+      cancelReason: run.cancelReason,
       people,
       problems: (Object.keys(PAYROLL_PROBLEMS) as PayrollProblem[]).map((code) => ({ code, words: PAYROLL_PROBLEMS[code], people: counts[code] ?? 0, notice: NOTICE_ONLY.includes(code) })),
       totals: {
@@ -577,6 +617,10 @@ payrollRoutes.get(
         employerShare: sum('employerShare'),
       },
       canEdit: run.status === 'DRAFT' && mayEdit(me, M, S, isMine, run.createdById),
+      canWithdraw: run.status === 'PENDING_APPROVAL' && mayEdit(me, M, S, isMine, run.createdById),
+      canCancel: ['DRAFT', 'PENDING_APPROVAL'].includes(run.status) && mayEdit(me, M, S, isMine, run.createdById),
+      canRelease: mayRelease(me, run),
+      approvalRoute: run.status === 'DRAFT' && made.length ? await routeBrief(DOC, null, run.createdById ?? me.id) : null,
       canDelete: ['DRAFT', 'CANCELLED'].includes(run.status) && me.permissions.has('ghr.payroll_runs.delete') && mayDeleteDocument(me, run.createdById),
     });
   }),
@@ -643,6 +687,7 @@ function storedLine(l: StoredLine): PaidLine {
     overridden: l.overridden,
     overrideReason: l.overrideReason,
     taxable: l.taxable,
+    cashAdvanceId: l.cashAdvanceId,
   };
 }
 
@@ -663,6 +708,7 @@ async function writeLines(tx: Prisma.TransactionClient, payslipId: string, lines
       overridden: l.overridden,
       overrideReason: l.overrideReason,
       taxable: l.taxable,
+      cashAdvanceId: l.cashAdvanceId ?? null,
       sortOrder: i,
     })),
   });
@@ -784,66 +830,85 @@ payrollRoutes.post(
   }),
 );
 
-/** One payslip, with its lines. */
-payrollRoutes.get(
-  '/runs/:id/payslips/:payslipId',
-  requireAny(...KEYS),
-  handler(async (req, res) => {
-    const me = currentUser(req);
-    const run = await loadRun(me, req.params.id);
-    const slip = await prisma.payslip.findFirst({
-      where: { id: req.params.payslipId, runId: run.id },
-      include: { employee: { select: PERSON_SELECT }, lines: { orderBy: { sortOrder: 'asc' } } },
-    });
-    if (!slip) throw notFound('Payslip not found');
-    const c = cutoffOfRun(run, await cutoffRule());
-    const e = slip.employee;
-    const n = (v: Prisma.Decimal | null) => (v == null ? null : Number(v));
-    res.json({
-      id: slip.id,
-      run: { id: run.id, number: run.number, status: run.status, cutoffLabel: c.label, periodStart: c.from, periodEnd: c.to },
-      employee: { id: e.id, employeeNo: e.employeeNo, name: nameOf(e), position: e.position, team: e.industry, employmentType: e.employmentType },
-      included: slip.included,
-      excludeReason: slip.excludeReason,
-      generatedAt: slip.generatedAt,
-      payBasis: slip.payBasis,
-      dailyRate: n(slip.dailyRate),
-      hourlyRate: n(slip.hourlyRate),
-      monthlyRate: n(slip.monthlyRate),
-      daysWorked: Number(slip.daysWorked),
-      paidLeaveDays: Number(slip.paidLeaveDays),
-      unpaidLeaveDays: Number(slip.unpaidLeaveDays),
-      absentDays: Number(slip.absentDays),
-      holidayDays: Number(slip.holidayDays),
-      restDaysWorked: Number(slip.restDaysWorked),
-      overtimeHours: Number(slip.overtimeHours),
-      lateMinutes: slip.lateMinutes,
-      undertimeMinutes: slip.undertimeMinutes,
-      basicPay: Number(slip.basicPay),
-      grossPay: Number(slip.grossPay),
-      taxableIncome: Number(slip.taxableIncome),
-      contributions: Number(slip.contributions),
-      employerShare: Number(slip.employerShare),
-      withholdingTax: Number(slip.withholdingTax),
-      deductions: Number(slip.deductions),
-      netPay: Number(slip.netPay),
-      canEdit: run.status === 'DRAFT' && slip.included && !!slip.generatedAt && mayEdit(me, M, S, run.createdById === me.id, run.createdById),
-      lines: slip.lines.map((l) => ({
+const slipInclude = {
+  employee: { select: PERSON_SELECT },
+  lines: { orderBy: { sortOrder: 'asc' }, include: { cashAdvance: { select: { id: true, number: true } } } },
+} satisfies Prisma.PayslipInclude;
+type Slip = Prisma.PayslipGetPayload<{ include: typeof slipInclude }>;
+const loadSlip = (where: Prisma.PayslipWhereInput) => prisma.payslip.findFirst({ where, include: slipInclude });
+
+/**
+ * A payslip as sent. `own` is the EMPLOYEE's reading (My Records › Payslips):
+ * what they are paid and what is taken off — never the employer's share, nor
+ * what HR changed a line from or why.
+ */
+function presentSlip(slip: Slip, run: { id: string; number: string; status: string; payDate: Date | null }, c: Cutoff, own = false) {
+  const e = slip.employee;
+  const n = (v: Prisma.Decimal | null) => (v == null ? null : Number(v));
+  return {
+    id: slip.id,
+    run: { id: run.id, number: run.number, status: run.status, cutoffLabel: c.label, periodStart: c.from, periodEnd: c.to, payDate: run.payDate ? key(run.payDate) : null },
+    employee: { id: e.id, employeeNo: e.employeeNo, name: nameOf(e), position: e.position, team: e.industry, employmentType: e.employmentType },
+    included: slip.included,
+    excludeReason: slip.excludeReason,
+    generatedAt: slip.generatedAt,
+    payBasis: slip.payBasis,
+    dailyRate: n(slip.dailyRate),
+    hourlyRate: n(slip.hourlyRate),
+    monthlyRate: n(slip.monthlyRate),
+    daysWorked: Number(slip.daysWorked),
+    paidLeaveDays: Number(slip.paidLeaveDays),
+    unpaidLeaveDays: Number(slip.unpaidLeaveDays),
+    absentDays: Number(slip.absentDays),
+    holidayDays: Number(slip.holidayDays),
+    restDaysWorked: Number(slip.restDaysWorked),
+    overtimeHours: Number(slip.overtimeHours),
+    lateMinutes: slip.lateMinutes,
+    undertimeMinutes: slip.undertimeMinutes,
+    basicPay: Number(slip.basicPay),
+    grossPay: Number(slip.grossPay),
+    taxableIncome: Number(slip.taxableIncome),
+    contributions: Number(slip.contributions),
+    ...(own ? {} : { employerShare: Number(slip.employerShare) }),
+    withholdingTax: Number(slip.withholdingTax),
+    deductions: Number(slip.deductions),
+    netPay: Number(slip.netPay),
+    lines: slip.lines
+      .filter((l) => !own || l.kind !== 'EMPLOYER')
+      .map((l) => ({
         id: l.id,
         kind: l.kind,
-        code: l.code,
+        code: own && l.code.startsWith(MANUAL_PREFIX) ? 'ADJUSTMENT' : l.code,
         label: l.label,
         quantity: n(l.quantity),
         unit: l.unit,
         rate: n(l.rate),
         amount: Number(l.amount),
-        computedAmount: Number(l.computedAmount),
-        overridden: l.overridden,
-        overrideReason: l.overrideReason,
+        computedAmount: Number(own ? l.amount : l.computedAmount),
+        overridden: !own && l.overridden,
+        overrideReason: own ? null : l.overrideReason,
         taxable: l.taxable,
-        manual: l.code.startsWith(MANUAL_PREFIX),
+        manual: !own && l.code.startsWith(MANUAL_PREFIX),
+        cashAdvance: l.cashAdvance,
       })),
-    });
+  };
+}
+
+/** One payslip, with its lines. */
+payrollRoutes.get(
+  '/runs/:id/payslips/:payslipId',
+  requireAnyOrDecider(...KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await loadRun(me, req.params.id, res.locals.deciderOnly === true);
+    const slip = await loadSlip({ id: req.params.payslipId, runId: run.id });
+    if (!slip) throw notFound('Payslip not found');
+    const c = cutoffOfRun(run, await cutoffRule());
+    const canEdit = run.status === 'DRAFT' && slip.included && !!slip.generatedAt && mayEdit(me, M, S, run.createdById === me.id, run.createdById);
+    const uid = slip.employee.userId;
+    const taken = new Set(slip.lines.map((l) => l.cashAdvanceId));
+    const advances = canEdit && uid ? ((await openAdvances([uid], { payslipId: slip.id })).get(uid) ?? []).filter((a) => a.free > 0.004 && !taken.has(a.id)) : [];
+    res.json({ ...presentSlip(slip, run, c), canEdit, advances });
   }),
 );
 
@@ -854,7 +919,7 @@ async function slipForEdit(me: ResolvedUser, runId: string, payslipId: string) {
   const run = await runForEdit(me, runId);
   const slip = await prisma.payslip.findFirst({
     where: { id: payslipId, runId: run.id },
-    include: { employee: { select: { firstName: true, lastName: true, suffix: true } } },
+    include: { employee: { select: { userId: true, firstName: true, lastName: true, suffix: true } } },
   });
   if (!slip) throw notFound('Payslip not found');
   if (!slip.included) throw badRequest(`${nameOf(slip.employee)} is left out of this run`);
@@ -935,13 +1000,27 @@ payrollRoutes.post(
     const body = parseBody(
       z.object({
         kind: z.enum(['EARNING', 'DEDUCTION']),
-        label: z.string().trim().min(2, 'Name the line').max(80),
-        amount: z.number().min(-100_000_000).max(100_000_000).refine((v) => v !== 0, 'An amount of zero changes nothing'),
+        label: z.string().trim().max(80).default(''),
+        amount: z.number().min(-100_000_000).max(100_000_000).refine((v) => Math.round(v * 100) !== 0, 'An amount of zero changes nothing'),
         taxable: z.boolean().default(false),
-        reason: reasonText,
+        reason: z.string().trim().max(500).default(''),
+        cashAdvanceId: z.string().optional().nullable(),
       }),
       req.body ?? {},
     );
+    // Repaying a cash advance: one of the person's own, within what is left of it; the release records the repayment.
+    if (body.cashAdvanceId) {
+      if (body.kind !== 'DEDUCTION') throw badRequest('A cash advance is repaid by a deduction');
+      const uid = slip.employee.userId;
+      const adv = uid ? (await openAdvances([uid], { payslipId: slip.id })).get(uid)?.find((x) => x.id === body.cashAdvanceId) : undefined;
+      if (!adv) throw badRequest(`That is not a cash advance ${nameOf(slip.employee)} is repaying`);
+      if (await prisma.payslipLine.count({ where: { payslipId: slip.id, cashAdvanceId: adv.id } })) throw badRequest(`${adv.number} is already deducted on this payslip — remove that line first`);
+      if (body.amount > adv.free + 0.004) throw badRequest(`${adv.number} has only ${formatAmount(adv.free)} left to deduct`);
+      body.label = `Cash advance ${adv.number}`;
+      body.reason = body.reason || `Repayment of ${adv.number}`;
+    }
+    if (body.label.length < 2) throw badRequest('Name the line');
+    if (body.reason.length < 3) throw badRequest('Say why — the payslip keeps the reason');
     if (body.kind === 'DEDUCTION' && body.amount < 0) throw badRequest('A deduction is not below zero — add an adjustment paid instead');
     const count = await prisma.payslipLine.count({ where: { payslipId: slip.id, code: { startsWith: MANUAL_PREFIX } } });
     if (count >= 20) throw badRequest('Twenty lines added by hand is the most a payslip takes');
@@ -957,6 +1036,7 @@ payrollRoutes.post(
           overridden: true,
           overrideReason: body.reason,
           taxable: body.kind === 'EARNING' && body.taxable,
+          cashAdvanceId: body.cashAdvanceId ?? null,
           sortOrder: 9999,
         },
       });
@@ -1025,10 +1105,10 @@ async function registerOf(runId: string) {
 
 payrollRoutes.get(
   '/runs/:id/register',
-  requireAny(...KEYS),
+  requireAnyOrDecider(...KEYS),
   handler(async (req, res) => {
     const me = currentUser(req);
-    const run = await loadRun(me, req.params.id);
+    const run = await loadRun(me, req.params.id, res.locals.deciderOnly === true);
     const c = cutoffOfRun(run, await cutoffRule());
     const reg = await registerOf(run.id);
     // The Excel is written in the browser from this answer; asking for it is the export.
@@ -1041,19 +1121,33 @@ payrollRoutes.get(
 
 payrollRoutes.get(
   '/runs/:id/register.pdf',
-  requireAny(...KEYS),
+  requireAnyOrDecider(...KEYS),
   handler(async (req, res) => {
     const me = currentUser(req);
-    const run = await loadRun(me, req.params.id);
+    const run = await loadRun(me, req.params.id, res.locals.deciderOnly === true);
     const c = cutoffOfRun(run, await cutoffRule());
     const reg = await registerOf(run.id);
-    const money = REGISTER_COLUMNS.map((x) => x.key);
-    const head = ['Employee', ...REGISTER_COLUMNS.map((x) => x.label)];
-    const figure = (r: RegisterFigures) => money.map((k) => peso(r[k]));
+    // The paper's own columns: allowances with adjustments, the employer's share in the
+    // totals alone — so every figure stands whole on its line. The Excel carries them all.
+    const cols: [string, number, (r: RegisterFigures) => number][] = [
+      ['Basic pay', 66, (r) => r.basic],
+      ['Late / UT', 58, (r) => r.lateUndertime],
+      ['OT & prem.', 64, (r) => r.overtime],
+      ['Allow. & adj.', 64, (r) => r.allowances + r.adjustments],
+      ['Gross pay', 66, (r) => r.gross],
+      ['SSS', 57, (r) => r.sss],
+      ['PHIC', 57, (r) => r.philhealth],
+      ['HDMF', 57, (r) => r.pagibig],
+      ['Tax', 60, (r) => r.tax],
+      ['Other ded.', 60, (r) => r.otherDeductions],
+      ['Net pay', 66, (r) => r.net],
+    ];
+    const head = ['Employee', ...cols.map((x) => x[0])];
+    const figure = (r: RegisterFigures) => cols.map((x) => peso(x[2](r)));
     const rows: ({ heading: string } | (string | { title: string; body?: string })[])[] = [];
     for (const g of reg.groups) {
       rows.push({ heading: g.team ? `${g.team.code} — ${g.team.name}` : 'No team' });
-      for (const r of g.rows) rows.push([{ title: r.name, body: [r.employeeNo, r.position].filter(Boolean).join(' · ') }, ...figure(r)]);
+      for (const r of g.rows) rows.push([{ title: r.name, body: r.employeeNo ?? undefined }, ...figure(r)]);
       rows.push([{ title: `Subtotal — ${g.team?.code ?? 'no team'} (${g.rows.length})` }, ...figure(g.total)]);
     }
     const pdf = await renderDocument({
@@ -1063,18 +1157,18 @@ payrollRoutes.get(
       reference: `${c.label} · ${reg.people} payslip${reg.people === 1 ? '' : 's'} · ${statusLabel(run.status)}`,
       landscape: true,
       sections: [
-        { kind: 'table', title: 'By team', head, rows, headingSpan: head.length },
+        { kind: 'table', title: 'By team', head, rows, headingSpan: head.length, widths: [95, ...cols.map((x) => x[1])], align: ['left', ...cols.map(() => 'right' as const)] },
         {
           kind: 'totals',
           rows: [
             { label: 'Gross pay', value: peso(reg.total.gross) },
             { label: 'Employee deductions', value: peso(reg.total.gross - reg.total.net) },
-            { label: "Employer's share (SSS, PhilHealth, Pag-IBIG)", value: peso(reg.total.employer) },
+            { label: "Employer's share (SSS, PHIC, HDMF)", value: peso(reg.total.employer) },
             { label: 'Net pay', value: peso(reg.total.net), bold: true },
           ],
         },
       ],
-      signatories: [{ role: 'Prepared by', name: run.createdBy?.name, at: run.generatedAt ?? run.createdAt }],
+      signatories: await runSignatories(run),
     });
     await audit({ entityType: DOC, entityId: run.id, action: 'EXPORTED', summary: `Printed the payroll register of ${run.number} (${reg.people} payslips)` }, req);
     sendListPdf(res, pdf, 'payroll-register.pdf');
@@ -1095,5 +1189,365 @@ payrollRoutes.delete(
     await deleteOrRefuse(`payroll run ${run.number}`, () => prisma.payrollRun.delete({ where: { id: run.id } }));
     await audit({ entityType: DOC, entityId: run.id, action: 'DELETED', summary: `Deleted payroll run ${run.number} (${run.cutoffKey})` }, req);
     res.status(204).end();
+  }),
+);
+
+// ══ Push 4: approval, release, the payslip's paper, the employee's own ═════
+
+/** Prepared by, then the HR Manager's sign-off — "Pending" until given; a draft prints the route it would take. */
+async function runSignatories(run: { id: string; status: string; createdById: string | null; createdBy: { name: string } | null; generatedAt: Date | null; createdAt: Date }) {
+  const slots = await approvalSlots(DOC, run.id, run.status === 'DRAFT' && run.createdById ? { amount: null, requesterId: run.createdById } : undefined);
+  return [
+    { role: 'Prepared by', name: run.createdBy?.name, ...(await contactOf(run.createdById)), at: run.generatedAt ?? run.createdAt },
+    ...slotSignatories(slots),
+  ];
+}
+
+const RUN_LINK = (id: string) => `/g-hr/payroll/runs/${id}`;
+
+/**
+ * Sends the run to the HR Manager, in its preparer's name. Refused while
+ * somebody included has no payslip, a net pay is below zero, or a cash
+ * advance deduction is more than the advance has left. No amount goes with
+ * the request: the bell, the queue and the trail never say what is paid.
+ */
+payrollRoutes.post(
+  '/runs/:id/submit',
+  requireAny(...EDIT_KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await runForEdit(me, req.params.id);
+    const slips = await prisma.payslip.findMany({
+      where: { runId: run.id, included: true },
+      include: { employee: { select: { userId: true, firstName: true, lastName: true, suffix: true } }, lines: { where: { cashAdvanceId: { not: null } }, select: { cashAdvanceId: true, amount: true } } },
+    });
+    if (!slips.length) throw badRequest('Nobody is included on this run');
+    const names = (list: typeof slips) => `${list.slice(0, 5).map((x) => nameOf(x.employee)).join(', ')}${list.length > 5 ? ` and ${list.length - 5} more` : ''}`;
+    const bare = slips.filter((x) => !x.generatedAt);
+    if (bare.length) throw badRequest(`No payslip yet for ${names(bare)} — generate it, or leave them out of the run`);
+    const under = slips.filter((x) => Number(x.netPay) < 0);
+    if (under.length) throw badRequest(`Net pay is below zero for ${names(under)} — lower a deduction first`);
+    for (const x of slips) {
+      if (!x.lines.length) continue;
+      const free = x.employee.userId ? ((await openAdvances([x.employee.userId], { payslipId: x.id })).get(x.employee.userId) ?? []) : [];
+      for (const l of x.lines) {
+        const adv = free.find((f) => f.id === l.cashAdvanceId);
+        if (Number(l.amount) > (adv?.free ?? 0) + 0.004) throw badRequest(`${nameOf(x.employee)}'s cash advance deduction is more than the advance has left — remove the line and add it again`);
+      }
+    }
+    const claimed = await prisma.payrollRun.updateMany({ where: { id: run.id, status: 'DRAFT', updatedAt: run.updatedAt }, data: { status: 'PENDING_APPROVAL' } });
+    if (!claimed.count) throw badRequest('It changed a moment ago — reload');
+    const label = cutoffOfRun(run, await cutoffRule()).label;
+    try {
+      await submitForApproval({
+        documentType: DOC,
+        documentId: run.id,
+        documentNumber: run.number,
+        subject: `Payroll ${label} — ${slips.length} payslip${slips.length === 1 ? '' : 's'}`,
+        link: RUN_LINK(run.id),
+        requesterId: run.createdById ?? me.id,
+      });
+    } catch (err) {
+      await prisma.payrollRun.updateMany({ where: { id: run.id, status: 'PENDING_APPROVAL' }, data: { status: 'DRAFT' } });
+      throw err;
+    }
+    await audit({ entityType: DOC, entityId: run.id, action: 'SUBMITTED', summary: `${run.number} submitted for approval — ${slips.length} payslips` }, req);
+    res.json({ ok: true });
+  }),
+);
+
+async function runForMove(me: ResolvedUser, id: string) {
+  const run = await loadRun(me, id);
+  assertCanEdit(me, M, S, run.createdById === me.id, run.createdById);
+  return run;
+}
+
+payrollRoutes.post(
+  '/runs/:id/withdraw',
+  requireAny(...EDIT_KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await runForMove(me, req.params.id);
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.payrollRun.updateMany({ where: { id: run.id, status: 'PENDING_APPROVAL' }, data: { status: 'DRAFT' } });
+      if (!claimed.count) throw badRequest('It is not waiting for approval — reload to see where it stands');
+      const closed = await cancelOpenRequest(DOC, run.id, tx, `pulled back by ${me.name}`, me.id);
+      if (!closed.length) throw badRequest('It was decided a moment ago — the decision stands');
+    });
+    await audit({ entityType: DOC, entityId: run.id, action: 'UPDATED', summary: `${run.number} pulled back to draft` }, req);
+    res.json({ ok: true });
+  }),
+);
+
+payrollRoutes.post(
+  '/runs/:id/cancel',
+  requireAny(...EDIT_KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await runForMove(me, req.params.id);
+    const { reason } = parseBody(z.object({ reason: z.string().trim().min(3, 'Say why').max(500) }), req.body ?? {});
+    if (!['DRAFT', 'PENDING_APPROVAL'].includes(run.status)) throw badRequest(`${run.number} is ${statusLabel(run.status).toLowerCase()} — it cannot be cancelled`);
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.payrollRun.updateMany({ where: { id: run.id, status: run.status }, data: { status: 'CANCELLED', cancelReason: reason } });
+      if (!claimed.count) throw badRequest('It moved a moment ago — reload to see where it stands');
+      const closed = await cancelOpenRequest(DOC, run.id, tx, `cancelled by ${me.name}: ${reason}`, me.id);
+      if (run.status === 'PENDING_APPROVAL' && !closed.length) throw badRequest('It was decided a moment ago — the decision stands');
+    });
+    await audit({ entityType: DOC, entityId: run.id, action: 'CANCELLED', summary: `${run.number} cancelled — ${reason}` }, req);
+    res.json({ ok: true });
+  }),
+);
+
+/** Applied only while the run still waits; returned or rejected, it is a draft again. Exported so a test can call it twice. */
+export async function settlePayrollRun(approval: ApprovalRequest, outcome: ApprovalOutcome) {
+  const run = await prisma.payrollRun.findUnique({ where: { id: approval.documentId }, select: { id: true, number: true, status: true } });
+  if (!run) return;
+  const last = await prisma.approvalAction.findFirst({ where: { requestId: approval.id, action: 'APPROVED' }, orderBy: { actedAt: 'desc' } });
+  const claimed = await prisma.payrollRun.updateMany({
+    where: { id: run.id, status: 'PENDING_APPROVAL' },
+    data: outcome === 'APPROVED' ? { status: 'APPROVED', approvedAt: new Date(), approvedById: last?.approverId ?? null } : { status: 'DRAFT' },
+  });
+  await audit({
+    entityType: DOC,
+    entityId: run.id,
+    action: outcome,
+    summary: claimed.count
+      ? outcome === 'APPROVED'
+        ? `${run.number} approved — ready to release`
+        : `${run.number} returned to draft`
+      : `${run.number} ${outcome.toLowerCase()} after it was ${statusLabel(run.status).toLowerCase()} — not applied`,
+  });
+}
+onApprovalSettled(DOC, settlePayrollRun);
+
+/** Pulled back after approval — never once released: the payslips are out and the advances repaid. */
+onApprovalReopened(DOC, {
+  may: async (actor, id) => {
+    const run = await prisma.payrollRun.findUnique({ where: { id }, select: { status: true, createdById: true } });
+    return !!run && run.status === 'APPROVED' && mayEdit(actor, M, S, run.createdById === actor.id, run.createdById);
+  },
+  reopen: async ({ documentId, tx }) => {
+    const claimed = await tx.payrollRun.updateMany({ where: { id: documentId, status: 'APPROVED' }, data: { status: 'DRAFT', approvedAt: null, approvedById: null } });
+    if (!claimed.count) throw badRequest('Only an approved run goes back to draft — a released one stands');
+  },
+});
+
+/**
+ * APPROVED → RELEASED, once, in ONE transaction: every payslip opens to its
+ * employee, and each cash advance deduction is recorded as a SALARY_DEDUCTION
+ * repayment of that advance on the pay date (`refreshAdvance()` decides the
+ * advance's status) — refused, nothing written, if one is no longer owed that
+ * much. Paying the money out stays outside G-CORE, as payroll is no G-FIN document.
+ */
+payrollRoutes.post(
+  '/runs/:id/release',
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await loadRun(me, req.params.id, !KEYS.some((k) => me.permissions.has(k)));
+    if (run.status !== 'APPROVED') throw badRequest(`${run.number} is ${statusLabel(run.status).toLowerCase()} — only an approved run is released`);
+    if (!mayRelease(me, run)) throw forbidden('The HR Manager releases the payroll');
+    const today = manilaDayKey(new Date());
+    const { payDate } = parseBody(z.object({ payDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give the pay date').default(today) }), req.body ?? {});
+    const day = asDay(payDate);
+    if (Number.isNaN(day.getTime()) || key(day) !== payDate) throw badRequest('The pay date is not a date');
+    if (payDate > today) throw badRequest('The pay date is not a day to come');
+    if (payDate < key(run.periodStart)) throw badRequest('The pay date is not before the cutoff');
+
+    let repaid = 0;
+    const told = await prisma.$transaction(
+      async (tx) => {
+        const claimed = await tx.payrollRun.updateMany({
+          where: { id: run.id, status: 'APPROVED' },
+          data: { status: 'RELEASED', payDate: day, releasedAt: new Date(), releasedById: me.id },
+        });
+        if (!claimed.count) throw badRequest('It changed a moment ago — reload to see where it stands');
+        const slips = await tx.payslip.findMany({
+          where: { runId: run.id, included: true, generatedAt: { not: null } },
+          select: {
+            id: true,
+            employee: { select: { userId: true, firstName: true, lastName: true, suffix: true } },
+            lines: { where: { cashAdvanceId: { not: null } }, select: { id: true, amount: true, cashAdvanceId: true, cashAdvance: { select: { number: true } } } },
+          },
+        });
+        for (const x of slips) {
+          for (const l of x.lines) {
+            const amount = Number(l.amount);
+            const advanceId = l.cashAdvanceId!;
+            const owed = await settleable('advance_refund', advanceId, tx);
+            if (!owed || amount > owed.outstanding + 0.004) {
+              throw badRequest(`${l.cashAdvance?.number ?? 'The advance'} has only ${formatAmount(Math.max(0, owed?.outstanding ?? 0))} left to repay — pull the run back and change ${nameOf(x.employee)}'s deduction`);
+            }
+            const payment = await tx.payment.create({
+              data: {
+                number: await nextNumber('payment', tx),
+                kind: 'RECEIPT',
+                method: 'SALARY_DEDUCTION',
+                paymentDate: day,
+                payeeUserId: x.employee.userId,
+                amount: l.amount,
+                clearedAt: day,
+                notes: `Deducted on payroll ${run.number}`,
+                recordedById: me.id,
+                allocations: { create: [{ advanceId, amount: l.amount }] },
+              },
+            });
+            await tx.payslipLine.update({ where: { id: l.id }, data: { paymentId: payment.id } });
+            await refreshAdvance(tx, advanceId);
+            await audit({ entityType: 'cash_advance', entityId: advanceId, action: 'UPDATED', summary: `Repayment ${payment.number} deducted on payroll ${run.number}` }, req, tx);
+            repaid += 1;
+          }
+        }
+        await audit(
+          {
+            entityType: DOC,
+            entityId: run.id,
+            action: 'EXECUTED',
+            summary: `${run.number} released, paid ${payDate} — ${slips.length} payslip${slips.length === 1 ? '' : 's'}${repaid ? `, ${repaid} cash advance repayment${repaid === 1 ? '' : 's'} recorded` : ''}`,
+          },
+          req,
+          tx,
+        );
+        return slips.map((x) => ({ slipId: x.id, userId: x.employee.userId }));
+      },
+      { maxWait: 15_000, timeout: 60_000 },
+    );
+    const label = cutoffOfRun(run, await cutoffRule()).label;
+    await notify(
+      told
+        .filter((x) => x.userId)
+        .map((x) => ({ userId: x.userId!, type: 'system' as const, title: `Your payslip for ${label} is ready`, body: 'Open it under My Records › Payslips.', link: `/g-hr/my-records/payslips/${x.slipId}` })),
+    );
+    res.json({ released: told.length, told: told.filter((x) => x.userId).length, repayments: repaid });
+  }),
+);
+
+type PaperRun = Awaited<ReturnType<typeof loadRun>>;
+
+/** The payslip's paper — HR's and the employee's alike: what is paid, what is taken off, the net; never the employer's share. */
+async function payslipPaper(slip: Slip, run: PaperRun): Promise<Buffer> {
+  const c = cutoffOfRun(run, await cutoffRule());
+  const x = presentSlip(slip, run, c, true);
+  const currency = await companyCurrency();
+  const m = (v: number) => formatMoney(v, currency);
+  const qty = (l: (typeof x.lines)[number]) => (l.quantity == null ? '' : `${l.quantity.toLocaleString('en-PH', { maximumFractionDigits: 2 })} ${l.unit === 'hour' ? 'hr' : l.unit ?? ''}`.trim());
+  const table = (title: string, lines: typeof x.lines) => ({
+    kind: 'table' as const,
+    title,
+    head: ['Item', 'Quantity', 'Rate', `Amount (${currency})`],
+    rows: lines.map((l) => [l.label, qty(l), l.rate == null ? '' : formatAmount(l.rate), formatAmount(l.amount)]),
+    align: ['left' as const, 'right' as const, 'right' as const, 'right' as const],
+    widths: [5, 2, 2, 2.5],
+  });
+  return renderDocument({
+    title: 'Payslip',
+    documentNumber: run.number,
+    date: run.payDate ?? run.generatedAt ?? run.createdAt,
+    reference: c.label,
+    sections: [
+      {
+        kind: 'fields',
+        columns: 3,
+        fields: [
+          { label: 'Employee', value: x.employee.name },
+          { label: 'Employee no.', value: x.employee.employeeNo ?? '' },
+          { label: 'Position', value: x.employee.position ?? '' },
+          { label: 'Team', value: x.employee.team?.name ?? '' },
+          { label: 'Cutoff', value: c.label },
+          { label: 'Pay date', value: run.payDate ? formatDate(run.payDate) : 'Not yet released' },
+          { label: x.payBasis === 'MONTHLY' ? 'Monthly salary' : 'Daily rate', value: m((x.payBasis === 'MONTHLY' ? x.monthlyRate : x.dailyRate) ?? 0) },
+          { label: 'Days worked', value: String(x.daysWorked) },
+          { label: 'Overtime', value: `${x.overtimeHours} hr` },
+          { label: 'Leave (paid / unpaid)', value: `${x.paidLeaveDays} / ${x.unpaidLeaveDays}` },
+          { label: 'Absences', value: String(x.absentDays) },
+          { label: 'Late / undertime', value: `${x.lateMinutes} / ${x.undertimeMinutes} min` },
+        ],
+      },
+      table('Earnings', x.lines.filter((l) => l.kind === 'EARNING')),
+      table('Deductions', x.lines.filter((l) => l.kind !== 'EARNING')),
+      {
+        kind: 'totals',
+        rows: [
+          { label: 'Gross pay', value: m(x.grossPay) },
+          { label: 'Less: deductions', value: m(x.deductions) },
+          { label: 'Net pay', value: m(x.netPay), bold: true },
+        ],
+      },
+    ],
+    signatories: await runSignatories(run),
+    footerNote: run.status === 'RELEASED' ? undefined : run.status === 'CANCELLED' ? 'CANCELLED.' : 'DRAFT — NOT YET RELEASED.',
+  });
+}
+
+const slipFile = (slip: Slip, run: PaperRun) =>
+  contentDisposition(paperFileName({ kind: 'Payslip', number: run.number, author: nameOf(slip.employee), date: run.payDate ?? run.periodEnd }));
+
+payrollRoutes.get(
+  '/runs/:id/payslips/:payslipId/pdf',
+  requireAnyOrDecider(...KEYS),
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const run = await loadRun(me, req.params.id, res.locals.deciderOnly === true);
+    const slip = await loadSlip({ id: req.params.payslipId, runId: run.id });
+    if (!slip) throw notFound('Payslip not found');
+    if (!slip.generatedAt) throw badRequest('Generate the payslip first');
+    const pdf = await payslipPaper(slip, run);
+    await audit({ entityType: DOC, entityId: run.id, action: 'EXPORTED', summary: `Printed ${nameOf(slip.employee)}'s payslip` }, req);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', slipFile(slip, run));
+    res.send(pdf);
+  }),
+);
+
+// ── The employee's own (My Records › Payslips) ───────────────────────────────
+// No right needed and nobody to name: only ever the caller's own, released.
+
+const mineWhere = (me: ResolvedUser): Prisma.PayslipWhereInput => ({ employee: { userId: me.id }, included: true, generatedAt: { not: null }, run: { status: 'RELEASED' } });
+
+payrollRoutes.get(
+  '/mine',
+  handler(async (req, res) => {
+    const me = currentUser(req);
+    const [rows, rule] = await Promise.all([
+      prisma.payslip.findMany({ where: mineWhere(me), include: { run: true }, orderBy: { run: { periodStart: 'desc' } } }),
+      cutoffRule(),
+    ]);
+    res.json({
+      rows: rows.map((r) => ({
+        id: r.id,
+        number: r.run.number,
+        cutoffLabel: cutoffOfRun(r.run, rule).label,
+        payDate: r.run.payDate ? key(r.run.payDate) : null,
+        grossPay: Number(r.grossPay),
+        deductions: Number(r.deductions),
+        netPay: Number(r.netPay),
+      })),
+    });
+  }),
+);
+
+async function mySlip(me: ResolvedUser, id: string) {
+  const slip = await loadSlip({ AND: [{ id }, mineWhere(me)] });
+  if (!slip) throw notFound('Payslip not found');
+  const run = await prisma.payrollRun.findUniqueOrThrow({ where: { id: slip.runId }, include: { createdBy: PERSON, approvedBy: PERSON, releasedBy: PERSON } });
+  return { slip, run };
+}
+
+payrollRoutes.get(
+  '/mine/:id',
+  handler(async (req, res) => {
+    const { slip, run } = await mySlip(currentUser(req), req.params.id);
+    res.json(presentSlip(slip, run, cutoffOfRun(run, await cutoffRule()), true));
+  }),
+);
+
+payrollRoutes.get(
+  '/mine/:id/pdf',
+  handler(async (req, res) => {
+    const { slip, run } = await mySlip(currentUser(req), req.params.id);
+    const pdf = await payslipPaper(slip, run);
+    await audit({ entityType: DOC, entityId: run.id, action: 'EXPORTED', summary: `${nameOf(slip.employee)} printed their own payslip` }, req);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', slipFile(slip, run));
+    res.send(pdf);
   }),
 );
