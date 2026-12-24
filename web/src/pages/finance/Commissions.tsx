@@ -58,6 +58,8 @@ interface Row {
   customer: Named;
   commissionType: string;
   people: number;
+  /** On a sales order, and nobody paid is whoever booked it. */
+  salespersonNotPaid: boolean;
   grossCommission: number;
   totalNet: number;
   createdAt: string;
@@ -71,6 +73,7 @@ interface Summary {
   active: number;
   teams: number;
   avgMarginPct: number | null;
+  notPaidToSalesperson: number;
 }
 
 /** What a request is raised on: its sales order, or the job order its team did (2026-12-23). */
@@ -118,6 +121,7 @@ export function Commissions() {
         <>
           <OnLink row={r} />
           <div className="faint">{r.customer.name}</div>
+          {r.salespersonNotPaid && r.status !== 'CANCELLED' && <div className="faint warn">Not paid to its salesperson</div>}
         </>
       ),
     },
@@ -170,6 +174,7 @@ export function Commissions() {
         filters={[
           { key: 'status', label: 'Status', options: STATUSES },
           { key: 'basis', label: 'Raised on', options: [{ value: 'SALES_ORDER', label: 'A sales order' }, { value: 'JOB_ORDER', label: 'A job order' }] },
+          { key: 'unpaidSalesperson', label: 'Salesperson', options: [{ value: 'yes', label: 'Not paid to its salesperson' }] },
           { key: 'dateFrom', toKey: 'dateTo', label: 'Requested', type: 'dateRange' },
         ]}
         summary={(raw) => {
@@ -199,6 +204,16 @@ export function Commissions() {
               />
               <Stat label="Active requests" value={String(sum.active)} figure sub="draft, pending or to pay" />
               <Stat label="Sales teams eligible" value={String(sum.teams)} figure sub="teams with a commission" />
+              {sum.notPaidToSalesperson > 0 && (
+                <Stat
+                  label="Not paid to its salesperson"
+                  value={String(sum.notPaidToSalesperson)}
+                  figure
+                  accent="warn"
+                  sub="nobody paid booked the sales order"
+                  to="/g-fin/commissions?unpaidSalesperson=yes"
+                />
+              )}
               <Stat label="Avg. margin rate" value={sum.avgMarginPct == null ? '—' : `${sum.avgMarginPct.toFixed(2)}%`} figure sub="margin over the net of VAT" />
             </>
           );

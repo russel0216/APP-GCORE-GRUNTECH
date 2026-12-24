@@ -10473,7 +10473,15 @@ The owner's "Commission Request System" spec: G-FIN › Money out ›
   alone — or, when they have left, to the quotation's owner to file it for
   them (My Work the same, "· for <name>"). A request paying nobody who
   booked the order says so on the form, the record (`salespersonNotPaid`)
-  and the approvers' subject. verify-finance pins it.
+  and the approvers' subject. **The register finds them** (2026-12-24): the
+  `unpaidSalesperson=yes` filter ("Salesperson: Not paid to its
+  salesperson") lists the standing requests on a sales order with no share
+  for its owner — `notPaidToSalespersonIds()` (raw SQL, Prisma cannot
+  compare the two columns), cancelled ones left out — the rows carry
+  `salespersonNotPaid` (said under the order), the paper's filter line
+  names it, and the warn card of the same name (`summary.
+  notPaidToSalesperson`, shown while above zero) opens that list.
+  verify-finance pins it.
 - **"+ Add person" offers the deal's people first** (`dealPeople()`): the
   sales order's author, the quotation's owner, their Team Leader, the
   project's Technical Manager, and the job orders' Technical Manager,

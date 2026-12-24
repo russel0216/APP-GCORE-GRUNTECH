@@ -6176,7 +6176,21 @@ async function main() {
       const body = (userId: string) => ({ salesOrderId: fOrder.id, commissionType: 'INDIVIDUAL', ratePct: 0.1, shares: [{ userId, sharePct: 1, taxPct: 0.1, caDeduction: 0 }] });
       const wrong = await cmAs('POST', '/commissions', body(cmSeller.id));
       const wrongId = wrong.status === 201 ? String(wrong.body.id) : null;
+      // The list's "Not paid to its salesperson" filter and card read the same set (2026-12-24).
+      const unpaidList = await cmAs('GET', `/commissions?unpaidSalesperson=yes&salesOrderId=${fOrder.id}`);
       if (wrongId) await prisma.commissionRequest.update({ where: { id: wrongId }, data: { status: 'CANCELLED' } });
+      const afterCancel = await cmAs('GET', `/commissions?unpaidSalesperson=yes&salesOrderId=${fOrder.id}`);
+      const badFilter = await cmAs('GET', '/commissions?unpaidSalesperson=maybe');
+      const unpaidRows = (unpaidList.body.rows ?? []) as { id: string; salespersonNotPaid: boolean }[];
+      const afterRows = (afterCancel.body.rows ?? []) as unknown[];
+      check(
+        'the list’s "Not paid to its salesperson" filter lists the standing request, its card counts it, a cancelled one drops out, a bad value is a 400',
+        unpaidList.status === 200 && unpaidRows.length === 1 && unpaidRows[0].id === wrongId && unpaidRows[0].salespersonNotPaid === true &&
+          unpaidList.body.summary?.notPaidToSalesperson === 1 &&
+          afterCancel.status === 200 && afterRows.length === 0 && afterCancel.body.summary?.notPaidToSalesperson === 0 &&
+          badFilter.status === 400,
+        `${unpaidList.status} ${unpaidRows.length} ${unpaidList.body.summary?.notPaidToSalesperson} · ${afterCancel.status} ${afterRows.length} ${afterCancel.body.summary?.notPaidToSalesperson} · ${badFilter.status}`,
+      );
       const right = await cmAs('POST', '/commissions', body(booker.id));
       const stored = right.status === 201 ? await prisma.commissionRequest.findUnique({ where: { id: String(right.body.id) }, select: { salespersonId: true } }) : null;
       check(

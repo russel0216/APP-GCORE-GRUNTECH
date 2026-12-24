@@ -624,8 +624,27 @@ registerAttachmentReader('payment_ewt', paymentReader);
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
+/**
+ * The commission requests on a sales order that pay NOBODY who booked it
+ * (2026-12-24, the owner's call after 4742.2): no share is the order's owner.
+ * Prisma cannot compare a share's user with the order's owner, so it is read
+ * here and the list, its card and its paper narrow by these ids.
+ */
+export async function notPaidToSalespersonIds(): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT c.id
+      FROM "CommissionRequest" c
+      JOIN "SalesOrder" so ON so.id = c."salesOrderId"
+     WHERE c.basis = 'SALES_ORDER'
+       AND NOT EXISTS (
+         SELECT 1 FROM "CommissionShare" s
+          WHERE s."requestId" = c.id AND s."userId" = so."ownerId"
+       )`;
+  return rows.map((r) => r.id);
+}
+
 /** The list's where-builder — the register, its cards and its paper read it. */
-export function commissionListWhere(me: ResolvedUser, q: ReturnType<typeof listQuery>) {
+export async function commissionListWhere(me: ResolvedUser, q: ReturnType<typeof listQuery>) {
   const base: Prisma.CommissionRequestWhereInput[] = [];
   const seesAll = me.isSuperAdmin || can(me, 'gfin.commissions.view_all');
   const mine = !seesAll || q.scope === 'mine';
@@ -643,6 +662,9 @@ export function commissionListWhere(me: ResolvedUser, q: ReturnType<typeof listQ
   if (q.filters.jobId) base.push({ jobId: q.filters.jobId });
   if (q.filters.requestedById) base.push({ requestedById: q.filters.requestedById });
   if (q.filters.teamId) base.push(q.filters.teamId === 'none' ? { teamId: null } : { teamId: q.filters.teamId });
+  const unpaidSalesperson = choice(q.filters.unpaidSalesperson, ['yes'] as const, 'Not paid to its salesperson');
+  // A cancelled request pays nobody, so it is not among them — the card counts the same set.
+  if (unpaidSalesperson) base.push({ id: { in: await notPaidToSalespersonIds() }, status: { not: 'CANCELLED' } });
   const from = filterDay(q.filters.dateFrom, 'From');
   const to = filterDay(q.filters.dateTo, 'To');
   if (from || to) base.push({ createdAt: { ...(from ? { gte: manilaDayStart(from) } : {}), ...(to ? { lte: manilaDayEnd(to) } : {}) } });
@@ -662,19 +684,22 @@ export function commissionListWhere(me: ResolvedUser, q: ReturnType<typeof listQ
   if (ids) base.push({ id: { in: ids } });
   const status = choice(q.filters.status, CommissionStatus, 'Status');
   const where: Prisma.CommissionRequestWhereInput = { AND: [...base, ...(status ? [{ status }] : [])] };
-  return { base: { AND: base } as Prisma.CommissionRequestWhereInput, where, mine, status, basis, from, to };
+  return { base: { AND: base } as Prisma.CommissionRequestWhereInput, where, mine, status, basis, from, to, unpaidSalesperson };
 }
 
 const SORTS = ['number', 'status', 'createdAt', 'totalNet'];
 
 /** The owner's five cards, under everything but the status filter — each equals the list its link opens. */
 async function commissionListSummary(base: Prisma.CommissionRequestWhereInput) {
-  const [paid, pending, active, teams, margins] = await Promise.all([
+  const notPaidIds = await notPaidToSalespersonIds();
+  const [paid, pending, active, teams, margins, notPaid] = await Promise.all([
     prisma.commissionRequest.aggregate({ where: { AND: [base, { status: 'PAID' }] }, _sum: { grossCommission: true }, _count: true }),
     prisma.commissionRequest.aggregate({ where: { AND: [base, { status: 'PENDING_APPROVAL' }] }, _sum: { grossCommission: true }, _count: true }),
     prisma.commissionRequest.count({ where: { AND: [base, { status: { in: ['DRAFT', 'PENDING_APPROVAL', 'APPROVED'] } }] } }),
     prisma.commissionRequest.findMany({ where: { AND: [base, { status: { not: 'CANCELLED' } }, { teamId: { not: null } }] }, distinct: ['teamId'], select: { teamId: true } }),
     prisma.commissionRequest.aggregate({ where: { AND: [base, { status: { not: 'CANCELLED' }, basis: 'SALES_ORDER' }] }, _sum: { margin: true, netOfVat: true } }),
+    // The `unpaidSalesperson=yes` filter's own set: standing requests only.
+    prisma.commissionRequest.count({ where: { AND: [base, { id: { in: notPaidIds } }, { status: { not: 'CANCELLED' } }] } }),
   ]);
   const margin = num(margins._sum.margin);
   const net = num(margins._sum.netOfVat);
@@ -687,6 +712,8 @@ async function commissionListSummary(base: Prisma.CommissionRequestWhereInput) {
     teams: teams.length,
     /** The margin over the net of VAT, weighted by value — null with nothing to weigh. */
     avgMarginPct: net > 0 ? Math.round((margin / net) * 10000) / 100 : null,
+    /** Standing requests on a sales order that pay nobody who booked it. */
+    notPaidToSalesperson: notPaid,
   };
 }
 
@@ -696,7 +723,7 @@ commissionRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const q = listQuery(req);
-    const { base, where } = commissionListWhere(me, q);
+    const { base, where } = await commissionListWhere(me, q);
     const [rows, total, summary] = await Promise.all([
       prisma.commissionRequest.findMany({ where, include: requestInclude, orderBy: orderBy(q, SORTS, { createdAt: 'desc' }), skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
       prisma.commissionRequest.count({ where }),
@@ -718,6 +745,7 @@ commissionRoutes.get(
           customer: r.customer,
           commissionType: r.commissionType,
           people: r.shares.length,
+          salespersonNotPaid: !!r.salesOrder && !r.shares.some((s) => s.userId === r.salesOrder!.ownerId),
           grossCommission: num(r.grossCommission),
           totalNet: num(r.totalNet),
           createdAt: r.createdAt,
@@ -737,7 +765,7 @@ commissionRoutes.get(
   handler(async (req, res) => {
     const me = currentUser(req);
     const q = listQuery(req);
-    const { where, mine, status, basis, from, to } = commissionListWhere(me, q);
+    const { where, mine, status, basis, from, to, unpaidSalesperson } = await commissionListWhere(me, q);
     const [rows, count, order] = await Promise.all([
       prisma.commissionRequest.findMany({ where, include: requestInclude, orderBy: orderBy(q, SORTS, { createdAt: 'desc' }), take: LIST_CAP }),
       prisma.commissionRequest.count({ where }),
@@ -748,6 +776,7 @@ commissionRoutes.get(
       q.search && `search "${q.search}"`,
       status && `status ${statusLabel(status)}`,
       basis && `on a ${statusLabel(basis).toLowerCase()}`,
+      unpaidSalesperson && 'not paid to its salesperson',
       order,
       rangeNamed('requested', from ?? undefined, to ?? undefined),
       mine && 'mine',
