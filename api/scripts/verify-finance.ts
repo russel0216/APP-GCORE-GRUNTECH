@@ -67,6 +67,7 @@ import '../src/routes/procurement';
 import { settleInvoiceRequest } from '../src/routes/invoiceRequests';
 // Side-effect import: registers the commission approval subscriber (2026-10-16).
 import '../src/routes/commissions';
+import { billCharge } from '../src/shared/billCharge';
 import { commissionFigures, jobCommissionFigures, JOB_ROLE_RATES, SALES_ROLE_RATES, salesRateNote, type JobRole } from '../src/shared/commission';
 import { commissionFigures as webCommissionFigures, jobCommissionFigures as webJobCommissionFigures, JOB_ROLE_RATES as WEB_JOB_ROLE_RATES, SALES_ROLE_RATES as WEB_SALES_ROLE_RATES, salesRateNote as webSalesRateNote } from '../../web/src/lib/commission';
 import {
@@ -4708,6 +4709,53 @@ async function main() {
     );
     const apNoRight = await as(await makeUser('ZZ AP Reports Only', 'apreports@verifyf.local', ['zzfin_reports']))('GET', '/fin-reports/payables');
     check('the AP report needs A/P’s right beside the Reports right', apNoRight.status === 403, String(apNoRight.status));
+
+    // ══ What a bill is charged to (2026-12-25) ══════════════════════════════
+    console.log('\nSupplier bills — charged to, or not allocated');
+    const chOrder = await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: order.id }, select: { job: { select: { number: true } } } });
+    check(
+      'a bill says what it is charged to: its order’s project, or "Not allocated"',
+      apTyped.body.chargedTo?.kind === 'NONE' &&
+        apTyped.body.chargedTo?.label === 'Not allocated' &&
+        apOrder.body.chargedTo?.kind === 'PROJECT' &&
+        String(apOrder.body.chargedTo?.label).includes(chOrder.job!.number) &&
+        !('items' in (apOrder.body.order ?? {})),
+      `${JSON.stringify(apTyped.body.chargedTo)} ${JSON.stringify(apOrder.body.chargedTo)}`,
+    );
+    const [chNone, chBad] = await Promise.all([fin('GET', '/supplier-bills?pageSize=200&allocation=none'), fin('GET', '/supplier-bills?allocation=some')]);
+    const chRows = (chNone.body.rows ?? []) as { id: string; status: string; chargedTo: { kind: string } }[];
+    check(
+      'the Not allocated filter lists exactly what its card counts, never a cancelled bill, and refuses an unknown word',
+      chNone.status === 200 &&
+        chNone.body.total === apSum.unallocatedCount &&
+        chRows.some((r) => r.id === apTyped.body.id) &&
+        chRows.every((r) => r.chargedTo.kind === 'NONE' && r.status !== 'CANCELLED') &&
+        chBad.status === 400,
+      `${chNone.body.total} vs ${apSum.unallocatedCount} · ${chBad.status}`,
+    );
+    const chSent = await fin('POST', `/supplier-bills/${apTyped.body.id}/submit`);
+    const chAsk = await prisma.approvalRequest.findFirst({ where: { documentType: 'supplier_bill', documentId: apTyped.body.id, status: 'PENDING' }, select: { subject: true } });
+    check('a bill with no allocation still goes for approval, and its approvers read NOT ALLOCATED', chSent.status === 200 && !!chAsk?.subject.includes('NOT ALLOCATED'), `${chSent.status} ${chAsk?.subject}`);
+    const chJob = (n: string) => ({ id: n, number: n, name: n });
+    const chLine = { id: 'l', code: '201', name: 'RENT', budget: { id: 'b', name: 'Office', year: 2026 } };
+    const chOn = (o: object) =>
+      billCharge({
+        job: null,
+        costCategory: null,
+        officeBudgetLine: null,
+        order: { id: 'o', number: 'PO', kind: 'DIRECT_TO_JOB', job: null, salesOrder: null, quotation: null, warehouse: null, items: [], ...o },
+      } as Parameters<typeof billCharge>[0]);
+    const chBatch = chOn({ items: ['A', 'B', 'A'].map((n) => ({ officeBudgetLine: null, requestItem: { request: { job: chJob(n) } } })) });
+    check(
+      'an order’s bill follows what the order was bought for: a sales order, a quotation, office lines, several projects or stock',
+      chOn({ salesOrder: { id: 's', number: 'SO-1', customer: { name: 'C' } } }).kind === 'SALES_ORDER' &&
+        chOn({ quotation: { id: 'q', number: 'Q-1', customer: { name: 'C' } } }).kind === 'QUOTATION' &&
+        chOn({ items: [{ officeBudgetLine: chLine, requestItem: null }] }).label === 'Office — 201 RENT' &&
+        chBatch.kind === 'PROJECT' &&
+        chBatch.places.length === 2 &&
+        chOn({ warehouse: { name: 'Main' } }).label === 'Warehouse stock — Main',
+      JSON.stringify(chBatch),
+    );
 
     // ══ Budget requests and liquidations per the owner's modules 4 and 5 ════
     console.log('\nBudget requests and liquidations — the team column, the cards, the reports');

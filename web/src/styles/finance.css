@@ -198,3 +198,8 @@ tr.line-drop-target > td {
 .fin-files .fin-file-bad {
   color: var(--danger);
 }
+
+/* Where a supplier bill is charged (2026-12-25): room for a project name on two or three lines. */
+.fin-charged {
+  min-width: 14rem;
+}

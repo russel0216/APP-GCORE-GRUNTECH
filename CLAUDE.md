@@ -11093,3 +11093,23 @@ item's own budget line, and nothing said so or let anyone choose.
   no cost. The cost drilldown lists an item under its own line.
 - A slip waiting for approval is NOT in Budget Monitoring's Requested.
 - verify-chain pins it (515).
+
+## What a supplier bill is charged to (2026-12-25)
+
+Help tickets GT-HT-2026-0060 and 0061 (Dina: "please indicate which project
+allocated"); on live, 20 bills worth ₱3.31M named nothing. The owner's call:
+WARN only, never refuse.
+
+- `billCharge()` (`shared/billCharge.ts`, over `BILL_CHARGE_SELECT`) is the one
+  reading, never stored: the bill's own project or office line, else what its
+  order was bought for (project, several projects on a batch order, sales order,
+  quotation, office lines, warehouse stock), else NONE, "Not allocated". Every
+  bill leaves the API with `chargedTo { kind, label, places[] }`; the `order` on
+  it stays id, number and kind.
+- Said on the list (a column), the bill's page, both papers and the approvers'
+  subject ("charged to …" / "NOT ALLOCATED to a project, order or office
+  budget"). A project with no budget line, on no order, says it charges nothing.
+- `?allocation=none` (`NOT_ALLOCATED_WHERE`, never a cancelled bill) is the "Not
+  allocated" filter and the red card, shown while any exist. The form warns, and
+  Submit asks once ("Submit anyway").
+- verify-finance pins it (543).

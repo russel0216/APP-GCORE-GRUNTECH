@@ -88,6 +88,8 @@ interface Bill {
   order: { id: string; number: string; kind: string } | null;
   receiving: { id: string; number: string; receivedDate: string } | null;
   job: { id: string; number: string; name: string } | null;
+  /** The API's word on where the cost goes; kind NONE is "Not allocated" (2026-12-25). */
+  chargedTo?: { kind: string; label: string; places: { label: string; link: string | null }[] };
   costCategory: { id: string; name: string } | null;
   /** An office budget line — a bill with no purchase order and no project (2026-11-10). */
   officeBudgetLine?: CurrentOfficeLine | null;
@@ -124,6 +126,22 @@ interface PayablesSummary {
   dueSoonDays: number;
   overdue: number;
   overdueCount: number;
+  unallocated: number;
+  unallocatedCount: number;
+}
+
+/** What a bill is charged to — each place a link, or a red "Not allocated". */
+function ChargedTo({ charge }: { charge: Bill['chargedTo'] }) {
+  if (!charge || charge.kind === 'NONE') {
+    return <StatusBadge status="NOT_ALLOCATED" extra={{ NOT_ALLOCATED: 'danger' }} label="Not allocated" />;
+  }
+  return (
+    <>
+      {charge.places.map((p) => (
+        <div key={p.label}>{p.link ? <CellLink to={p.link}>{p.label}</CellLink> : p.label}</div>
+      ))}
+    </>
+  );
 }
 
 /** What is commonly withheld from a supplier; the BIR's highest rate is the most a bill may take. */
@@ -279,16 +297,25 @@ export function Payables() {
             <CellLink to={`/g-chain/suppliers/${r.supplier.id}`}>{r.supplier.name}</CellLink>
           </div>
           <div className="faint">
-            {r.job ? `${r.job.number} — ${r.job.name}` : r.order ? `Order ${r.order.number}` : 'No project'}
+            {r.order && `Order ${r.order.number}`}
             {r.receiving && (
               <>
-                {' · '}
+                {r.order && ' · '}
                 <CellLink to={`/g-chain/incoming/${r.receiving.id}`} className="mono">
                   {r.receiving.number}
                 </CellLink>
               </>
             )}
           </div>
+        </div>
+      ),
+    },
+    {
+      key: 'chargedTo',
+      label: 'Charged to',
+      render: (r) => (
+        <div className="fin-charged">
+          <ChargedTo charge={r.chargedTo} />
         </div>
       ),
     },
@@ -376,6 +403,7 @@ export function Payables() {
     { key: 'overdue', label: 'Overdue', options: [{ value: 'true', label: 'Overdue only' }] },
     { key: 'dueSoon', label: 'Due soon', options: [{ value: 'true', label: 'Due in the next 7 days' }] },
     { key: 'pending', label: 'Pending', options: [{ value: 'true', label: 'Draft or pending approval' }] },
+    { key: 'allocation', label: 'Charged to', options: [{ value: 'none', label: 'Not allocated' }] },
     {
       key: 'purchaserId',
       label: 'Purchaser / Buyer',
@@ -507,6 +535,16 @@ export function Payables() {
                 sub={`${sum.overdueCount} past the due date`}
                 to="/g-fin/ap?overdue=true"
               />
+              {sum.unallocatedCount > 0 && (
+                <Stat
+                  label="Not allocated"
+                  value={formatMoney(sum.unallocated)}
+                  figure
+                  accent="danger"
+                  sub={`${sum.unallocatedCount} bill${sum.unallocatedCount === 1 ? '' : 's'} with no project, order or office budget`}
+                  to="/g-fin/ap?allocation=none"
+                />
+              )}
             </>
           );
         }}
@@ -988,7 +1026,7 @@ function NewBillModal({
       </div>
 
       <div className="grid grid-2">
-        <Field label="Project" hint={onOrder ? 'Carried from the order' : 'Leave empty for overheads'}>
+        <Field label="Project" hint={onOrder ? 'Carried from the order' : 'For office costs, leave empty and choose the office budget line'}>
           <SearchSelect value={form.jobId} onChange={(e) => setForm({ ...form, jobId: e.target.value })}>
             <option value="">— none —</option>
             {jobs.map((j) => (
@@ -1026,6 +1064,12 @@ function NewBillModal({
             onChange={(lineId) => setForm({ ...form, officeBudgetLineId: lineId })}
           />
         </Field>
+      )}
+      {!onOrder && !form.jobId && !form.officeBudgetLineId && (
+        <div className="alert warn">
+          Not allocated: choose the purchase order, project or office budget line this is for. You can still save it, and
+          the approver will see that it is not allocated.
+        </div>
       )}
 
       <div className="grid grid-2">
@@ -1326,15 +1370,28 @@ export function BillDetail() {
   if (error && !row) return <ErrorBox error={error} />;
   if (!row) return <Loading />;
 
-  async function submit() {
-    try {
-      await api.post(`/supplier-bills/${id}/submit`);
-      toast('ok', 'Submitted for approval');
-      setReload((r) => r + 1);
-      load();
-    } catch (err) {
-      setError(err);
+  const unallocated = row.chargedTo?.kind === 'NONE';
+
+  async function send() {
+    await api.post(`/supplier-bills/${id}/submit`);
+    toast('ok', 'Submitted for approval');
+    setReload((r) => r + 1);
+    await load();
+  }
+
+  // A bill charged to nothing is asked about first, never refused (2026-12-25).
+  function submit() {
+    if (!unallocated) {
+      send().catch(setError);
+      return;
     }
+    confirm.ask({
+      title: `Submit ${row!.number} with no allocation?`,
+      body: 'It names no project, purchase order or office budget line, so its cost will not show in any budget. The approver will see "Not allocated". To set one, choose Modify first.',
+      confirmLabel: 'Submit anyway',
+      tone: 'primary',
+      onConfirm: send,
+    });
   }
 
   // Thrown, not caught: the confirm bar shows the refusal and stays open.
@@ -1378,15 +1435,6 @@ export function BillDetail() {
           <>
             <Link to={`/g-chain/suppliers/${row.supplier.id}`}>{row.supplier.name}</Link>
             {row.supplierInvoiceNo && <> · their ref {row.supplierInvoiceNo}</>}
-            {row.job && (
-              <>
-                {' · '}
-                <Link to={`/g-ops/projects/${row.job.id}`} className="mono">
-                  {row.job.number}
-                </Link>{' '}
-                {row.job.name}
-              </>
-            )}
           </>
         }
         actions={
@@ -1451,6 +1499,13 @@ export function BillDetail() {
 
       <ErrorBox error={error} />
 
+      {unallocated && row.status !== 'CANCELLED' && (
+        <div className="alert warn">
+          Not allocated: this bill names no project, purchase order or office budget line, so its cost shows in no
+          project or office budget.
+        </div>
+      )}
+
       {row.receiving ? (
         <div className="alert info">
           Matched to{' '}
@@ -1467,10 +1522,10 @@ export function BillDetail() {
           {formatMoney(row.subtotal)} was charged to {row.job?.number} on{' '}
           {row.postedAt ? formatDate(row.postedAt) : 'approval'}.
         </div>
-      ) : row.status === 'APPROVED' ? (
+      ) : row.job && !row.order && !row.costCategory && row.status !== 'CANCELLED' ? (
         <div className="alert warn">
-          No project or budget line was set, so nothing was charged to a job. This is payable, but
-          it does not appear in any project's cost.
+          It names {row.job.number} but no budget line, so {row.status === 'DRAFT' || row.status === 'PENDING_APPROVAL' ? 'approving it charges' : 'its approval charged'}{' '}
+          nothing to the project's cost.
         </div>
       ) : null}
 
@@ -1548,6 +1603,10 @@ export function BillDetail() {
           <div className="card">
             <h3 className="card-title">Where it stands</h3>
             <dl className="kv">
+              <dt>Charged to</dt>
+              <dd>
+                <ChargedTo charge={row.chargedTo} />
+              </dd>
               <dt>Bill date</dt>
               <dd>{formatDate(row.billDate)}</dd>
               <dt>Date of delivery</dt>

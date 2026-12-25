@@ -100,6 +100,7 @@ import {
 import { contentDisposition, paperFileName } from '../shared/paperName';
 import { attachedFiles, withAttachments } from '../shared/pdfAttachments';
 import { teamShares, TEAM_REF_SELECT, USER_TEAM_SELECT, teamOfUser, userTeamWhere, visibleOwners } from '../shared/team';
+import { BILL_CHARGE_SELECT, NOT_ALLOCATED_WHERE, billCharge } from '../shared/billCharge';
 import { BILL_PAYABLE, DUE_SOON_DAYS, billDueDate, billTermsLabel, dueSoonWhere } from '../shared/payables';
 import {
   TERMS_CHOICES,
@@ -2143,13 +2144,11 @@ billRoutes.use(authenticate);
 
 const billInclude = {
   supplier: { select: { id: true, code: true, name: true } },
-  order: { select: { id: true, number: true, kind: true } },
   receiving: { select: { id: true, number: true, receivedDate: true } },
-  job: { select: { id: true, number: true, name: true } },
-  costCategory: { select: { id: true, name: true } },
-  officeBudgetLine: OFFICE_LINE_SELECT,
   purchaser: { select: { id: true, name: true } },
   lines: { orderBy: { sortOrder: 'asc' } },
+  // Its project, budget line and order, and what that order was bought for.
+  ...BILL_CHARGE_SELECT,
 } satisfies Prisma.SupplierBillInclude;
 
 type BillRow = Prisma.SupplierBillGetPayload<{ include: typeof billInclude }>;
@@ -2179,6 +2178,9 @@ function presentBill(row: BillRow) {
   const paid = num(row.amountPaid);
   return {
     ...row,
+    order: row.order && { id: row.order.id, number: row.order.number, kind: row.order.kind },
+    /** What it is charged to, or "Not allocated" (2026-12-25). */
+    chargedTo: billCharge(row),
     subtotal: num(row.subtotal),
     vatRate: num(row.vatRate),
     vatAmount: num(row.vatAmount),
@@ -2231,6 +2233,7 @@ function billListWhereAll(q: ListQuery): Prisma.SupplierBillWhereInput {
   if (f.outstanding === 'true') and.push({ status: { in: [...BILL_PAYABLE] } });
   if (f.overdue === 'true') and.push({ status: { in: [...BILL_PAYABLE] }, dueDate: { lt: dayKey(new Date()) } });
   if (f.dueSoon === 'true') and.push(dueSoonWhere());
+  if (choice(f.allocation, ['none'] as const, 'Allocation', () => 'Not allocated')) and.push(NOT_ALLOCATED_WHERE);
   if (f.pending === 'true') and.push({ status: { in: ['DRAFT', 'PENDING_APPROVAL'] } });
   if (f.dueFrom || f.dueTo) {
     and.push({ dueDate: { ...(f.dueFrom ? { gte: asDate(f.dueFrom, 'Due from') } : {}), ...(f.dueTo ? { lte: asDate(f.dueTo, 'Due to') } : {}) } });
@@ -2274,7 +2277,7 @@ const BILL_SORTS = ['number', 'billDate', 'dueDate', 'deliveryDate', 'createdAt'
  */
 async function billListSummary(where: Prisma.SupplierBillWhereInput) {
   const today = dayKey(new Date());
-  const [owed, pending, soon] = await Promise.all([
+  const [owed, pending, soon, unallocated] = await Promise.all([
     prisma.supplierBill.findMany({
       where: { AND: [where, { status: { in: [...BILL_PAYABLE] } }] },
       select: { dueDate: true, netPayable: true, amountPaid: true },
@@ -2285,6 +2288,7 @@ async function billListSummary(where: Prisma.SupplierBillWhereInput) {
       _sum: { netPayable: true },
     }),
     prisma.supplierBill.findMany({ where: { AND: [where, dueSoonWhere(today)] }, select: { netPayable: true, amountPaid: true } }),
+    prisma.supplierBill.aggregate({ where: { AND: [where, NOT_ALLOCATED_WHERE] }, _count: { _all: true }, _sum: { netPayable: true } }),
   ]);
   const left = (r: { netPayable: Prisma.Decimal; amountPaid: Prisma.Decimal }) => Math.round((num(r.netPayable) - num(r.amountPaid)) * 100);
   let payable = 0;
@@ -2312,6 +2316,9 @@ async function billListSummary(where: Prisma.SupplierBillWhereInput) {
     dueSoonDays: DUE_SOON_DAYS,
     overdue: overdue / 100,
     overdueCount,
+    /** Live bills naming no project, order or office budget line. */
+    unallocated: num(unallocated._sum.netPayable),
+    unallocatedCount: unallocated._count._all,
   };
 }
 
@@ -2498,9 +2505,9 @@ billRoutes.get(
         where,
         include: {
           supplier: { select: { name: true } },
-          job: { select: { number: true, name: true } },
           receiving: { select: { number: true } },
           purchaser: { select: { name: true } },
+          ...BILL_CHARGE_SELECT,
         },
         orderBy: orderBy(q, BILL_SORTS, { billDate: 'desc' }),
         take: LIST_CAP,
@@ -2524,6 +2531,7 @@ billRoutes.get(
     const reference = listReference(count, rows.length, ['supplier bill', 'supplier bills'], [
       q.search && `search "${q.search}"`,
       f.overdue === 'true' ? 'overdue' : f.outstanding === 'true' ? 'outstanding' : status && `status ${statusLabel(status)}`,
+      f.allocation === 'none' && 'not allocated',
       f.dueSoon === 'true' && `due in ${DUE_SOON_DAYS} days`,
       f.pending === 'true' && 'pending approval',
       (f.dueFrom || f.dueTo) && `due ${f.dueFrom ?? '…'} to ${f.dueTo ?? '…'}`,
@@ -2544,7 +2552,7 @@ billRoutes.get(
     const sections: PdfSection[] = [
       {
         kind: 'table',
-        head: ['Number', 'Supplier and project', 'Delivered', 'Terms', 'Due', `Payable (${currency})`, `Outstanding (${currency})`, 'Purchaser', 'Status'],
+        head: ['Number', 'Supplier and charged to', 'Delivered', 'Terms', 'Due', `Payable (${currency})`, `Outstanding (${currency})`, 'Purchaser', 'Status'],
         align: ['left', 'left', 'left', 'left', 'left', 'right', 'right', 'left', 'left'],
         rows: rows.map((r) => {
           const inSum = r.status !== 'CANCELLED';
@@ -2556,7 +2564,7 @@ billRoutes.get(
               title: r.supplier.name,
               body: [
                 r.supplierInvoiceNo && `Their invoice ${r.supplierInvoiceNo}`,
-                r.job ? `${r.job.number} — ${r.job.name}` : 'No project',
+                billCharge(r).label,
                 r.receiving?.number,
               ]
                 .filter(Boolean)
@@ -2678,13 +2686,7 @@ billRoutes.get(
     const currency = await companyCurrency();
     const money = (n: number) => formatMoney(n, currency);
 
-    const chargedTo = row.job
-      ? `${row.job.number} — ${row.job.name}${row.costCategory ? ` · ${row.costCategory.name}` : ''}`
-      : row.officeBudgetLine
-        ? `${row.officeBudgetLine.budget.name} — ${row.officeBudgetLine.code} ${row.officeBudgetLine.name}`
-        : row.order
-          ? `Against ${row.order.number}`
-          : 'Overheads';
+    const chargedTo = bill.chargedTo.label;
     const totals: PdfTotal[] = [
       { label: 'Subtotal', value: money(bill.subtotal) },
       { label: `VAT (${ratePct(bill.vatRate)})`, value: money(bill.vatAmount) },
@@ -3362,11 +3364,12 @@ billRoutes.post(
     const me = currentUser(req);
     const bill = await prisma.supplierBill.findUnique({
       where: { id: req.params.id },
-      include: { supplier: true },
+      include: { supplier: true, ...BILL_CHARGE_SELECT },
     });
     if (!bill) throw notFound('Supplier bill not found');
     if (bill.status !== 'DRAFT') throw badRequest('This bill has already been submitted');
 
+    const charge = billCharge(bill);
     // Claimed on the bill exactly as read — still a draft, and not modified
     // since (`updatedAt`, which every write to a bill moves). The request
     // below snapshots this read's amount and subject, and the route is picked
@@ -3383,7 +3386,9 @@ billRoutes.post(
         documentType: 'supplier_bill',
         documentId: bill.id,
         documentNumber: bill.number,
-        subject: `${bill.supplier.name} — ${bill.supplierInvoiceNo ?? bill.number}`,
+        // The approver reads where the cost goes, or that it goes nowhere
+        // (2026-12-25: said, never refused).
+        subject: `${bill.supplier.name} — ${bill.supplierInvoiceNo ?? bill.number} · ${charge.kind === 'NONE' ? 'NOT ALLOCATED to a project, order or office budget' : `charged to ${charge.label}`}`,
         amount: num(bill.total),
         link: `/g-fin/ap/${bill.id}`,
         requesterId: me.id,
