@@ -819,13 +819,6 @@ a.inv-move:hover .inv-move-what {
   margin-top: var(--s-1);
 }
 
-/* The budget request's "For" picker (2026-10-26): a search over its select. */
-.br-source-pick {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-1);
-}
-
 /* A report row that opens its list (2026-11-04): the first cell's link
    stretches over the whole row, so the row is the click target and the
    link is the keyboard's. */

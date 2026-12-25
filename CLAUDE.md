@@ -11113,3 +11113,17 @@ WARN only, never refuse.
   allocated" filter and the red card, shown while any exist. The form warns, and
   Submit asks once ("Submit anyway").
 - verify-finance pins it (543).
+
+## A picker whose list is only the newest 50 (2026-12-25)
+
+Help ticket GT-HT-2026-0071 (sales order 4839 "does not appear"): the budget
+and travel request's record picker was a search box over a select, and typing in
+the select searched only the newest 50 it had been sent. SCORO's orders keep
+their own dates, so most stand outside the 50.
+
+- `SearchSelect` takes `remote={{ onSearch, status, limit }}`: what is typed goes
+  to the caller, which fetches the matches as the children. It says "The newest
+  50 — type to find any other" over a full list, "Searching…", and "could not be
+  read" on a failure; Enter takes the first match; the chosen record stays shown
+  once the list is back to the newest.
+- A picker fed by a capped endpoint uses `remote`, never a second search box.

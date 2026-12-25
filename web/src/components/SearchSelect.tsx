@@ -96,6 +96,7 @@ export function SearchSelect({
   create: createProp,
   createKind,
   createCustomerId,
+  remote,
   'aria-label': ariaLabel,
   'aria-describedby': describedBy,
   'aria-invalid': invalid,
@@ -122,6 +123,12 @@ export function SearchSelect({
   createKind?: CreateKind;
   /** The customer a new contact belongs to (`createKind="contact"`). */
   createCustomerId?: string;
+  /**
+   * The list is only part of what there is (the newest 50): what is typed is
+   * handed to `onSearch`, and the caller fetches the matches as the children.
+   * The chosen record stays shown after the list goes back to the newest.
+   */
+  remote?: { onSearch: (typed: string) => void; status: 'loading' | 'failed' | 'ready'; limit: number };
   'aria-label'?: string;
   'aria-describedby'?: string;
   'aria-invalid'?: boolean | 'true' | 'false' | 'grammar' | 'spelling';
@@ -144,7 +151,9 @@ export function SearchSelect({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [children, madeKey, madeCount]);
   const current = String(value ?? '');
-  const chosen = options.find((o) => o.value === current);
+  const lastPicked = useRef<Opt | null>(null);
+  const chosen =
+    options.find((o) => o.value === current) ?? (lastPicked.current?.value === current ? lastPicked.current : undefined);
   const blank = options.find((o) => o.value === '');
   const shown = chosen && chosen.value !== '' ? chosen.label : '';
 
@@ -162,9 +171,11 @@ export function SearchSelect({
   );
   const real = matches.filter((o) => o.value !== '');
 
+  // A search's Enter takes the first match, never "— choose —" above it.
+  const first = remote && needle && real.length > 0 && matches[0]?.value === '' ? 1 : 0;
   useEffect(() => {
-    setActive(0);
-  }, [needle, open]);
+    setActive(first);
+  }, [needle, open, first]);
 
   useEffect(() => {
     if (!open) return;
@@ -174,10 +185,12 @@ export function SearchSelect({
   function close() {
     setOpen(false);
     setTerm(null);
+    if (term !== null) remote?.onSearch('');
   }
 
   function pick(o: Opt) {
     if (o.disabled) return;
+    lastPicked.current = o;
     close();
     if (o.value !== current) onChange({ target: { value: o.value } });
   }
@@ -241,6 +254,7 @@ export function SearchSelect({
         onChange={(e) => {
           setTerm(e.target.value);
           setOpen(true);
+          remote?.onSearch(e.target.value);
         }}
       />
       <span className="search-select-caret" aria-hidden="true">
@@ -249,6 +263,11 @@ export function SearchSelect({
 
       {open && !disabled && (
         <ul className="lookup-menu" id={listId} ref={menuRef} role="listbox">
+          {remote && real.length > 0 && options.filter((o) => o.value !== '').length >= remote.limit && (
+            <li className="lookup-none">
+              {needle ? `The newest ${remote.limit} that match — type more to narrow it.` : `The newest ${remote.limit} — type to find any other.`}
+            </li>
+          )}
           {matches.map((o, i) => {
             const head = o.group !== lastGroup && o.group ? o.group : null;
             lastGroup = o.group;
@@ -272,7 +291,15 @@ export function SearchSelect({
             );
           })}
           {real.length === 0 && (
-            <li className="lookup-none">{needle ? `Nothing matches “${(term ?? '').trim()}”.` : 'Nothing to choose from yet.'}</li>
+            <li className="lookup-none">
+              {remote?.status === 'loading'
+                ? 'Searching…'
+                : remote?.status === 'failed'
+                  ? 'The list could not be read — try again.'
+                  : needle
+                    ? `Nothing matches “${(term ?? '').trim()}”.`
+                    : 'Nothing to choose from yet.'}
+            </li>
           )}
           {create && (
             <li className="lookup-new">

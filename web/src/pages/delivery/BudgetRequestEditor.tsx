@@ -132,6 +132,7 @@ export function BudgetRequestEditor() {
   // request onto that project (2026-11-24): the number it was picked by.
   const [movedFrom, setMovedFrom] = useState<{ number: string; project: string } | null>(null);
   const [search, setSearch] = useState('');
+  const [listStatus, setListStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
   const [budget, setBudget] = useState<Budget | null>(null);
   const [route, setRoute] = useState<Route | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -227,12 +228,21 @@ export function BudgetRequestEditor() {
   useEffect(() => {
     if (existing || preset || header.kind === 'office') return;
     let live = true;
+    setListStatus('loading');
     const timer = window.setTimeout(() => {
       const path = header.kind === 'project' ? '/budget-requests/projects' : `/budget-requests/sources${qs({ kind: header.kind, q: search.trim() || undefined })}`;
       api
         .get<typeof choices>(path)
-        .then((list) => live && setChoices(list))
-        .catch(() => live && setChoices([]));
+        .then((list) => {
+          if (!live) return;
+          setChoices(list);
+          setListStatus('ready');
+        })
+        .catch(() => {
+          if (!live) return;
+          setChoices([]);
+          setListStatus('failed');
+        });
     }, 250);
     return () => {
       live = false;
@@ -521,15 +531,14 @@ export function BudgetRequestEditor() {
                         ? `${movedFrom.number}'s cost is already in ${movedFrom.project}'s budget, so this ${word} is charged to the project`
                         : header.kind === 'project'
                           ? 'Running projects'
-                          : 'Type to search by number, name or customer — one already in a project is charged to the project'
+                          : 'Type a number, name or customer to search all of them — one already in a project is charged to the project'
                     }
                     error={attempted && !header.sourceId ? problems[0] : null}
                   >
-                    <div className="br-source-pick">
-                      {header.kind !== 'project' && (
-                        <input type="search" value={search} placeholder="Search…" aria-label="Search" onChange={(e) => setSearch(e.target.value)} />
-                      )}
                       <SearchSelect
+                        key={header.kind}
+                        placeholder={header.kind === 'project' ? undefined : 'Type to search…'}
+                        remote={header.kind === 'project' ? undefined : { onSearch: setSearch, status: listStatus, limit: 50 }}
                         value={header.sourceId}
                         onChange={(e) => {
                           const picked = choices.find((c) => c.id === e.target.value);
@@ -553,7 +562,6 @@ export function BudgetRequestEditor() {
                           </option>
                         ))}
                       </SearchSelect>
-                    </div>
                   </Field>
                 </>
               )}
