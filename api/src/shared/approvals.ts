@@ -1,7 +1,7 @@
 import { Prisma, type ApprovalRequest, type ApprovalStep } from '@prisma/client';
 import { prisma } from '../prisma';
 import { projectTeamOf, teamOfRequester, teamPostHolders } from './teamPosts';
-import { alwaysStandInFor } from './alwaysStandIn';
+import { alwaysStandInFor, ownStandInFor } from './alwaysStandIn';
 import { badRequest, conflict, forbidden, notFound } from '../http/kit';
 import { clearApprovalBells, notify } from './notifications';
 import { audit } from './audit';
@@ -904,7 +904,9 @@ export async function heldSequences(
  * Who may decide the step a PENDING request is at, and in whose place — the
  * ONE test act() and the document's Approval panel (`canAct`) both apply.
  *
- * Never the requester (rule 3, super admins included). An eligible approver
+ * Never the requester (rule 3, super admins included) — except a manager
+ * `approvals.standInOwn` names for that approver and document type (2026-12-26:
+ * Carter for Ayessa, on his own pull-out slips). An eligible approver
  * acts in their own right. On a route with `standIns`, the manager ("Reports
  * to") of an eligible approver may decide it instead — `onBehalfOfId` is the
  * report they stand in for (the owner's call, 2026-10-12: "the manager or the
@@ -918,9 +920,20 @@ export async function deciderFor(
   userId: string,
   tx: Prisma.TransactionClient = prisma,
 ): Promise<{ may: boolean; onBehalfOfId: string | null; reason?: 'own' }> {
-  if (request.requesterId === userId) return { may: false, onBehalfOfId: null, reason: 'own' };
   // Nobody decides a document that pays them (a commission's beneficiary), not even a super admin.
   if (request.payeeIds?.includes(userId)) return { may: false, onBehalfOfId: null, reason: 'own' };
+  if (request.requesterId === userId) {
+    const covers = await ownStandInFor(userId, request.documentType, tx);
+    if (covers.length) {
+      const holders = await approversForStep(step, userId, tx, ctxOf(request));
+      const report = await tx.user.findFirst({
+        where: { id: { in: holders.filter((id) => id !== userId && covers.includes(id)) }, supervisorId: userId, supervisor: { isActive: true } },
+        select: { id: true },
+      });
+      if (report) return { may: true, onBehalfOfId: report.id };
+    }
+    return { may: false, onBehalfOfId: null, reason: 'own' };
+  }
   const eligible = (await approversForStep(step, request.requesterId, tx, ctxOf(request))).filter((id) => id !== request.requesterId);
   if (eligible.includes(userId)) return { may: true, onBehalfOfId: null };
   const alwaysList = request.workflow?.standIns ? [] : await alwaysStandInFor(tx);
@@ -1336,13 +1349,13 @@ export async function act(input: ActInput): Promise<ApprovalRequest> {
   // raises a purchase request that routes to the project_manager role IS an
   // eligible approver — they are exactly who this rule has to stop, and only
   // this ordering gives them the accurate reason.
-  if (request.requesterId === input.userId) {
+  // An eligible approver, a stand-in (their manager, on a route that allows
+  // one) or a super admin — `deciderFor`, the panel's own test, which holds
+  // the one named exception (`approvals.standInOwn`).
+  const decider = await deciderFor(request, step, input.userId);
+  if (!decider.may && request.requesterId === input.userId) {
     throw forbidden('You cannot approve a document you raised yourself');
   }
-
-  // An eligible approver, a stand-in (their manager, on a route that allows
-  // one) or a super admin — `deciderFor`, the panel's own test.
-  const decider = await deciderFor(request, step, input.userId);
   if (!decider.may) throw forbidden('This approval is not yours to act on');
   const actor = await prisma.user.findUnique({ where: { id: input.userId }, select: { name: true } });
   const stoodInFor = decider.onBehalfOfId

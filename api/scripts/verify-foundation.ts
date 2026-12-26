@@ -1168,6 +1168,32 @@ async function main() {
   );
   await expectRejection('nobody stands in for their own document', () => act({ requestId: plainReq.id, userId: signer.id, action: 'APPROVED' }), 'raised yourself');
 
+  // The one named exception (2026-12-26): approvals.standInOwn, by manager, approver and document type.
+  const ownDocStep = await prisma.approvalStep.findFirstOrThrow({ where: { workflow: { documentType: `${TAG}_nosign_doc` }, sequence: 2 } });
+  const ownDocReq = { ...plainReq, requesterId: bossOf.id, workflow: { standIns: true } };
+  await prisma
+    .$transaction(async (tx) => {
+      const setOwn = (documentTypes: string[]) => {
+        const value = [{ managerId: bossOf.id, approverId: approverB.id, documentTypes }];
+        return tx.setting.upsert({ where: { key: 'approvals.standInOwn' }, create: { key: 'approvals.standInOwn', value }, update: { value } });
+      };
+      await setOwn(['another_document']);
+      const other = await deciderFor(ownDocReq, ownDocStep, bossOf.id, tx);
+      await setOwn([ownDocReq.documentType]);
+      const named = await deciderFor(ownDocReq, ownDocStep, bossOf.id, tx);
+      const paid = await deciderFor({ ...ownDocReq, payeeIds: [bossOf.id] }, ownDocStep, bossOf.id, tx);
+      const someoneElse = await deciderFor({ ...ownDocReq, requesterId: signer.id }, ownDocStep, signer.id, tx);
+      check(
+        'only a manager named for that approver and document type stands in on their own document, never where it pays them',
+        !other.may && named.may && named.onBehalfOfId === approverB.id && !paid.may && !someoneElse.may,
+        JSON.stringify({ other, named, paid, someoneElse }),
+      );
+      throw new Error('__rollback__');
+    })
+    .catch((e: Error) => {
+      if (e.message !== '__rollback__') throw e;
+    });
+
   // ── The organisation chart of 2026-10-17 ──────────────────────────────
   console.log('\nThe follow-up, the team’s Team Leader first, the importation twin');
   // The requester follows an unanswered step up to the approver's manager:

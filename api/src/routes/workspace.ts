@@ -193,12 +193,7 @@ approvalRoutes.get(
           }
           // `canFollowUp`: the requester, on a route with stand-ins, may send
           // the open step to the approver's manager (2026-10-17).
-          if (r.status !== 'PENDING' || r.requesterId === me.id) {
-            const standIns = r.status === 'PENDING' && r.workflowId
-              ? (await prisma.approvalWorkflow.findUnique({ where: { id: r.workflowId }, select: { standIns: true } }))?.standIns
-              : false;
-            return { ...r, canAct: false, canFollowUp: r.status === 'PENDING' && r.requesterId === me.id && !!standIns };
-          }
+          if (r.status !== 'PENDING') return { ...r, canAct: false, canFollowUp: false };
           const step = await prisma.approvalStep.findFirst({
             where: { workflowId: r.workflowId ?? '', sequence: r.currentSequence },
           });
@@ -206,7 +201,7 @@ approvalRoutes.get(
             ? await prisma.approvalWorkflow.findUnique({ where: { id: r.workflowId }, select: { standIns: true } })
             : null;
           const canAct = !!step && (await deciderFor({ ...r, workflow }, step, me.id)).may;
-          return { ...r, canAct };
+          return { ...r, canAct, canFollowUp: r.requesterId === me.id && !!workflow?.standIns };
         }),
       ),
     );

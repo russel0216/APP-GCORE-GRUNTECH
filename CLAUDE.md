@@ -11156,5 +11156,9 @@ The owner's call on GT-PS-2026-0073, Dina-for-Jeric's twin: Ayessa Jane Yaya
 (Cost Controller) is on `approvals.alwaysStandIn`, so her "Reports to" decides
 any step she could, on every route, recorded "standing in for". One list,
 `ALWAYS_STAND_IN_PEOPLE` in `shared/alwaysStandIn.ts`, each person added once by
-the seed under their own mark. Rule 3 still stands: nobody stands in on a
-document they raised themselves.
+the seed under their own mark. **The one exception to rule 3** (the owner's
+call the same day): `approvals.standInOwn` = [{ managerId, approverId,
+documentTypes }], read by `deciderFor()` alone, lets Carter decide AYESSA'S
+step on PULL-OUT SLIPS he raised himself — no other step, document or person,
+and never a document that pays him. Do not widen it without the owner's word.
+verify-foundation pins it.

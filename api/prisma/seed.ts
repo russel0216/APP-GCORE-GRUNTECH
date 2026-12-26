@@ -56,7 +56,7 @@ import { applyRoleRev1, refreshUserTitle } from '../src/shared/roleRev1';
 import { applyMoneyRoutes } from '../src/shared/moneyRoutes';
 import { seedSharedPosts } from '../src/shared/teamPosts';
 import { handOverUitPosts } from '../src/shared/uitPostsHandover';
-import { seedAlwaysStandIn } from '../src/shared/alwaysStandIn';
+import { seedAlwaysStandIn, seedOwnStandIn } from '../src/shared/alwaysStandIn';
 import { dropOverrides } from '../src/shared/overridesDrop';
 import { applyEmployeeNumberList } from '../src/shared/employeeNumbersFromList';
 import { applyHrAccess } from '../src/shared/hrAccess';
@@ -1496,6 +1496,9 @@ async function main() {
       if (r.done) console.log(`  ✓ ${r.name}’s approvals: their "Reports to" may decide them`);
       else console.log(`  · Stand-in waits: ${r.reason}`);
     }
+    const own = await seedOwnStandIn();
+    if (own?.done) console.log('  ✓ Carter Gasiong may stand in for Ayessa Jane Yaya on his own pull-out slips');
+    else if (own) console.log(`  · Own stand-in waits: ${own.reason}`);
   }
 
   // ── "Who added it", for Edit Own (2026-10-18) ─────────────────────────────
