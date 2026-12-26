@@ -545,7 +545,10 @@ export function Shell() {
                 className={`notif${n.isRead ? '' : ' unread'}`}
                 onClick={() => void openNotification(n)}
               >
-                <div className="title">{n.title}</div>
+                <div className="title">
+                  {!n.isRead && <span className="visually-hidden">Unread: </span>}
+                  {n.title}
+                </div>
                 <div className="meta">
                   {n.body ? `${n.body} · ` : ''}
                   {relativeTime(n.createdAt)}

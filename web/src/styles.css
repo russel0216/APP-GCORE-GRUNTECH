@@ -2207,8 +2207,37 @@ table.data .mono {
   background: var(--surface-2);
 }
 
-.notif.unread {
+/* The Approvals drawer: every row is waiting, so none is told apart. */
+.notif.waiting {
   border-left: 2px solid var(--magenta);
+}
+
+/* Not opened yet (help ticket GT-HT-2026-0072): tinted, bold and dotted, so
+   it reads apart from the ones already seen without looking for it. */
+.notif.unread {
+  position: relative;
+  padding-right: var(--s-6);
+  background: rgb(160 32 239 / 0.09);
+  box-shadow: inset 4px 0 0 var(--magenta);
+}
+
+.notif.unread:hover {
+  background: rgb(160 32 239 / 0.15);
+}
+
+.notif.unread .title {
+  font-weight: 700;
+}
+
+.notif.unread::after {
+  content: '';
+  position: absolute;
+  top: var(--s-4);
+  right: var(--s-3);
+  width: var(--s-2);
+  height: var(--s-2);
+  border-radius: 50%;
+  background: var(--magenta);
 }
 
 .notif .title {

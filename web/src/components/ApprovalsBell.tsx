@@ -156,7 +156,7 @@ export function ApprovalsDrawer({
               {kindLabel(type)} ({list.length})
             </div>
             {list.map((r) => (
-              <button type="button" key={r.id} className="notif unread" onClick={() => onOpen(r)}>
+              <button type="button" key={r.id} className="notif waiting" onClick={() => onOpen(r)}>
                 <div className="title">
                   <span className="mono">{r.documentNumber ?? humanise(r.documentType)}</span>
                   {r.amount !== null && <span className="approvals-amount">{formatMoney(r.amount)}</span>}

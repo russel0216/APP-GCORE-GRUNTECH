@@ -5449,7 +5449,10 @@ an **All / Unread (n)** switch (`GET /notifications?unread=true`), says
 "n of total", and ends with **Load more (n older)**, the next page of 20.
 The minute's poll refreshes as many rows as were loaded (up to the API's
 200; past that only the counts), so it never discards pages someone opened.
-No API change: the route already paged and filtered.
+No API change: the route already paged and filtered. **An unread row is
+highlighted** (2026-12-26, GT-HT-2026-0072): tinted, bold, dotted
+(`.notif.unread`). The Approvals drawer, where every row waits, uses
+`.notif.waiting` and stays plain.
 
 ## The Approvals icon (2026-12-11)
 
