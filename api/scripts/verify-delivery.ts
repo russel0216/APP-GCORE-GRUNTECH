@@ -451,8 +451,8 @@ async function main() {
     include: { steps: { orderBy: { sequence: 'asc' } } },
   });
   check(
-    'a ₱50,000 request takes the signatures of 2026-11-26 — Team Leader, (each charged project’s Technical Manager,) Admin Back Support, Cost Controller, Finance Checker, Finance Manager',
-    brWorkflow.steps.map((st) => st.name).join(' › ') === 'Team Leader › Project budget agreed › Admin Back Support › Cost Controller › Finance Checker › Finance Manager',
+    'a ₱50,000 request takes the four signatures of 2026-12-26 — Team Leader, Cost Controller, Finance Checker, Finance Manager',
+    brWorkflow.steps.map((st) => st.name).join(' › ') === 'Team Leader › Cost Controller › Finance Checker › Finance Manager',
     brWorkflow.steps.map((st) => st.name).join(' › '),
   );
   const step1 = await approversForStep(brWorkflow.steps[0], engineer.id, prisma, { jobId: job.id });
@@ -462,13 +462,9 @@ async function main() {
   check('a pending request does not change the budget', money(mat().budgeted, 400_000));
 
   await act({ requestId: request.id, userId: pm.id, action: 'APPROVED' });
-  // Submitted naming no projects, the agreement step is passed over.
   const stepNamed = (name: string) => brWorkflow.steps.find((st) => st.name === name)!;
-  const step2 = await approversForStep(stepNamed('Admin Back Support'), engineer.id, prisma, { jobId: job.id });
-  check('then Admin Back Support', step2.includes(backSupport.id) && !step2.includes(pm.id), step2.join(','));
   position = await budgetPosition(job.id);
   check('the budget does not move after the team leader’s approval', money(mat().budgeted, 400_000), String(mat().budgeted));
-  await act({ requestId: request.id, userId: backSupport.id, action: 'APPROVED' });
   const stepCc = await approversForStep(stepNamed('Cost Controller'), engineer.id, prisma, { jobId: job.id });
   check('then the Cost Controller, then the Finance Checker', stepCc.includes(costCtl.id), stepCc.join(','));
   await act({ requestId: request.id, userId: costCtl.id, action: 'APPROVED' });
@@ -487,7 +483,7 @@ async function main() {
   const brRoute = async (amount: number) => (await pickWorkflow('budget_request', amount))?.steps.map((st) => st.name).join(' › ');
   check(
     'any amount stops at the Finance Manager — no CEO / President band (2026-11-26)',
-    (await brRoute(100_000)) === 'Team Leader › Project budget agreed › Admin Back Support › Cost Controller › Finance Checker › Finance Manager' &&
+    (await brRoute(100_000)) === 'Team Leader › Cost Controller › Finance Checker › Finance Manager' &&
       (await brRoute(5_000_000)) === (await brRoute(100_000)),
     `${await brRoute(100_000)} | ${await brRoute(100_000.01)}`,
   );
@@ -503,7 +499,7 @@ async function main() {
   check('the page names the team leader before Submit is pressed', !!ownPreview?.steps[0].approvers.some((p) => p.id === pm.id));
 
   // One signature per person: a Team Leader who is also the Finance Manager
-  // signs step 3 with their step-1 Approve — Back Support still between.
+  // signs the last step with their step-1 Approve — the Cost Controller still between.
   const leadFin = await makeUser('Verify Leader Finance', 'leadfin@verifyd.local', ['finance_manager']);
   const eng2 = await makeUser('Verify Engineer Two', 'eng2@verifyd.local', ['project_engineer']);
   await prisma.user.update({ where: { id: eng2.id }, data: { supervisorId: leadFin.id } });
@@ -530,19 +526,18 @@ async function main() {
   await act({ requestId: twoHats.id, userId: leadFin.id, action: 'APPROVED' });
   const twoHatsNow = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: twoHats.id }, include: { actions: { orderBy: { sequence: 'asc' } } } });
   check(
-    'a team leader who is also the Finance Manager signs both with one Approve, at one instant — Back Support still between',
+    'a team leader who is also the Finance Manager signs both with one Approve, at one instant — the Cost Controller still between',
     twoHatsNow.status === 'PENDING' &&
-      twoHatsNow.currentSequence === stepNamed('Admin Back Support').sequence &&
+      twoHatsNow.currentSequence === stepNamed('Cost Controller').sequence &&
       twoHatsNow.actions.map((a) => a.sequence).join() === `1,${stepNamed('Finance Manager').sequence}` &&
       twoHatsNow.actions[1].coSignedWith === 1 &&
       twoHatsNow.actions[0].actedAt.getTime() === twoHatsNow.actions[1].actedAt.getTime(),
     JSON.stringify(twoHatsNow.actions.map((a) => [a.sequence, a.coSignedWith])),
   );
-  await act({ requestId: twoHats.id, userId: backSupport.id, action: 'APPROVED' });
   await act({ requestId: twoHats.id, userId: costCtl.id, action: 'APPROVED' });
   await act({ requestId: twoHats.id, userId: finChecker.id, action: 'APPROVED' });
   check(
-    'Back Support, the Cost Controller and the Finance Checker then settle it — nobody asks the Finance Manager again',
+    'the Cost Controller and the Finance Checker then settle it — nobody asks the Finance Manager again',
     (await prisma.approvalRequest.findUniqueOrThrow({ where: { id: twoHats.id } })).status === 'APPROVED' &&
       (await prisma.budgetRequest.findUniqueOrThrow({ where: { id: br2.id } })).status === 'APPROVED',
   );
@@ -1906,8 +1901,7 @@ async function main() {
     const brPdf = await printed(financeToken, `/budget-requests/${br.id}/pdf`);
     const brText = brPdf.text;
     const brFlat = flat(brText);
-    // The agreement step applies only where the request named its projects (this one was submitted without).
-    const brSteps = brWorkflow.steps.filter((st) => st.approverType !== 'PROJECT_MANAGERS').map((st) => st.name.toUpperCase());
+    const brSteps = brWorkflow.steps.map((st) => st.name.toUpperCase());
     check(
       'the printed request signs every step of its route as APPROVED BY, then who received the cash — all dated',
       brPdf.status === 200 &&
@@ -1916,7 +1910,7 @@ async function main() {
         brFlat.includes('RECEIVED BY') &&
         brText.includes('Verify Engineer') &&
         brText.includes('Verify PM') &&
-        brText.includes('Verify Back Support') &&
+        brText.includes('Verify Cost Controller') &&
         brText.includes('Verify Finance Manager') &&
         signedCount(brText) === brSteps.length + 2 &&
         pendingCount(brText) === 0,

@@ -54,6 +54,7 @@ import { installRecycleBin, purgeRecycleBin, RETENTION_DAYS } from '../src/share
 import { replaceRolesWithChart } from '../src/shared/rolesFromChart';
 import { applyRoleRev1, refreshUserTitle } from '../src/shared/roleRev1';
 import { applyMoneyRoutes } from '../src/shared/moneyRoutes';
+import { applyRoutes20261226 } from '../src/shared/routes20261226';
 import { seedSharedPosts } from '../src/shared/teamPosts';
 import { handOverUitPosts } from '../src/shared/uitPostsHandover';
 import { seedAlwaysStandIn, seedOwnStandIn } from '../src/shared/alwaysStandIn';
@@ -325,6 +326,11 @@ async function main() {
   // but deactivated, so they stop matching new documents while any history
   // routed through them stays readable. Deleting them would orphan that.
   const RETIRED = [
+    // The routes of 2026-12-26 (the CRD thread): a document pending on one of
+    // these finishes on it (shared/routes20261226.ts).
+    'Budget Request — team leader, project budget agreed, back support, cost controller, finance checker, finance manager',
+    'Reimbursement — team leader, project budget agreed, cost controller, finance checker, finance manager',
+    'Cash advance — team leader, cost controller, finance checker, finance manager',
     // The money routes of 2026-11-26 (shared/moneyRoutes.ts): no CEO /
     // President step on a budget request, reimbursement, cash advance or
     // travel request; the Cost Controller and the Finance Checker check the
@@ -495,6 +501,11 @@ async function main() {
     });
   }
   console.log(`  ✓ Approval workflows (${WORKFLOWS.length})`);
+  {
+    const routes = await applyRoutes20261226();
+    if (routes?.off.length) console.log(`  · Switched off ${routes.off.length} standing route(s) the routes of 26 Dec 2026 replace: ${routes.off.join('; ')}`);
+    if (routes?.bills) console.log(`  · ${routes.bills} supplier bill route(s) now take one signature per person`);
+  }
 
   // The preparer's signature and the stand-in (2026-10-12) reach the seeded
   // routes ONCE, marked by a setting: an administrator who later unticks

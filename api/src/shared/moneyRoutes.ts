@@ -2,6 +2,9 @@ import { prisma } from '../prisma';
 import { audit } from './audit';
 
 /**
+ * SUPERSEDED on 2026-12-26 but for the liquidation (workflowSeeds.ts holds what
+ * stands).
+ *
  * The money routes of 2026-11-26 (the owner's call: "they don't want Carter
  * Gasiong to approve budget request, particular in BOSS"):
  *

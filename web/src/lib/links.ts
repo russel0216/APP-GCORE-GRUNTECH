@@ -46,6 +46,7 @@ const DETAIL: Record<string, string> = {
   stock_issue: '/g-chain/outgoing',
   borrow_slip: '/g-chain/borrow-slips',
   pullout_slip: '/g-chain/pullout-slips',
+  stock_adjustment: '/g-chain/inventory/adjustments',
   // Finance
   invoice: '/g-fin/ar',
   supplier_bill: '/g-fin/ap',
@@ -180,6 +181,7 @@ const SCREEN: Record<string, string> = {
 const DETAIL_LIST: Record<string, string> = {
   progress_billing: '/g-ops/progress',
   exhibition_visitor: '/g-ops/marketing',
+  stock_adjustment: '/g-chain/inventory',
 };
 
 /**

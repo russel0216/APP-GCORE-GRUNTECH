@@ -43,6 +43,7 @@ const KIND_LABELS: Record<string, string> = {
   expense: 'Reimbursements and liquidations',
   receiving: 'Incoming reports',
   stock_issue: 'Outgoing slips',
+  stock_adjustment: 'Stock adjustments',
   plan_approval: 'Requests for approval',
   overtime_prior: 'Overtime — prior approval',
   overtime_request: 'Overtime — actual hours',

@@ -11162,3 +11162,43 @@ documentTypes }], read by `deciderFor()` alone, lets Carter decide AYESSA'S
 step on PULL-OUT SLIPS he raised himself — no other step, document or person,
 and never a document that pays him. Do not widen it without the owner's word.
 verify-foundation pins it.
+
+## The approval routes of 2026-12-26
+
+From the owners' CRD thread (Carter and Dina Gasiong). Where this section and an
+older one disagree, this one holds. Seeded in `workflowSeeds.ts`; the standing
+routes before are RETIRED and a document pending on one finishes on it.
+`applyRoutes20261226()` (`shared/routes20261226.ts`, the seed, once,
+`seed.routes20261226`) switches off any OTHER active standard route of the three
+money types and turns on one signature per person on every active supplier bill
+route.
+
+- **Budget request**: Team Leader › Cost Controller (Dina's "Project
+  Controller") › Finance Checker › Finance Manager, any amount. No "Project
+  budget agreed", no Back Support.
+- **Reimbursement**: ₱100,000 and below — Finance Checker (the receipts) ›
+  Finance Manager; above it — Team Leader › Project budget agreed › Cost
+  Controller › Finance Checker › Finance Manager › CEO / President. The
+  liquidation keeps its own route.
+- **Cash advance**: Team Leader (or manager) › HR Manager › Finance Manager, and
+  the CEO / President from ₱50,000. `hr_manager` joined `CEO_PASSES_ROLES`: the
+  CEO's own goes to the Finance Manager alone.
+- **Supplier bill**: `preparerSigns` on the ₱50,000-and-above and the office
+  budget routes — one Approve signs every step that person holds — while
+  `supplier_bill` is in `SELF_SIGN_NEVER`: whoever enters a bill signs none of
+  it, a step they hold goes to their "Reports to".
+- **A commission's Team Leader step goes to the CEO when the Team Leader is
+  PAID by it** (the payee rule of 2026-12-01; GT-RFC-2026-0042). Not a fault.
+- **A stock adjustment is approved BEFORE the stock moves** (Dina's call).
+  `POST /inventory/:itemId/adjust` makes a `StockAdjustment` (numbering
+  `stock_adjustment`, GT-ADJ-2026-0001; `shared/stockAdjustments.ts`,
+  `routes/stockAdjustments.ts`) sent to "Stock adjustment — finance manager"
+  (`preparerSigns`: the Finance Manager's own posts at once; the route switched
+  off, everyone's does). PENDING_APPROVAL → APPROVED | REJECTED | CANCELLED, no
+  draft: a returned one is counted again. **What is approved is the DIFFERENCE
+  found**, applied to whatever is on hand at approval; one the shelf can no
+  longer honour is closed REJECTED with `closeNote` and its requester told. One
+  open per item and warehouse. Its page is
+  `/g-chain/inventory/adjustments/:id` (no Guard — the API decides); the stock
+  card lists the item's last five. The stock COUNT import still applies at once.
+- verify-finance (547), verify-delivery (244) and verify-chain (520) pin it.

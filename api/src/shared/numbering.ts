@@ -99,6 +99,8 @@ export const DOCUMENT_TYPES: DocumentTypeDef[] = [
   { type: 'stock_issue', code: 'SI', label: 'Outgoing Slip' },
   { type: 'borrow_slip', code: 'BS', label: 'Borrow Slip' },
   { type: 'pullout_slip', code: 'PS', label: 'Pull-out Slip' },
+  // Approved by the Finance Manager before the stock moves (2026-12-26).
+  { type: 'stock_adjustment', code: 'ADJ', label: 'Stock Adjustment' },
   { type: 'progress_report', code: 'PGR', label: 'Progress Report' },
   { type: 'progress_billing', code: 'PB', label: 'Progress Billing' },
   { type: 'invoice', code: 'INV', label: 'Invoice' },

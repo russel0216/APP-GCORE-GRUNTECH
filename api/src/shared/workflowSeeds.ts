@@ -198,23 +198,20 @@ export const WORKFLOWS: WorkflowSeed[] = [
     ],
   },
   {
-    // BUDGET REQUEST (project cash). Since 2026-11-26 (the owner's call: "they
-    // don't want Carter Gasiong to approve budget request, particular in
-    // BOSS"): Team Leader, the project budget agreed (passed over when it
-    // charges no project), Admin Back Support, the Cost Controller (Ayessa),
-    // the Finance Checker (Erwen), the Finance Manager (DBG) — any amount, no
-    // CEO / President step. The two banded routes before are RETIRED.
+    // BUDGET REQUEST (project cash). Since 2026-12-26 Dina Gasiong's four
+    // steps: Team Leader, Project Controller (the Cost Controller role,
+    // Ayessa), the Finance Checker (Erwen), the Finance Manager — any amount,
+    // no CEO / President. The six-step route before (project budget agreed,
+    // Admin Back Support) is RETIRED.
     documentType: 'budget_request',
-    name: 'Budget Request — team leader, project budget agreed, back support, cost controller, finance checker, finance manager',
+    name: 'Budget Request — team leader, cost controller, finance checker, finance manager',
     preparerSigns: true,
     standIns: true,
     steps: [
       { sequence: 1, name: 'Team Leader', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
-      { sequence: 2, name: 'Project budget agreed', approverType: 'PROJECT_MANAGERS', roleKey: 'technical_manager' },
-      { sequence: 3, name: 'Admin Back Support', approverType: 'ROLE', roleKey: 'back_support' },
-      { sequence: 4, name: 'Cost Controller', approverType: 'ROLE', roleKey: 'cost_controller' },
-      { sequence: 5, name: 'Finance Checker', approverType: 'ROLE', roleKey: 'finance_checker' },
-      { sequence: 6, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+      { sequence: 2, name: 'Cost Controller', approverType: 'ROLE', roleKey: 'cost_controller' },
+      { sequence: 3, name: 'Finance Checker', approverType: 'ROLE', roleKey: 'finance_checker' },
+      { sequence: 4, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
     ],
   },
   {
@@ -557,6 +554,10 @@ export const WORKFLOWS: WorkflowSeed[] = [
     documentType: 'supplier_bill',
     name: 'Supplier bill — P50,000 and above',
     minAmount: 50_000,
+    // One signature per person (2026-12-26: "Dalawang approval? Ano
+    // pinagkaiba?"): one Approve signs every step that person holds. Whoever
+    // enters the bill never signs it (`SELF_SIGN_NEVER`).
+    preparerSigns: true,
     steps: [
       { sequence: 1, name: 'Technical Manager', approverType: 'ROLE', roleKey: 'technical_manager' },
       { sequence: 2, name: 'CEO / President', approverType: 'ROLE', roleKey: 'ceo' },
@@ -583,6 +584,7 @@ export const WORKFLOWS: WorkflowSeed[] = [
     documentType: 'supplier_bill',
     name: 'Supplier bill — office budget (superior, finance manager)',
     optionLabel: 'Office budget bill',
+    preparerSigns: true,
     standIns: true,
     steps: [
       { sequence: 1, name: 'Superior', approverType: 'SUPERVISOR', roleKey: 'finance_manager' },
@@ -590,13 +592,26 @@ export const WORKFLOWS: WorkflowSeed[] = [
     ],
   },
   {
-    // REIMBURSEMENT. Since 2026-11-26: the Team Leader, the project budget
-    // agreed (passed over for an office-only or overheads claim), the Cost
-    // Controller (Ayessa), the Finance Checker (Erwen), the Finance Manager
-    // (DBG) — no Back Support, no "Checking", no CEO / President. The route
-    // before is RETIRED.
+    // REIMBURSEMENT of ₱100,000 and below (2026-12-26, Carter Gasiong's call:
+    // "straight to Dina"): Erwen checks the receipts, the Finance Manager
+    // approves. The one-band route before is RETIRED.
     documentType: 'expense',
-    name: 'Reimbursement — team leader, project budget agreed, cost controller, finance checker, finance manager',
+    name: 'Reimbursement — up to ₱100,000 (finance checker, finance manager)',
+    maxAmount: 100_000,
+    preparerSigns: true,
+    standIns: true,
+    steps: [
+      { sequence: 1, name: 'Finance Checker', approverType: 'ROLE', roleKey: 'finance_checker' },
+      { sequence: 2, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+    ],
+  },
+  {
+    // REIMBURSEMENT above ₱100,000: the five signatures of 2026-11-26 — the
+    // project budget agreed is passed over for a claim charging no project —
+    // then the CEO / President (2026-12-26).
+    documentType: 'expense',
+    name: 'Reimbursement — over ₱100,000 (team leader, project budget agreed, cost controller, finance checker, finance manager, CEO / President)',
+    minAmount: 100_000.01,
     preparerSigns: true,
     standIns: true,
     steps: [
@@ -605,6 +620,7 @@ export const WORKFLOWS: WorkflowSeed[] = [
       { sequence: 3, name: 'Cost Controller', approverType: 'ROLE', roleKey: 'cost_controller' },
       { sequence: 4, name: 'Finance Checker', approverType: 'ROLE', roleKey: 'finance_checker' },
       { sequence: 5, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+      { sequence: 6, name: 'CEO / President', approverType: 'ROLE', roleKey: 'ceo' },
     ],
   },
   {
@@ -645,20 +661,43 @@ export const WORKFLOWS: WorkflowSeed[] = [
     ],
   },
   {
-    // CASH ADVANCE, money lent to an employee. Since 2026-11-26 the
-    // reimbursement's signatures without the project's agreement: the Team
-    // Leader, the Cost Controller, the Finance Checker, the Finance Manager —
-    // no CEO / President. The five-signature route before is RETIRED.
+    // CASH ADVANCE, money lent to an employee. Since 2026-12-26 (Carter
+    // Gasiong's call): the Team Leader or manager, the HR Manager, the
+    // Finance Manager — and the CEO / President from ₱50,000. The route
+    // before (Cost Controller, Finance Checker) is RETIRED.
     documentType: 'cash_advance',
-    name: 'Cash advance — team leader, cost controller, finance checker, finance manager',
+    name: 'Cash advance — under ₱50,000 (team leader, HR manager, finance manager)',
+    maxAmount: 49_999.99,
     preparerSigns: true,
     standIns: true,
     steps: [
       { sequence: 1, name: 'Team Leader', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
-      { sequence: 2, name: 'Cost Controller', approverType: 'ROLE', roleKey: 'cost_controller' },
-      { sequence: 3, name: 'Finance Checker', approverType: 'ROLE', roleKey: 'finance_checker' },
-      { sequence: 4, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+      { sequence: 2, name: 'HR Manager', approverType: 'ROLE', roleKey: 'hr_manager' },
+      { sequence: 3, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
     ],
+  },
+  {
+    documentType: 'cash_advance',
+    name: 'Cash advance — ₱50,000 and above (team leader, HR manager, finance manager, CEO / President)',
+    minAmount: 50_000,
+    preparerSigns: true,
+    standIns: true,
+    steps: [
+      { sequence: 1, name: 'Team Leader', approverType: 'SUPERVISOR', roleKey: 'team_leader' },
+      { sequence: 2, name: 'HR Manager', approverType: 'ROLE', roleKey: 'hr_manager' },
+      { sequence: 3, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+      { sequence: 4, name: 'CEO / President', approverType: 'ROLE', roleKey: 'ceo' },
+    ],
+  },
+  {
+    // STOCK ADJUSTMENT (2026-12-26, Dina Gasiong's call): the Finance Manager
+    // approves before the stock moves (shared/stockAdjustments.ts). Their own
+    // adjustment is signed at submit. Switched off, it posts at once.
+    documentType: 'stock_adjustment',
+    name: 'Stock adjustment — finance manager',
+    preparerSigns: true,
+    standIns: true,
+    steps: [{ sequence: 1, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' }],
   },
   {
     documentType: 'job_order',

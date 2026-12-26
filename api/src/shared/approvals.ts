@@ -211,9 +211,10 @@ const isMoney = (ctx: ApprovalContext) => !!ctx.documentType && MONEY_DOCUMENTS.
  * documents (2026-12-03, the owner's Time Appeals routes: "nobody approves
  * their own appeal" — the HR Officer's own goes to the HR Manager she reports
  * to). A step the requester holds goes to their "Reports to", as on a money
- * document; the CEO rules of the money documents do not apply.
+ * document; the CEO rules of the money documents do not apply. A supplier bill
+ * since 2026-12-26: its route signs once per person, never its own preparer.
  */
-export const SELF_SIGN_NEVER: ReadonlySet<string> = new Set(['attendance_correction']);
+export const SELF_SIGN_NEVER: ReadonlySet<string> = new Set(['attendance_correction', 'supplier_bill']);
 const heldGoesUp = (ctx: ApprovalContext) => isMoney(ctx) || (!!ctx.documentType && SELF_SIGN_NEVER.has(ctx.documentType));
 
 /** The context a stored request carries. */
@@ -257,6 +258,8 @@ export const CEO_PASSES_ROLES = [
   'service_manager',
   'back_support',
   'cost_controller',
+  // The cash advance's second step (2026-12-26).
+  'hr_manager',
   'ceo',
   'executive',
 ];

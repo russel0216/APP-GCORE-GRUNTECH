@@ -74,6 +74,7 @@ import {
   ChainDashboard,
 } from './pages/chain/Warehouse';
 import { StockMovements } from './pages/chain/StockMovements';
+import { StockAdjustmentPage } from './pages/chain/StockAdjustment';
 import { StockAvailability } from './pages/chain/StockAvailability';
 import { BorrowSlips, BorrowSlipDetail, BorrowRequestEditor } from './pages/chain/BorrowSlips';
 import { PulloutSlips, PulloutDetail, PulloutEditor } from './pages/chain/PulloutSlips';
@@ -1093,6 +1094,8 @@ function Routed() {
             </Guard>
           }
         />
+        {/* No Guard: the approver may hold no inventory right, and the API decides. */}
+        <Route path="/g-chain/inventory/adjustments/:id" element={<StockAdjustmentPage />} />
         <Route
           path="/g-chain/inventory/:itemId"
           element={

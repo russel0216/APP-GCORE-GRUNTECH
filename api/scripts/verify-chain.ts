@@ -364,6 +364,9 @@ async function cleanup() {
   await prisma.notification.deleteMany({ where: { type: 'reorder.raised', title: { contains: TAG } } });
   await prisma.job.deleteMany({ where: { name: { startsWith: TAG } } });
   await prisma.costing.deleteMany({ where: { title: { startsWith: TAG } } });
+  const taggedAdjustments = (await prisma.stockAdjustment.findMany({ where: { item: { name: { startsWith: TAG } } }, select: { id: true } })).map((a) => a.id);
+  await prisma.auditLog.deleteMany({ where: { entityId: { in: taggedAdjustments } } });
+  await prisma.approvalRequest.deleteMany({ where: { documentId: { in: taggedAdjustments } } });
   await prisma.item.deleteMany({ where: { name: { startsWith: TAG } } });
   await prisma.warehouse.deleteMany({ where: { name: { startsWith: TAG } } });
   await prisma.supplier.deleteMany({ where: { name: { startsWith: TAG } } });
@@ -380,6 +383,7 @@ async function cleanup() {
     await prisma.approvalRequest.deleteMany({ where: { requesterId: { in: ids } } });
     await prisma.notification.deleteMany({ where: { userId: { in: ids } } });
     await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
+    await prisma.stockAdjustment.deleteMany({ where: { requestedById: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
   }
   await prisma.role.deleteMany({ where: { key: { startsWith: 'zzchain_' } } });
@@ -7359,7 +7363,8 @@ async function stockCount(jobId: string) {
 }
 
 /**
- * A manual stock adjustment from the stock card (2026-12-05): the company's
+ * A manual stock adjustment from the stock card (2026-12-05), approved by the
+ * Finance Manager before the stock moves (2026-12-26): the company's
  * stock at one warehouse set to the shelf's figure, by one Stock adjustment
  * movement with the reason; up at the cost typed, down at the average; a
  * stale figure, no reason, below the loan, and anyone but the warehouse's
@@ -7383,7 +7388,38 @@ async function stockAdjust() {
   const bal = () => prisma.inventoryBalance.findFirst({ where: { itemId: item.id, warehouseId: warehouse.id } });
   const before = Number((await bal())?.quantity ?? 0);
 
+  // The seeded route, whatever the install made of its own.
+  const route = await prisma.approvalWorkflow.findFirst({ where: { documentType: 'stock_adjustment', isActive: true }, include: { steps: { include: { role: true } } } });
+  check('the seeded route is the Finance Manager alone', route?.steps.length === 1 && route.steps[0].role?.key === 'finance_manager', JSON.stringify(route?.steps.map((s) => s.role?.key)));
+  const finMgr = await makeUser('Verify Adjust FM', 'adjustfm@verifyc.local', ['finance_manager']);
+  const fmToken = signToken(finMgr.id, finMgr.email);
+  const pendingOf = (id: unknown) => prisma.approvalRequest.findFirstOrThrow({ where: { documentType: 'stock_adjustment', documentId: String(id), status: 'PENDING' } });
+  const decide = async (id: unknown, action: 'APPROVED' | 'REJECTED', comment?: string) => act({ requestId: (await pendingOf(id)).id, userId: finMgr.id, action, comment });
+
+  const refusedOne = await adjust({ quantity: before + 9, expected: before, reason: `${TAG} not agreed` });
+  const second = await adjust({ quantity: before + 5, expected: before, reason: `${TAG} asked twice` });
+  const opened = await api(fmToken, 'GET', `/stock-adjustments/${refusedOne.body.id}`);
+  await decide(refusedOne.body.id, 'REJECTED', 'count again');
+  const reopened = await api(fmToken, 'GET', `/stock-adjustments/${refusedOne.body.id}`);
+  const rejectedRow = await prisma.stockAdjustment.findUnique({ where: { id: String(refusedOne.body.id) } });
+  const cancelled = await adjust({ quantity: before + 9, expected: before, reason: `${TAG} typed wrong` });
+  const cancel = await api(token, 'POST', `/stock-adjustments/${cancelled.body.id}/cancel`, { reason: 'typed wrong' });
+  check(
+    'asked, it waits for the Finance Manager and nothing moves — one at a time per shelf; rejected or cancelled, the stock is as it was',
+    refusedOne.body.status === 'PENDING_APPROVAL' &&
+      second.status === 400 && /already waits/.test(String(second.body.error)) &&
+      opened.status === 200 &&
+      reopened.status === 200 &&
+      rejectedRow?.status === 'REJECTED' &&
+      cancel.status === 200 && cancel.body.status === 'CANCELLED' &&
+      (await prisma.approvalRequest.count({ where: { documentId: String(cancelled.body.id), status: 'PENDING' } })) === 0 &&
+      Number((await bal())?.quantity ?? 0) === before &&
+      (await prisma.inventoryTransaction.count({ where: { itemId: item.id } })) === 0,
+    JSON.stringify({ refusedOne, second: second.body, opened: opened.status, rejected: rejectedRow?.status, cancel: cancel.body }),
+  );
+
   const up = await adjust({ quantity: before + 3, expected: before, unitCost: 50, reason: `${TAG} found on the shelf` });
+  await decide(up.body.id, 'APPROVED');
   const afterUp = await bal();
   const moveUp = await prisma.inventoryTransaction.findFirst({ where: { itemId: item.id, sourceType: 'stock_adjustment' }, orderBy: { occurredAt: 'desc' } });
   check(
@@ -7399,6 +7435,7 @@ async function stockAdjust() {
   );
 
   const down = await adjust({ quantity: before + 1, expected: before + 3, reason: `${TAG} two damaged` });
+  await decide(down.body.id, 'APPROVED');
   const afterDown = await bal();
   const moveDown = await prisma.inventoryTransaction.findFirst({ where: { itemId: item.id, sourceType: 'stock_adjustment', quantity: { lt: 0 } } });
   check(
@@ -7427,6 +7464,34 @@ async function stockAdjust() {
     JSON.stringify({ stale: stale.body, noReason: noReason.status, belowLoan: belowLoan.body, byStore: byStore.status, canAdjust: card.body.canAdjust }),
   );
   await prisma.inventoryBalance.update({ where: { id: afterDown!.id }, data: { borrowedQty: D(0) } });
+
+  // Goods moved while it waited: the DIFFERENCE is what was approved.
+  const waited = await adjust({ quantity: before + 3, expected: before + 1, reason: `${TAG} two more found` });
+  await prisma.inventoryBalance.update({ where: { id: afterDown!.id }, data: { quantity: D(before + 11) } });
+  await decide(waited.body.id, 'APPROVED');
+  const afterWait = Number((await bal())?.quantity);
+  // One the shelf can no longer honour is closed, never half posted.
+  const gone = await adjust({ quantity: before + 1, expected: before + 13, reason: `${TAG} twelve gone` });
+  await prisma.inventoryBalance.update({ where: { id: afterDown!.id }, data: { quantity: D(before + 2) } });
+  await decide(gone.body.id, 'APPROVED');
+  const goneRow = await prisma.stockAdjustment.findUnique({ where: { id: String(gone.body.id) } });
+  check(
+    'approved after goods moved, the difference is applied; one the shelf can no longer honour is closed saying why, the stock untouched',
+    afterWait === before + 13 && goneRow?.status === 'REJECTED' && /holds only/.test(goneRow.closeNote ?? '') && Number((await bal())?.quantity) === before + 2,
+    JSON.stringify({ afterWait, gone: goneRow?.status, note: goneRow?.closeNote, now: (await bal())?.quantity }),
+  );
+
+  // The Finance Manager's own adjustment is signed at submit.
+  const warehouseLead = await prisma.role.findUniqueOrThrow({ where: { key: 'warehouse_supervisor' }, select: { id: true } });
+  await prisma.userRole.create({ data: { userId: finMgr.id, roleId: warehouseLead.id } });
+  const rights = await rolesLike('zzchain_', ['warehouse']);
+  await prisma.userRole.createMany({ data: rights.map((r) => ({ userId: finMgr.id, roleId: r.id })), skipDuplicates: true });
+  const own = await adjust({ quantity: before + 4, expected: before + 2, reason: `${TAG} counted by the Finance Manager` }, signToken(finMgr.id, finMgr.email));
+  check(
+    "the Finance Manager's own adjustment is signed as it is sent, and posts at once",
+    own.status === 200 && own.body.status === 'APPROVED' && Number((await bal())?.quantity) === before + 4,
+    JSON.stringify({ own, now: (await bal())?.quantity }),
+  );
 }
 
 /**

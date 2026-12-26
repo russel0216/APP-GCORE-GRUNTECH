@@ -31,7 +31,7 @@ import { rolesLike } from './lib/roles';
 import { ownRoutesBack, seededRoutes } from './lib/routes';
 import { env } from '../src/env';
 import { nextNumber } from '../src/shared/numbering';
-import { submitForApproval, act, approversForStep, ctxOf, heldSequences, pendingFor, reopenApproved, mayReopen, routePreview } from '../src/shared/approvals';
+import { submitForApproval, act, approversForStep, ctxOf, heldSequences, pickWorkflow, pendingFor, reopenApproved, mayReopen, routePreview } from '../src/shared/approvals';
 import { claimRouteOption } from '../src/shared/moneyRoutes';
 import { resolveUser } from '../src/permissions/resolve';
 import { postJobCost, availableBudget } from '../src/shared/inventory';
@@ -454,7 +454,9 @@ async function main() {
   // Checker check budget requests, reimbursements and cash advances; the
   // Accounting staff and the Accounting Manager check a liquidation.
   await makeUser('ZZ Cost Controller', 'costctl@verifyf.local', ['cost_controller']);
-  await makeUser('ZZ Finance Checker', 'fincheck@verifyf.local', ['finance_checker']);
+  const checker = await makeUser('ZZ Finance Checker', 'fincheck@verifyf.local', ['finance_checker']);
+  // The cash advance's second signature since 2026-12-26.
+  await makeUser('ZZ HR Manager', 'hrmgr@verifyf.local', ['hr_manager']);
   await makeUser('ZZ Accounting Clerk', 'acctclerk@verifyf.local', ['accounting_clerk']);
   await makeUser('ZZ Accounting Manager', 'acctmgr@verifyf.local', ['accounting']);
   // The supplier bill routes' first step (2026-10-15); the install's own holders are nobody's business.
@@ -1049,14 +1051,14 @@ async function main() {
     requesterId: engineer.id,
   });
 
-  // The supervisor signs first. The claim must NOT settle on that alone —
+  // The Finance Checker signs first (2026-12-26). The claim must NOT settle on that alone —
   // finance is the second step, and cost posts only when the whole thing has.
-  await act({ requestId: claimApproval.id, userId: pm.id, action: 'APPROVED' });
+  await act({ requestId: claimApproval.id, userId: checker.id, action: 'APPROVED' });
   const claimMidApproval = await prisma.approvalRequest.findUnique({ where: { id: claimApproval.id } });
   const claimMid = await prisma.expenseClaim.findUnique({ where: { id: claim.id } });
   const subMidClaim = await availableBudget(prisma, job.id, subcontract.id);
   check(
-    'the supervisor alone does not settle a claim — finance is still to come',
+    'the Finance Checker alone does not settle a claim — finance is still to come',
     claimMidApproval?.status === 'PENDING' && claimMidApproval.currentSequence > 1,
     `approval ${claimMidApproval?.status} at step ${claimMidApproval?.currentSequence}`,
   );
@@ -1233,11 +1235,11 @@ async function main() {
   const subBeforeL1 = await availableBudget(prisma, job.id, subcontract.id);
   const { claim: l1, request: l1Request } = await liquidate(a1Released, [3_500, 5_000]);
   check('a liquidation carries an EXP number — there is no LIQ series', /^GT-EXP-/.test(l1.number), l1.number);
-  await act({ requestId: l1Request.id, userId: pm.id, action: 'APPROVED' });
+  await act({ requestId: l1Request.id, userId: checker.id, action: 'APPROVED' });
   const l1Mid = await prisma.expenseClaim.findUnique({ where: { id: l1.id } });
   const subMidL1 = await availableBudget(prisma, job.id, subcontract.id);
   check(
-    'the supervisor alone leaves the liquidation pending',
+    'the first signature alone leaves the liquidation pending',
     l1Mid?.status === 'PENDING_APPROVAL',
     `status ${l1Mid?.status}`,
   );
@@ -2278,10 +2280,10 @@ async function main() {
     const raisedId = String(raised.body.id);
     const draftPage = await eng('GET', `/budget-requests/${raisedId}`);
     check(
-      'the draft names its route — the team leader, back support, the cost controller, the finance checker, the finance manager — before it is submitted',
+      'the draft names its route — the team leader, the cost controller, the finance checker, the finance manager — before it is submitted',
       draftPage.status === 200 &&
         draftPage.body.approvalRoute?.steps?.[0]?.approvers?.some((p: { id: string }) => p.id === pm.id) &&
-        draftPage.body.approvalRoute?.steps?.some((st: { name: string; approvers: { id: string }[] }) => st.name === 'Admin Back Support' && st.approvers.some((p) => p.id === backSup.id)) &&
+        draftPage.body.approvalRoute?.steps?.some((st: { name: string; approvers: { id: string }[] }) => st.name === 'Finance Checker' && st.approvers.some((p) => p.id === checker.id)) &&
         draftPage.body.approvalRoute?.steps?.some((st: { name: string; approvers: { id: string }[] }) => st.name === 'Finance Manager' && st.approvers.some((p) => p.id === finMgr.id)),
       String(JSON.stringify(draftPage.body.approvalRoute ?? draftPage.body)).slice(0, 200),
     );
@@ -2291,7 +2293,7 @@ async function main() {
     check(
       'and prints it: one "APPROVED BY" per step — never the step’s own name as a heading — "Pending" under each',
       brDraftPdf.status === 200 &&
-        brSteps.length === 6 &&
+        brSteps.length === 4 &&
         approvedByCount(brDraftText) === brSteps.length &&
         noStepHeading(brDraftText, brSteps) &&
         !flat(brDraftText).includes('RECEIVED BY') &&
@@ -2299,9 +2301,8 @@ async function main() {
         flat(brDraftText).includes(pm.name) &&
         flat(brDraftText).includes(finMgr.name) &&
         signedCount(brDraftText) === 1 &&
-        // Team Leader, the project's Technical Manager (2026-11-11), Back Support,
-        // the Cost Controller, the Finance Checker, the Finance Manager (2026-11-26).
-        pendingCount(brDraftText) === 6,
+        // Team Leader, Cost Controller, Finance Checker, Finance Manager (2026-12-26).
+        pendingCount(brDraftText) === 4,
       `${brDraftPdf.status} ${brSteps.join(' / ')} · ${approvedByCount(brDraftText)} APPROVED BY · ${signedCount(brDraftText)} signed, ${pendingCount(brDraftText)} pending`,
     );
     const bothKinds = await eng('POST', '/expense-claims', { purpose: `${TAG} both`, advanceId: a4.id, budgetRequestId: raisedId, lines: receipt1 });
@@ -2420,13 +2421,13 @@ async function main() {
       rbReq.subject.includes(materials.name) && rbReq.subject.includes('available') && rbReq.subject.includes(peso(matBefore.available)),
       rbReq.subject,
     );
-    const rbSeen = await manager('GET', `/expense-claims/${rbId}`);
+    const rbSeen = await as(checker)('GET', `/expense-claims/${rbId}`);
     check(
       'the approver opens it and sees the card — their own view leaves the claim itself out of Requested',
       rbSeen.status === 200 && rbSeen.body.budget?.line?.id === materials.id && money(rbSeen.body.budget.requested, matBefore.requested),
       `${rbSeen.status} requested ${rbSeen.body.budget?.requested}`,
     );
-    const rbPaper = await manager('GET', `/expense-claims/${rbId}/pdf?attachments=0`);
+    const rbPaper = await as(checker)('GET', `/expense-claims/${rbId}/pdf?attachments=0`);
     const rbPaperText = rbPaper.bytes ? flat(pdfText(rbPaper.bytes)) : '';
     check(
       'and the paper prints the position — Available before, This claim, Available after',
@@ -2808,8 +2809,10 @@ async function main() {
       link: string,
       reason?: string,
     ) => {
+      // A claim of ₱100,000 and below waits on the Finance Checker first; an advance on the Team Leader.
+      const first = documentType === 'expense' ? checker : pm;
       const open = await prisma.approvalRequest.findFirst({ where: { documentType, documentId, status: 'PENDING' } });
-      const queued = !!open && (await pendingFor(pm.id)).some((r) => r.id === open.id);
+      const queued = !!open && (await pendingFor(first.id)).some((r) => r.id === open.id);
       const res = await eng('POST', cancelPath, reason ? { reason } : undefined);
       const closed = open ? await prisma.approvalRequest.findUnique({ where: { id: open.id } }) : null;
       check(
@@ -2817,12 +2820,12 @@ async function main() {
         res.status === 200 && closed?.status === 'CANCELLED' && !!closed.closedAt,
         `${res.status}, request ${closed?.status ?? 'none was open'}`,
       );
-      check(`${what}: and takes it out of the supervisor's queue`, queued && !(await pendingFor(pm.id)).some((r) => r.id === open?.id));
+      check(`${what}: and takes it out of the supervisor's queue`, queued && !(await pendingFor(first.id)).some((r) => r.id === open?.id));
       const why = `cancelled by ${engineer.name}${reason ? `: ${reason}` : ''}`;
       const told = await prisma.notification.findMany({ where: { type: 'approval.withdrawn', link } });
       check(
         `${what}: the supervisor is told it was withdrawn, by whom and why`,
-        told.some((n) => n.userId === pm.id && n.body === `${open?.documentNumber} — ${why}`),
+        told.some((n) => n.userId === first.id && n.body === `${open?.documentNumber} — ${why}`),
         JSON.stringify(told.map((n) => n.body)),
       );
       check(`${what}: the engineer who cancelled it is not told what they just did`, !told.some((n) => n.userId === engineer.id));
@@ -2930,15 +2933,15 @@ async function main() {
       mPulled.status === 200 && mAfterPull?.status === 'DRAFT' && mClosed?.status === 'CANCELLED',
       `${mPulled.status} claim ${mAfterPull?.status}, request ${mClosed?.status ?? 'none was open'}`,
     );
-    check('and out of the approver’s queue', !!mRequest && !(await pendingFor(pm.id)).some((r) => r.id === mRequest.id));
+    check('and out of the approver’s queue', !!mRequest && !(await pendingFor(checker.id)).some((r) => r.id === mRequest.id));
     const mTold = await prisma.notification.findFirst({
-      where: { type: 'approval.withdrawn', userId: pm.id, link: `/g-fin/expenses/${mId}` },
+      where: { type: 'approval.withdrawn', userId: checker.id, link: `/g-fin/expenses/${mId}` },
     });
     check('the approver is told it was pulled back, and by whom', !!mTold?.body?.includes(`pulled back to draft by ${engineer.name}`), mTold?.body ?? 'nothing');
     if (mRequest) {
       await expectRejection(
         'a decision on the withdrawn request is refused by the engine',
-        () => act({ requestId: mRequest.id, userId: pm.id, action: 'APPROVED' }),
+        () => act({ requestId: mRequest.id, userId: checker.id, action: 'APPROVED' }),
         'no longer open',
       );
     }
@@ -3037,7 +3040,7 @@ async function main() {
         approvedByCount(pDraft.text) === claimSteps.length &&
         noStepHeading(pDraft.text, claimSteps) &&
         !flat(pDraft.text).includes('CHECKED BY') &&
-        pDraft.text.includes(pm.name) &&
+        flat(pDraft.text).includes(checker.name) &&
         signedCount(pDraft.text) === 1 &&
         pendingCount(pDraft.text) === claimSteps.length,
       `${pClaim.status} ${pDraft.status} ${claimSteps.join(' / ')} · ${approvedByCount(pDraft.text)} APPROVED BY · ${signedCount(pDraft.text)} signed, ${pendingCount(pDraft.text)} pending`,
@@ -3058,13 +3061,13 @@ async function main() {
         !pDraft.text.includes('DRAFT'),
       `${labelsSaid(labelRuns(pDraft.bytes, CLAIM_MONEY))} · ${pDraft.text.split('\n').filter((l) => /total|Claimed|Reimbursed|owed|AMOUNT|Draft/i.test(l)).join(' | ').slice(0, 300)}`,
     );
-    if (pRequest) await act({ requestId: pRequest.id, userId: pm.id, action: 'APPROVED' });
+    if (pRequest) await act({ requestId: pRequest.id, userId: checker.id, action: 'APPROVED' });
     const pSigned = await claimPaper();
     check(
       'submitted and signed at step 1, it prints the supervisor dated and the next step "Pending"',
       pSubmit.status === 200 &&
         !!pRequest &&
-        pSigned.text.includes(pm.name) &&
+        pSigned.text.includes(checker.name) &&
         signedCount(pSigned.text) === 2 &&
         pendingCount(pSigned.text) === claimSteps.length - 1 &&
         pSigned.text.includes('Pending approval'),
@@ -3083,7 +3086,7 @@ async function main() {
     // nobody owes.
     const pResubmit = await eng('POST', `/expense-claims/${pId}/submit`);
     const pRequest2 = await prisma.approvalRequest.findFirst({ where: { documentType: 'expense', documentId: pId, status: 'PENDING' } });
-    if (pRequest2) await act({ requestId: pRequest2.id, userId: pm.id, action: 'APPROVED' });
+    if (pRequest2) await act({ requestId: pRequest2.id, userId: checker.id, action: 'APPROVED' });
     const pCancel = await eng('POST', `/expense-claims/${pId}/cancel`);
     const pCancelled = await claimPaper();
     check(
@@ -3094,7 +3097,7 @@ async function main() {
         flat(pCancelled.text).includes('PREPARED BY') &&
         claimSteps.length > 0 &&
         approvedByCount(pCancelled.text) === 1 &&
-        pCancelled.text.includes(pm.name) &&
+        pCancelled.text.includes(checker.name) &&
         noStepHeading(pCancelled.text, claimSteps) &&
         signedCount(pCancelled.text) === 2 &&
         pendingCount(pCancelled.text) === 0 &&
@@ -4828,7 +4831,7 @@ async function main() {
     );
 
     // ══ Reimbursements per the owner's module 6 ══════════════════════════════
-    console.log('\nReimbursements — the five-signature route, the stage words, the cards and the report');
+    console.log('\nReimbursements — the two routes by amount, the stage words, the cards and the report');
     const rmb = await eng('POST', '/expense-claims', {
       purpose: `${TAG} client dinner`,
       lines: [{ spentOn: todayIso, description: 'Dinner', receiptNo: 'OR-1', amount: 345.5 }],
@@ -4839,12 +4842,50 @@ async function main() {
       include: { workflow: { include: { steps: { orderBy: { sequence: 'asc' } } } } },
     });
     check(
-      'a reimbursement goes Team Leader › Project budget agreed › Cost Controller › Finance Checker › Finance Manager — no CEO / President (2026-11-26)',
+      'a reimbursement of ₱100,000 and below goes Finance Checker › Finance Manager (2026-12-26)',
       rmbSubmit.status === 200 &&
         JSON.stringify(rmbReq?.workflow?.steps.map((st) => st.name)) ===
-          JSON.stringify(['Team Leader', 'Project budget agreed', 'Cost Controller', 'Finance Checker', 'Finance Manager']),
+          JSON.stringify(['Finance Checker', 'Finance Manager']),
       JSON.stringify(rmbReq?.workflow?.steps.map((st) => st.name)),
     );
+    // The bands of 2026-12-26, to the centavo.
+    const stepsAt = async (type: string, amount: number) => (await pickWorkflow(type, amount, { requesterId: engineer.id }))?.steps.map((st) => st.name).join(' › ');
+    const [rmbEdge, rmbOver, caUnder, caEdge, brAny] = [
+      await stepsAt('expense', 100_000),
+      await stepsAt('expense', 100_000.01),
+      await stepsAt('cash_advance', 49_999.99),
+      await stepsAt('cash_advance', 50_000),
+      await stepsAt('budget_request', 5_000_000),
+    ];
+    check(
+      'over ₱100,000 a reimbursement keeps the five signatures and adds the CEO / President; exactly ₱100,000 does not',
+      rmbEdge === 'Finance Checker › Finance Manager' &&
+        rmbOver === 'Team Leader › Project budget agreed › Cost Controller › Finance Checker › Finance Manager › CEO / President',
+      `${rmbEdge} | ${rmbOver}`,
+    );
+    check(
+      'a cash advance goes Team Leader › HR Manager › Finance Manager, and the CEO / President from ₱50,000; a budget request takes four signatures at any amount',
+      caUnder === 'Team Leader › HR Manager › Finance Manager' &&
+        caEdge === 'Team Leader › HR Manager › Finance Manager › CEO / President' &&
+        brAny === 'Team Leader › Cost Controller › Finance Checker › Finance Manager',
+      `${caUnder} | ${caEdge} | ${brAny}`,
+    );
+    // One signature per person on a supplier bill (2026-12-26): whoever holds
+    // both steps is asked once — and whoever entered the bill signs none.
+    const twoHats = await makeUser('ZZ Two Hats', 'twohats@verifyf.local', ['technical_manager', 'ceo']);
+    const billAsk = await submitForApproval({ documentType: 'supplier_bill', documentId: `${TAG}-two-hats`, subject: `${TAG} bill, two hats`, amount: 75_000, requesterId: finance.id });
+    const billDone = await act({ requestId: billAsk.id, userId: twoHats.id, action: 'APPROVED' });
+    const billSigned = await prisma.approvalAction.findMany({ where: { requestId: billAsk.id }, orderBy: { sequence: 'asc' } });
+    const ownBill = await prisma.approvalWorkflow.findUniqueOrThrow({ where: { id: billAsk.workflowId! }, include: { steps: true } });
+    const ownHeld = await heldSequences(ownBill, twoHats.id, prisma, { documentType: 'supplier_bill' });
+    check(
+      'a supplier bill of ₱50,000 and above is approved by one Approve from whoever holds both steps, and never signed by whoever entered it',
+      billDone.status === 'APPROVED' && billSigned.length === 2 && billSigned[1].coSignedWith === 1 && ownHeld.size === 0,
+      `${billDone.status} ${billSigned.length} ${ownHeld.size}`,
+    );
+    await prisma.auditLog.deleteMany({ where: { entityId: `${TAG}-two-hats` } });
+    await prisma.approvalRequest.delete({ where: { id: billAsk.id } });
+    await prisma.userRole.deleteMany({ where: { userId: twoHats.id } });
     // The money routes of 2026-11-26: a liquidation takes its own route, and
     // BOSS staff's money documents never land on the CEO.
     const liqRoute = await eng('GET', '/expense-claims/route?amount=500&liquidation=true');
@@ -4865,12 +4906,12 @@ async function main() {
     const bossBr = await routePreview('budget_request', 500, bossStaff.id, null, { documentType: 'budget_request' });
     check(
       'BOSS staff who report to the CEO: their Team Leader step goes to the Finance Manager, and no step of a reimbursement, liquidation, cash advance or budget request is the CEO’s',
-      bossRmb?.steps[0]?.approvers.some((a) => a.id === finMgr.id) === true && [bossRmb, bossLiq, bossCa, bossBr].every(noCeo),
+      bossBr?.steps[0]?.approvers.some((a) => a.id === finMgr.id) === true && bossCa?.steps[0]?.approvers.some((a) => a.id === finMgr.id) === true && [bossRmb, bossLiq, bossCa, bossBr].every(noCeo),
       JSON.stringify([bossRmb, bossLiq, bossCa, bossBr].map((r) => r?.steps.map((st) => `${st.name}=${st.approvers.map((a) => a.name).join('/')}`))),
     );
-    const ccOwn = await routePreview('expense', 500, costCtl.id, null, { documentType: 'expense' });
+    const ccOwn = await routePreview('budget_request', 500, costCtl.id, null, { documentType: 'budget_request' });
     check(
-      'the Cost Controller’s own claim: her step goes to the Finance Manager, never up to the CEO she reports to',
+      'the Cost Controller’s own budget request: her step goes to the Finance Manager, never up to the CEO she reports to',
       noCeo(ccOwn) && ccOwn!.steps.find((st) => st.name === 'Cost Controller')?.approvers.some((a) => a.id === finMgr.id) === true,
       JSON.stringify(ccOwn?.steps.map((st) => `${st.name}=${st.approvers.map((a) => a.name).join('/')}`)),
     );
@@ -4878,6 +4919,12 @@ async function main() {
     // Carter's request it should only route to Dina and Erwen").
     const ceoRmb = await routePreview('expense', 500, ceoUser.id, null, { documentType: 'expense', jobIds: [job.id] });
     const ceoBr = await routePreview('budget_request', 500, ceoUser.id, null, { documentType: 'budget_request', jobIds: [job.id] });
+    const ceoCa = await routePreview('cash_advance', 80_000, ceoUser.id, null, { documentType: 'cash_advance' });
+    check(
+      'the CEO / President’s own cash advance goes to the Finance Manager alone, at any amount',
+      JSON.stringify(ceoCa?.steps.map((st) => st.name)) === JSON.stringify(['Finance Manager']),
+      JSON.stringify(ceoCa?.steps.map((st) => st.name)),
+    );
     check(
       'the CEO / President’s own reimbursement and budget request go to the Finance Checker and the Finance Manager alone',
       [ceoRmb, ceoBr].every((r) => JSON.stringify(r?.steps.map((st) => st.name)) === JSON.stringify(['Finance Checker', 'Finance Manager'])) &&
@@ -4906,8 +4953,8 @@ async function main() {
       ordered.push((await stageOf()) ?? '?');
     }
     check(
-      'the register says where it stands in the owner’s words: TL Approval, then Cost Controller, Finance Checker, FM Approval, For Release',
-      stageFirst === 'TL Approval' && JSON.stringify(ordered) === JSON.stringify(['Cost Controller', 'Finance Checker', 'FM Approval', 'For Release']),
+      'the register says where it stands in the owner’s words: Finance Checker, then FM Approval, For Release',
+      stageFirst === 'Finance Checker' && JSON.stringify(ordered) === JSON.stringify(['FM Approval', 'For Release']),
       `${stageFirst} → ${JSON.stringify(ordered)}`,
     );
     await settle(rmbReq!.id);
@@ -4918,7 +4965,7 @@ async function main() {
       fin('GET', '/expense-claims?pageSize=1&forRelease=true'),
     ]);
     check(
-      'approved by all five it is For Release, and the cards equal the lists they open',
+      'approved by both it is For Release, and the cards equal the lists they open',
       rmbStage === 'For Release' &&
         rmbAll.body.summary?.pendingCount === rmbPending.body.total &&
         rmbAll.body.summary?.forReleaseCount === rmbRelease.body.total,
@@ -4952,9 +4999,9 @@ async function main() {
     });
     const loanOut = await prisma.cashAdvance.findUnique({ where: { id: String(loan.body.id) } });
     check(
-      'a new advance is money lent: four signatures (no CEO / President), released, then RELEASED with no liquidation deadline',
+      'a new advance is money lent: Team Leader, HR Manager, Finance Manager (no CEO / President under ₱50,000), released, then RELEASED with no liquidation deadline',
       loan.body.repayable === true &&
-        JSON.stringify(loanRoute) === JSON.stringify(['TEAM LEADER', 'COST CONTROLLER', 'FINANCE CHECKER', 'FINANCE MANAGER']) &&
+        JSON.stringify(loanRoute) === JSON.stringify(['TEAM LEADER', 'HR MANAGER', 'FINANCE MANAGER']) &&
         loanRelease.status === 201 &&
         loanOut?.status === 'RELEASED' &&
         loanOut.liquidationDueDate === null,
@@ -5226,7 +5273,7 @@ async function main() {
           jobId: job.id,
           costCategoryId: materials.id,
           lines: [
-            { spentOn: day, description: 'Anchor bolts', receiptNo: 'SOA-1', amount: 1_000 },
+            { spentOn: day, description: 'Anchor bolts', receiptNo: 'SOA-1', amount: 100_000 },
             { spentOn: day, description: 'Flight to site', receiptNo: 'SOA-2', amount: 2_000, jobId: job2.id, costCategoryId: materials.id },
           ],
         });
@@ -5287,8 +5334,8 @@ async function main() {
         const posted = await prisma.jobCostEntry.findMany({ where: { sourceType: 'expense_claim', sourceId: soaId, state: 'INCURRED' } });
         const on = (jobId: string) => posted.filter((p) => p.jobId === jobId).reduce((s, p) => s + Number(p.amount), 0);
         check(
-          'approved, each project is charged its own receipts — 1,000 on the first, 2,000 on the second',
-          money(on(job.id), 1_000) && money(on(job2.id), 2_000),
+          'approved, each project is charged its own receipts — 100,000 on the first, 2,000 on the second',
+          money(on(job.id), 100_000) && money(on(job2.id), 2_000),
           `${on(job.id)} ${on(job2.id)}`,
         );
 
@@ -5502,9 +5549,9 @@ async function main() {
         if (checking) {
           await prisma.user.update({ where: { id: finance.id }, data: { supervisorId: engineer.id } });
           const asMoney = await approversForStep(checking, finance.id, prisma, { documentType: 'expense' });
-          const asOther = await approversForStep(checking, finance.id, prisma, { documentType: 'supplier_bill' });
+          const asOther = await approversForStep(checking, finance.id, prisma, { documentType: 'costing' });
           const heldMoney = await heldSequences({ preparerSigns: true, steps: [checking] }, finance.id, prisma, { documentType: 'expense' });
-          const heldOther = await heldSequences({ preparerSigns: true, steps: [checking] }, finance.id, prisma, { documentType: 'supplier_bill' });
+          const heldOther = await heldSequences({ preparerSigns: true, steps: [checking] }, finance.id, prisma, { documentType: 'costing' });
           await prisma.user.update({ where: { id: finance.id }, data: { supervisorId: null } });
           check(
             'on a money document a step the requester holds is never signed by them at submit — it goes to the person they report to, and to them alone',

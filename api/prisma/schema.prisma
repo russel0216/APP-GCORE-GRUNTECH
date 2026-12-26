@@ -140,6 +140,7 @@ model User {
   pulloutsRequested PulloutSlip[]          @relation("PulloutRequester")
   borrowsInspected  BorrowSlip[]           @relation("BorrowInspector")
   stockMoves        InventoryTransaction[]
+  stockAdjustments  StockAdjustment[]
 
   facesEnrolled      FaceEnrollment[] @relation("FaceEnroller")
   attendanceRecorded Attendance[]     @relation("AttendanceRecorder")
@@ -1220,6 +1221,7 @@ model Item {
   quotationStock       QuotationStock[]
   pulloutItems         PulloutItem[]
   stockMoves           InventoryTransaction[]
+  stockAdjustments     StockAdjustment[]
   odooMoves            OdooStockMove[]
   installedAssets      InstalledAsset[]
   /// Technical documents filed against the model (2026-10-20) — every machine of it reads them.
@@ -1260,6 +1262,7 @@ model Warehouse {
   orderStock       SalesOrderStock[]
   quotationStock   QuotationStock[]
   stockMoves       InventoryTransaction[]
+  stockAdjustments StockAdjustment[]
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -3904,6 +3907,42 @@ enum StockMoveType {
 }
 
 /// The stock card: every movement, in order, with the balance after it.
+/// A manual stock adjustment, approved by the Finance Manager before the
+/// stock moves (2026-12-26). `change` is the difference found at the count.
+model StockAdjustment {
+  id            String                @id @default(cuid())
+  number        String                @unique
+  itemId        String
+  item          Item                  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  warehouseId   String
+  warehouse     Warehouse             @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  /// The book's figure when it was counted, the count, and count − book.
+  expectedQty   Decimal               @db.Decimal(18, 3)
+  countedQty    Decimal               @db.Decimal(18, 3)
+  change        Decimal               @db.Decimal(18, 3)
+  /// The cost typed for stock found; null takes the shelf's average.
+  unitCost      Decimal?              @db.Decimal(18, 4)
+  value         Decimal               @default(0) @db.Decimal(18, 2)
+  reason        String
+  status        StockAdjustmentStatus @default(PENDING_APPROVAL)
+  /// Why it was cancelled, or why an approved one could not be posted.
+  closeNote     String?
+  requestedById String
+  requestedBy   User                  @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+  appliedAt     DateTime?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@index([itemId, warehouseId, status])
+}
+
+enum StockAdjustmentStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
 model InventoryTransaction {
   id          String    @id @default(cuid())
   itemId      String

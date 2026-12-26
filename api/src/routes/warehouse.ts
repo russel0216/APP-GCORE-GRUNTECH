@@ -25,8 +25,7 @@ import { itemForTypedLine, matchTypedItem } from '../shared/typedItems';
 import { noRateMessage, orderInPesos, receiptUnitCost, restateReceiptLine, RESTATE_SELECT } from '../shared/receiptCost';
 import { notify } from '../shared/notifications';
 import { mayRaiseOutgoing, OUTGOING_RAISER_REFUSAL } from '../shared/outgoingRaisers';
-import { dropPlaceholder } from '../shared/catalogue';
-import { queueReorderCheck } from '../shared/reorder';
+import { requestAdjustment } from '../shared/stockAdjustments';
 import {
   contactOf,
   submitForApproval,
@@ -5168,22 +5167,11 @@ inventoryRoutes.patch(
 );
 
 /**
- * A manual stock adjustment from the stock card (2026-12-05, the owner's call:
- * "add a manual stock adjustment button on the stock card"). Sets the
- * COMPANY's stock of one item at one warehouse to the quantity counted on the
- * shelf, by ONE `ADJUSTMENT` movement (`sourceType` `stock_adjustment`) with
- * the reason on its note — the stock count import's rule for a single item.
- *
- * - Up: at the unit cost given (else the shelf's average, else the item's
- *   standard or last cost), the moving average worked out as a receipt's.
- * - Down: at the shelf's average, which does not move; never below what is
- *   out on loan.
- * - `expected` is the on-hand figure the card showed: a line that moved since
- *   is refused, so two people never adjust over each other.
- * - Who: Inventory › Edit All AND the warehouse's leads (`mayManageItems`),
- *   the same as applying a stock count.
- * A project's, sales order's or quotation's own stock on the shelf is not
- * touched — those leave by their own slips.
+ * A manual stock adjustment asked for on the stock card (2026-12-05), posted
+ * once the Finance Manager approves it (2026-12-26, shared/stockAdjustments.ts).
+ * Who asks: Inventory › Edit All AND the warehouse's leads (`mayManageItems`).
+ * `expected` is the on-hand figure the card showed: a line that moved since is
+ * refused. A project's, sales order's or quotation's own stock is not touched.
  */
 inventoryRoutes.post(
   '/:itemId/adjust',
@@ -5203,72 +5191,8 @@ inventoryRoutes.post(
         .strict(),
       req.body,
     );
-    const round3 = (n: number) => Math.round(n * 1000) / 1000;
-    const target = round3(body.quantity);
-    const [item, warehouse] = await Promise.all([
-      prisma.item.findUnique({ where: { id: req.params.itemId }, select: { id: true, code: true, name: true, unit: true, isActive: true, standardCost: true, lastCost: true } }),
-      prisma.warehouse.findUnique({ where: { id: body.warehouseId }, select: { id: true, name: true, isActive: true, isSite: true } }),
-    ]);
-    if (!item) throw notFound('Item not found');
-    if (!warehouse || !warehouse.isActive || warehouse.isSite) throw badRequest('Choose an active warehouse');
-
-    const result = await prisma.$transaction(async (tx) => {
-      const balance = await tx.inventoryBalance.findUnique({ where: { itemId_warehouseId: { itemId: item.id, warehouseId: warehouse.id } } });
-      const onHand = round3(num(balance?.quantity));
-      const borrowed = round3(num(balance?.borrowedQty));
-      if (Math.abs(onHand - round3(body.expected)) >= 0.0005) {
-        throw badRequest(`The stock of ${item.code} at ${warehouse.name} moved a moment ago (now ${onHand}) — reload the card and adjust again`);
-      }
-      const change = round3(target - onHand);
-      if (Math.abs(change) < 0.0005) throw badRequest(`${warehouse.name} already holds ${target} ${item.unit} — nothing to adjust`);
-      if (target < borrowed) throw badRequest(`${borrowed} ${item.unit} of it is out on loan — the stock on hand cannot go below that`);
-      const average = num(balance?.averageCost);
-      const fallback = average > 0 ? average : num(item.standardCost) || num(item.lastCost);
-      const unitCost = change > 0 ? (body.unitCost ?? fallback) : average;
-      const newAverage = change > 0 ? (onHand > 0 ? (onHand * average + change * unitCost) / target : unitCost) : average;
-      const avg4 = Math.round(newAverage * 10000) / 10000;
-      if (!balance) {
-        await dropPlaceholder(tx, item.id, warehouse.id);
-        await tx.inventoryBalance.create({ data: { itemId: item.id, warehouseId: warehouse.id, quantity: D(target), averageCost: D(avg4) } });
-      } else {
-        // Claimed on the figure read, so a movement in between rolls this back.
-        const claimed = await tx.inventoryBalance.updateMany({
-          where: { id: balance.id, quantity: balance.quantity },
-          data: { quantity: D(target), averageCost: D(avg4) },
-        });
-        if (claimed.count !== 1) throw badRequest('The stock moved a moment ago — reload the card and adjust again');
-      }
-      await tx.inventoryTransaction.create({
-        data: {
-          itemId: item.id,
-          warehouseId: warehouse.id,
-          type: 'ADJUSTMENT',
-          quantity: D(change),
-          unitCost: D(unitCost),
-          balanceAfter: D(target),
-          sourceType: 'stock_adjustment',
-          sourceNumber: 'Stock adjustment',
-          notes: `Adjusted ${onHand} → ${target}: ${body.reason}`.slice(0, 500),
-          createdById: me.id,
-        },
-      });
-      const signed = `${change > 0 ? '+' : '−'}${Math.abs(change)}`;
-      await audit(
-        {
-          entityType: 'item',
-          entityId: item.id,
-          action: 'UPDATED',
-          summary: `${item.code} stock at ${warehouse.name} adjusted ${onHand} → ${target} (${signed} ${item.unit}): ${body.reason}`.slice(0, 500),
-          before: { quantity: onHand },
-          after: { quantity: target, unitCost, warehouse: warehouse.name, reason: body.reason },
-        },
-        req,
-        tx,
-      );
-      return { onHand, change, unitCost, average: avg4 };
-    });
-    if (result.change < 0) queueReorderCheck(item.id, warehouse.id);
-    res.json({ ok: true, quantity: target, change: result.change, unitCost: result.unitCost, averageCost: result.average, value: cents(result.change * result.unitCost) });
+    const adj = await requestAdjustment(me, req.params.itemId, body);
+    res.json({ id: adj.id, number: adj.number, status: adj.status, change: num(adj.change), closeNote: adj.closeNote });
   }),
 );
 
@@ -5733,6 +5657,15 @@ inventoryRoutes.get(
         balanceAfter: num(m.balanceAfter),
       })),
       movementsTotal,
+      // The adjustments waiting for the Finance Manager, and the latest decided (2026-12-26).
+      adjustments: (
+        await prisma.stockAdjustment.findMany({
+          where: { itemId: item.id, ...(warehouseId ? { warehouseId } : {}) },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          select: { id: true, number: true, status: true, change: true, reason: true, createdAt: true, warehouse: { select: { name: true } }, requestedBy: { select: { name: true } } },
+        })
+      ).map((a) => ({ ...a, change: num(a.change) })),
       // Where the product moved in Odoo before G-CORE — history only, never stock.
       odooHistory: await odooHistory(item.id),
     });

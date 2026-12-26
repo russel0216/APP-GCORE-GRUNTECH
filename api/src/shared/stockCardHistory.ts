@@ -98,9 +98,10 @@ export async function withDocuments<T extends MoveLike>(moves: T[]): Promise<(T 
   const docs = await counterparties(moves);
   return moves.map((m) => {
     const doc = m.sourceId ? docs.get(`${m.sourceType}:${m.sourceId}`) : undefined;
+    const adjusted = m.sourceType === 'stock_adjustment' && m.sourceId ? `/g-chain/inventory/adjustments/${m.sourceId}` : null;
     const party = doc?.party ?? (m.sourceType === 'odoo_opening' ? 'Odoo — opening balance' : m.sourceType === 'stock_adjustment' ? 'Stock adjustment' : m.sourceType === 'stock_count' ? 'Stock count' : null);
     const incoming = num(m.quantity) > 0;
-    return { ...m, link: doc?.link ?? null, from: incoming ? party : m.warehouse.name, to: incoming ? m.warehouse.name : party };
+    return { ...m, link: doc?.link ?? adjusted, from: incoming ? party : m.warehouse.name, to: incoming ? m.warehouse.name : party };
   });
 }
 

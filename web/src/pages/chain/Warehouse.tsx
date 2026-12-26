@@ -25,6 +25,7 @@ import { Attachments } from '../../components/Attachments';
 import { NumberInput } from '../../components/NumberInput';
 import { PhotoCard } from '../../components/PhotoCard';
 import { SearchSelect } from '../../components/SearchSelect';
+import { StockAdjustmentsCard, type AdjustmentRow } from './StockAdjustment';
 import { OdooHistoryCard, StockMovements, type OdooHistory, type StockMovement } from './StockCardHistory';
 
 // ════════════════════════════════════════════════════════════════════
@@ -1572,6 +1573,7 @@ export function StockCard() {
         ))}
       </div>
 
+      {!jobId && !salesOrderId && <StockAdjustmentsCard rows={(data.adjustments as AdjustmentRow[] | undefined) ?? []} unit={item.unit} />}
       <StockMovements movements={movements} total={data.movementsTotal as number | undefined} showingAll={allMoves} onShowAll={() => setAllMoves(true)} />
       {!jobId && !salesOrderId && <OdooHistoryCard history={data.odooHistory as OdooHistory | null | undefined} unit={item.unit} />}
     </div>
@@ -1580,8 +1582,8 @@ export function StockCard() {
 
 /**
  * Adjust stock (2026-12-05, the owner's call): set the company's stock of the
- * item at one warehouse to what is on the shelf, with the reason. Posts one
- * Stock adjustment movement (`POST /inventory/:itemId/adjust`). A rise takes
+ * item at one warehouse to what is on the shelf, with the reason. The Finance
+ * Manager approves it before it is posted (`POST /inventory/:itemId/adjust`). A rise takes
  * the unit cost typed (blank: the shelf's average, else the item's standard
  * cost); a fall goes out at the average.
  */
@@ -1640,14 +1642,21 @@ function AdjustStockPanel({
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<{ change: number }>(`/inventory/${itemId}/adjust`, {
+      const r = await api.post<{ number: string; status: string; change: number; closeNote: string | null }>(`/inventory/${itemId}/adjust`, {
         warehouseId: warehouse,
         quantity: counted,
         expected: onHand,
         unitCost: change != null && change > 0 && unitCost.trim() !== '' ? Number(unitCost) : null,
         reason: reason.trim(),
       });
-      await onSaved(`Stock adjusted ${r.change > 0 ? '+' : '−'}${Math.abs(r.change)} ${unit}`);
+      const moved = `${r.change > 0 ? '+' : '−'}${Math.abs(r.change)} ${unit}`;
+      await onSaved(
+        r.status === 'APPROVED'
+          ? `Stock adjusted ${moved}`
+          : r.status === 'PENDING_APPROVAL'
+            ? `${r.number} sent for approval (${moved}). The stock moves once it is approved.`
+            : `${r.number} was not posted${r.closeNote ? `: ${r.closeNote}` : ''}`,
+      );
     } catch (err) {
       setError(err);
     } finally {
@@ -1661,8 +1670,8 @@ function AdjustStockPanel({
         <h3 className="card-title">Adjust stock</h3>
       </div>
       <p className="faint">
-        Sets the company’s stock at one warehouse to what is on the shelf. It is posted as a Stock adjustment on the stock card and in Stock
-        Movements, with your reason.
+        Sets the company’s stock at one warehouse to what is on the shelf. It goes to the Finance Manager first; once approved, the difference
+        is posted on the stock card and in Stock Movements, with your reason.
       </p>
       <ErrorBox error={error} />
       <div className="grid grid-2">
@@ -1709,7 +1718,7 @@ function AdjustStockPanel({
           Cancel
         </button>
         <button type="button" className="btn btn-sm btn-primary" onClick={() => void save()} disabled={busy}>
-          {busy ? 'Saving…' : 'Save adjustment'}
+          {busy ? 'Sending…' : 'Submit for approval'}
         </button>
       </div>
     </div>
