@@ -326,7 +326,7 @@ const CHOICES: { kind: PickKind | 'OTHER'; title: string; text: string }[] = [
   {
     kind: 'PURCHASE_REQUEST',
     title: 'Company stock for a project',
-    text: 'The project takes items the company already has on its shelf, against its approved purchase request, instead of buying them. The project is charged.',
+    text: 'The project takes items the company already has on its shelf, instead of buying them. Choose the project, or its approved purchase request. The project is charged.',
   },
   {
     kind: 'SALES_ORDER',
@@ -356,18 +356,26 @@ function PulloutSteps({ at }: { at: 1 | 2 }) {
 }
 
 /** Asks what a new slip is for — then which project, request or order. */
-function PickSource({ onPick, onNone, start }: { onPick: (kind: PickKind, id: string) => void; onNone: () => void; start?: PickKind }) {
+function PickSource({ onPick, onNone, start }: { onPick: (kind: PickKind | 'PROJECT', id: string) => void; onNone: () => void; start?: PickKind }) {
   const [kind, setKind] = useState<PickKind>(start ?? 'PROJECT_STOCK');
   const [term, setTerm] = useState('');
-  const [rows, setRows] = useState<{ id: string; number: string; label: string; held?: string; date: string }[] | null>(null);
+  type Row = { id: string; number: string; label: string; held?: string; requests?: string[]; date: string };
+  const [rows, setRows] = useState<Row[] | null>(null);
+  // Company stock for a project: the running projects too, for one with no purchase request (2026-12-26).
+  const [projects, setProjects] = useState<Row[]>([]);
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
     let live = true;
     setRows(null);
     const t = window.setTimeout(() => {
-      api
-        .get<typeof rows>(`/pullout-slips/sources${qs({ kind, q: term.trim() || undefined })}`)
-        .then((r) => live && setRows(r))
+      const read = (k: string) => api.get<Row[]>(`/pullout-slips/sources${qs({ kind: k, q: term.trim() || undefined })}`);
+      Promise.all([read(kind), kind === 'PURCHASE_REQUEST' ? read('PROJECT') : Promise.resolve<Row[]>([])])
+        .then(([r, p]) => {
+          if (!live) return;
+          setError(null);
+          setProjects(p);
+          setRows(r);
+        })
         .catch((err) => live && setError(err));
     }, 200);
     return () => {
@@ -376,6 +384,32 @@ function PickSource({ onPick, onNone, start }: { onPick: (kind: PickKind, id: st
     };
   }, [kind, term]);
   const choice = CHOICES.find((c) => c.kind === kind)!;
+  const table = (list: Row[], as: PickKind | 'PROJECT', label?: string) => (
+    <div className="table-wrap">
+      <table className="data" aria-label={label}>
+        <tbody>
+          {list.map((r) => (
+            <tr key={r.id}>
+              <td className="mono">{r.number}</td>
+              <td>
+                <div>{r.label}</div>
+                {r.held && <div className="faint">{r.held}</div>}
+                {!!r.requests?.length && (
+                  <div className="faint">Approved request {r.requests.join(', ')} — choose the request below instead if it asks for these items</div>
+                )}
+              </td>
+              <td>{formatDate(r.date)}</td>
+              <td className="right">
+                <button type="button" className="btn btn-sm btn-primary" aria-label={`Choose ${r.number}`} onClick={() => onPick(as, r.id)}>
+                  Choose
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
   return (
     <>
       <section className="card" aria-labelledby="po-pick">
@@ -399,22 +433,22 @@ function PickSource({ onPick, onNone, start }: { onPick: (kind: PickKind, id: st
       </section>
       <section className="card" aria-labelledby="po-which">
         <h2 id="po-which" className="card-title">
-          {kind === 'PROJECT_STOCK' ? 'Which project?' : kind === 'PURCHASE_REQUEST' ? 'Which purchase request?' : 'Which sales order?'}
+          {kind === 'PROJECT_STOCK' ? 'Which project?' : kind === 'PURCHASE_REQUEST' ? 'Which project or purchase request?' : 'Which sales order?'}
         </h2>
         <p className="faint">{choice.title}: {choice.text}</p>
         <div className="qe-rows">
-          <Field label="Find">
+          <Field label="Find" hint="The newest 30 are listed — type to find any other">
             <input
               value={term}
               onChange={(e) => setTerm(e.target.value)}
-              placeholder={kind === 'SALES_ORDER' ? 'Order number, customer or PO no.' : kind === 'PROJECT_STOCK' ? 'Project number or name' : 'Request number, project or purpose'}
+              placeholder={kind === 'SALES_ORDER' ? 'Order number, customer or PO no.' : kind === 'PROJECT_STOCK' ? 'Project number or name' : 'Project number or name, request number or purpose'}
             />
           </Field>
         </div>
         <ErrorBox error={error} />
         {rows === null ? (
           <Loading />
-        ) : rows.length === 0 ? (
+        ) : rows.length === 0 && projects.length === 0 ? (
           <Empty
             title={kind === 'PROJECT_STOCK' ? 'No project has goods waiting to be pulled out' : 'Nothing to pull out against'}
             hint={
@@ -422,31 +456,20 @@ function PickSource({ onPick, onNone, start }: { onPick: (kind: PickKind, id: st
                 ? 'Only an issued sales order is pulled out against.'
                 : kind === 'PROJECT_STOCK'
                   ? 'A project’s goods appear here once their Incoming report is approved — received into a warehouse, or delivered to site.'
-                  : 'Only an approved project request not yet wholly ordered.'
+                  : 'Only a running project, or an approved project request not yet wholly ordered.'
             }
           />
         ) : (
-          <div className="table-wrap">
-            <table className="data">
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id}>
-                    <td className="mono">{r.number}</td>
-                    <td>
-                      <div>{r.label}</div>
-                      {r.held && <div className="faint">{r.held}</div>}
-                    </td>
-                    <td>{formatDate(r.date)}</td>
-                    <td className="right">
-                      <button type="button" className="btn btn-sm btn-primary" onClick={() => onPick(kind, r.id)}>
-                        Choose
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            {projects.length > 0 && (
+              <>
+                <h3 className="svc-subhead">Projects</h3>
+                {table(projects, 'PROJECT', 'Projects')}
+              </>
+            )}
+            {projects.length > 0 && rows.length > 0 && <h3 className="svc-subhead">Approved purchase requests</h3>}
+            {rows.length > 0 && table(rows, kind)}
+          </>
         )}
       </section>
     </>
@@ -475,6 +498,8 @@ export function PulloutEditor() {
   const noneParam = params.get('kind') === 'other';
   // A warehouse stock request to fill a "Something else" slip from (2026-11-24).
   const fromRequestParam = noneParam ? params.get('fromRequest') : null;
+  // Company stock charged to a project with no request behind it (2026-12-26): `?kind=other&chargeTo=<jobId>`.
+  const chargeToParam = noneParam ? params.get('chargeTo') : null;
   // A project's own stock (2026-10-18): `?project=<jobId>`.
   const projectParam = params.get('project');
   const [existing, setExisting] = useState<Record<string, unknown> | null>(null);
@@ -501,10 +526,10 @@ export function PulloutEditor() {
   useBackLink(editing ? `/g-chain/pullout-slips/${id}` : '/g-chain/pullout-slips', editing ? (existing ? String(existing.number) : 'the slip') : 'Pull-out Slips');
   useUnsavedChanges(dirty && !busy);
 
-  const sourceQuery = (soId: string | null, prId: string | null, none: boolean, warehouseId?: string, jobId?: string | null) =>
+  const sourceQuery = (soId: string | null, prId: string | null, none: boolean, warehouseId?: string, jobId?: string | null, chargeTo?: string | null) =>
     `/pullout-slips/source${qs({
       kind: jobId ? 'PROJECT_STOCK' : none ? 'OTHER' : undefined,
-      jobId: jobId ?? undefined,
+      jobId: jobId ?? (none ? chargeTo || undefined : undefined),
       salesOrderId: soId ?? undefined,
       requestId: prId ?? undefined,
       slipId: editing ? id : undefined,
@@ -521,6 +546,7 @@ export function PulloutEditor() {
         let prId = requestParam;
         let none = noneParam;
         let jobId = projectParam;
+        let chargeTo = chargeToParam;
         let warehouseId = '';
         type FromRequest = { number: string; purpose: string | null; warehouseId: string | null; requestedById: string; lines: { itemId: string; quantity: number }[] };
         const fromReq = !editing && fromRequestParam ? await api.get<FromRequest>(`/pullout-slips/from-request/${fromRequestParam}`) : null;
@@ -531,13 +557,14 @@ export function PulloutEditor() {
           prId = (slip.requestId as string | null) ?? null;
           none = slip.kind === 'OTHER';
           jobId = slip.kind === 'PROJECT_STOCK' ? ((slip.job as { id: string } | null)?.id ?? null) : null;
+          chargeTo = none ? ((slip.job as { id: string } | null)?.id ?? null) : null;
           warehouseId = (slip.warehouse as { id: string }).id;
         }
         if (!soId && !prId && !none && !jobId) return;
-        const loaded = await api.get<SourceData>(sourceQuery(soId, prId, none, undefined, jobId));
+        const loaded = await api.get<SourceData>(sourceQuery(soId, prId, none, undefined, jobId, chargeTo));
         if (!live) return;
         warehouseId = warehouseId || (loaded.warehouses.length === 1 ? loaded.warehouses[0].id : '');
-        const withStock = warehouseId ? await api.get<SourceData>(sourceQuery(soId, prId, none, warehouseId, jobId)) : loaded;
+        const withStock = warehouseId ? await api.get<SourceData>(sourceQuery(soId, prId, none, warehouseId, jobId, chargeTo)) : loaded;
         if (!live) return;
         setData(withStock);
         const src = withStock.source;
@@ -609,10 +636,11 @@ export function PulloutEditor() {
           setForm({
             ...BLANK,
             warehouseId,
-            purpose: src.kind === 'SALES_ORDER' ? 'SALES_ORDER' : src.kind === 'PURCHASE_REQUEST' || src.kind === 'PROJECT_STOCK' ? 'PROJECT_USE' : '',
+            purpose: src.kind === 'SALES_ORDER' ? 'SALES_ORDER' : src.kind === 'PURCHASE_REQUEST' || src.kind === 'PROJECT_STOCK' || src.job ? 'PROJECT_USE' : '',
             requestedById: src.owner?.id ?? me?.user.id ?? '',
             poReference: src.poReference ?? '',
             drReference: src.drReference ?? '',
+            ...(src.kind === 'OTHER' && src.job ? { jobId: src.job.id, reason: 'Company stock for the project — no purchase request' } : {}),
             ...(fromReq
               ? {
                   requestedById: fromReq.requestedById || me?.user.id || '',
@@ -634,7 +662,7 @@ export function PulloutEditor() {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, id, salesOrderParam, requestParam, noneParam, projectParam, fromRequestParam]);
+  }, [editing, id, salesOrderParam, requestParam, noneParam, projectParam, fromRequestParam, chargeToParam]);
 
   // A warehouse chosen: what it holds now.
   async function chooseWarehouse(warehouseId: string) {
@@ -644,7 +672,7 @@ export function PulloutEditor() {
     try {
       setData(
         await api.get<SourceData>(
-          sourceQuery(data.source.salesOrderId, data.source.requestId, data.source.kind === 'OTHER', warehouseId, data.source.kind === 'PROJECT_STOCK' ? data.source.job?.id : null),
+          sourceQuery(data.source.salesOrderId, data.source.requestId, data.source.kind === 'OTHER', warehouseId, data.source.kind === 'PROJECT_STOCK' ? data.source.job?.id : null, form.jobId),
         ),
       );
     } catch (err) {
@@ -672,7 +700,7 @@ export function PulloutEditor() {
         </section>
         <PickSource
           start={params.get('kind') === 'project' ? 'PROJECT_STOCK' : undefined}
-          onPick={(kind, sid) => setParams(kind === 'SALES_ORDER' ? { salesOrder: sid } : kind === 'PROJECT_STOCK' ? { project: sid } : { request: sid })}
+          onPick={(kind, sid) => setParams(kind === 'SALES_ORDER' ? { salesOrder: sid } : kind === 'PROJECT_STOCK' ? { project: sid } : kind === 'PROJECT' ? { kind: 'other', chargeTo: sid } : { request: sid })}
           onNone={() => setParams({ kind: 'other' })}
         />
       </div>
@@ -885,7 +913,12 @@ export function PulloutEditor() {
               {editing && existing ? `Modify pull-out slip ${String(existing.number)}` : 'New pull-out slip'}
             </h1>
             <p className="muted qe-lead">
-              {none ? (
+              {none && source.job && form.jobId === source.job.id ? (
+                <>
+                  Company stock for <Link to={`/g-ops/projects/${source.job.id}`}>{source.job.number} — {source.job.name}</Link>, charged to it at the
+                  warehouse's average cost, on the budget line you choose for each item.
+                </>
+              ) : none ? (
                 'Something else — a supplier return, testing, a repair. Say why below; no project is charged unless you name one.'
               ) : own ? (
                 <>
@@ -927,7 +960,7 @@ export function PulloutEditor() {
             </ul>
           </div>
         )}
-        {source.kind === 'PURCHASE_REQUEST' && data.projectHolds && source.job && (
+        {(source.kind === 'PURCHASE_REQUEST' || (none && form.jobId === source.job?.id)) && data.projectHolds && source.job && (
           <div className="alert info">
             {source.job.number} already has goods bought for it — {data.projectHolds.items} item{data.projectHolds.items === 1 ? '' : 's'} (
             {data.projectHolds.places.join(', ')}). This slip takes from the <strong>company's</strong> shelf. To release the goods bought for the

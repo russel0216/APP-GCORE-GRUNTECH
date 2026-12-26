@@ -6637,6 +6637,21 @@ async function main() {
       kind: 'OTHER', warehouseId: warehouse.id, purpose: 'PROJECT_USE', jobId: job.id, reason: `${TAG} received on a stock order`, lines: [{ itemId: item.id, quantity: 2 }],
     });
     const toProjectId = String(toProject.body.id);
+    // The form lists the project itself, found by its whole pasted label; a finished one is left off (2026-12-26).
+    const jobRow = await prisma.job.findUniqueOrThrow({ where: { id: job.id }, select: { number: true, name: true, status: true } });
+    const listed = () => api(keeperTokenDoor, 'GET', `/pullout-slips/sources?kind=PROJECT&q=${encodeURIComponent(`${jobRow.number} — ${jobRow.name}`)}`);
+    const hasJob = (r: Awaited<ReturnType<typeof api>>) => (r.body as unknown as { id: string }[]).some((x) => x.id === job.id);
+    const whileRunning = await listed();
+    await prisma.job.update({ where: { id: job.id }, data: { status: 'COMPLETED' } });
+    const whenDone = await listed();
+    await prisma.job.update({ where: { id: job.id }, data: { status: jobRow.status } });
+    const chargedSource = await api(keeperTokenDoor, 'GET', `/pullout-slips/source?kind=OTHER&jobId=${job.id}&warehouseId=${warehouse.id}`);
+    const chargedJob = (chargedSource.body.source as { kind: string; job: { id: string } | null } | undefined);
+    check(
+      'company stock for a project lists running projects with no request needed, by the whole pasted label, never a finished one, and the form opens on the project',
+      whileRunning.status === 200 && hasJob(whileRunning) && whenDone.status === 200 && !hasJob(whenDone) && chargedJob?.kind === 'OTHER' && chargedJob.job?.id === job.id,
+      `${whileRunning.status} ${hasJob(whileRunning)}; done ${hasJob(whenDone)}; source ${chargedSource.status} ${JSON.stringify(chargedJob).slice(0, 120)}`,
+    );
     const doorPosition = await position();
     const shelfBeforePull = await onHand();
     await prisma.pulloutSlip.update({ where: { id: toProjectId }, data: { status: 'PENDING_APPROVAL' } });

@@ -11127,3 +11127,22 @@ their own dates, so most stand outside the 50.
   read" on a failure; Enter takes the first match; the chosen record stays shown
   once the list is back to the newest.
 - A picker fed by a capped endpoint uses `remote`, never a second search box.
+
+## Company stock for a project with no purchase request (2026-12-26)
+
+Help ticket GT-HT-2026-0076 (Ivan: GT-PRJ-2026-0044 "not shown" on the pull-out
+form): "Company stock for a project" listed approved purchase REQUESTS alone;
+the way for a project with none was hidden under "Something else".
+
+- That choice lists the running projects first (`GET
+  /pullout-slips/sources?kind=PROJECT`, never a cancelled, completed or turned
+  over one), then the approved requests. A project with an approved request says
+  so: against the request, what it holds of the budget is freed too.
+- A project picked opens the ordinary OTHER slip (`?kind=other&chargeTo=<jobId>`)
+  with the project, "Project / site use" and the reason filled in. Approval,
+  charging and the save's checks are the OTHER slip's, unchanged. `GET
+  /pullout-slips/source?kind=OTHER&jobId=` names the project, so somebody with no
+  project right sees it on the form and on Modify.
+- The search reads every WORD typed, in the number or the name, so a pasted
+  "GT-PRJ-… — name" finds its project.
+- verify-chain pins it (516).

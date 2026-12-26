@@ -173,6 +173,14 @@ const NO_SOURCE: Source = {
   lines: [],
 };
 
+/** A slip with no source document whose company stock is charged to a project (2026-10-22). */
+const chargedTo = (job: { id: string; number: string; name: string }): Source => ({
+  ...NO_SOURCE,
+  jobId: job.id,
+  job: { id: job.id, number: job.number, name: job.name },
+  label: `No source document — charged to ${job.number}`,
+});
+
 /**
  * What each source line already gave: the quantities on other slips that are
  * waiting for approval or went out (a draft holds nothing — it is checked
@@ -461,7 +469,7 @@ async function checkSheet(body: z.infer<typeof sheetSchema>, exceptSlipId?: stri
     const job = await prisma.job.findUnique({ where: { id: body.jobId }, select: { id: true, number: true, name: true, status: true } });
     if (!job) throw badRequest('That project does not exist');
     if (job.status === 'CANCELLED') throw badRequest(`${job.number} was cancelled`);
-    source = { ...NO_SOURCE, jobId: job.id, job: { id: job.id, number: job.number, name: job.name }, label: `No source document — charged to ${job.number}` };
+    source = chargedTo(job);
   }
   const free = body.kind === 'OTHER' || body.kind === 'PROJECT_STOCK';
   // Expected back is a day on or after the slip's own (2026-11-24: a year
@@ -855,12 +863,36 @@ pulloutRoutes.get(
   handler(async (req, res) => {
     const kind = req.query.kind === 'PURCHASE_REQUEST' ? 'PURCHASE_REQUEST' : req.query.kind === 'PROJECT_STOCK' ? 'PROJECT_STOCK' : 'SALES_ORDER';
     const term = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    // Every word typed, in the number or the name — a pasted "GT-PRJ-… — name" finds its project (2026-12-26).
+    const words = term.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).slice(0, 12);
+    const projectWords: Prisma.JobWhereInput[] = words.map((w) => ({
+      OR: [{ number: { contains: w, mode: 'insensitive' } }, { name: { contains: w, mode: 'insensitive' } }],
+    }));
+    if (req.query.kind === 'PROJECT') {
+      // Running projects that may take company stock with no request behind
+      // them; one with an approved request says so, since a pull-out against
+      // the request also frees what it holds of the budget (2026-12-26).
+      const rows = await prisma.job.findMany({
+        where: { status: { notIn: ['CANCELLED', 'COMPLETED', 'TURNED_OVER'] }, AND: projectWords },
+        select: {
+          id: true,
+          number: true,
+          name: true,
+          createdAt: true,
+          purchaseRequests: { where: { kind: 'DIRECT_TO_JOB', status: { in: [...PULLABLE_PR] } }, select: { number: true }, orderBy: { createdAt: 'desc' } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      });
+      res.json(rows.map((r) => ({ id: r.id, number: r.number, label: r.name, requests: r.purchaseRequests.map((p) => p.number), date: r.createdAt })));
+      return;
+    }
     if (kind === 'PROJECT_STOCK') {
       // Projects holding goods of their own in a warehouse.
       const rows = await prisma.job.findMany({
         where: {
           projectStock: { some: { quantity: { gt: 0 } } },
-          ...(term ? { OR: [{ number: { contains: term, mode: 'insensitive' } }, { name: { contains: term, mode: 'insensitive' } }] } : {}),
+          AND: projectWords,
         },
         select: {
           id: true,
@@ -908,7 +940,14 @@ pulloutRoutes.get(
         kind: 'DIRECT_TO_JOB',
         status: { in: [...PULLABLE_PR] },
         jobId: { not: null },
-        ...(term ? { OR: [{ number: { contains: term, mode: 'insensitive' } }, { job: { number: { contains: term, mode: 'insensitive' } } }, { purpose: { contains: term, mode: 'insensitive' } }] } : {}),
+        AND: words.map((w) => ({
+          OR: [
+            { number: { contains: w, mode: 'insensitive' as const } },
+            { job: { number: { contains: w, mode: 'insensitive' as const } } },
+            { job: { name: { contains: w, mode: 'insensitive' as const } } },
+            { purpose: { contains: w, mode: 'insensitive' as const } },
+          ],
+        })),
       },
       select: { id: true, number: true, purpose: true, createdAt: true, job: { select: { number: true } } },
       orderBy: { createdAt: 'desc' },
@@ -937,8 +976,12 @@ pulloutRoutes.get(
     const ownStock = req.query.kind === 'PROJECT_STOCK';
     if (ownStock && !jobId) throw badRequest('Name the project');
     if (!none && !ownStock && !salesOrderId && !requestId) throw badRequest('Name the sales order or the request');
+    // The project a slip with no source document charges, read for the form; the save is what checks it.
+    const charged = none && jobId ? await prisma.job.findUnique({ where: { id: jobId }, select: { id: true, number: true, name: true } }) : null;
     const source = none
-      ? NO_SOURCE
+      ? charged
+        ? chargedTo(charged)
+        : NO_SOURCE
       : ownStock
         ? await loadSource('PROJECT_STOCK', jobId)
         : await loadSource(salesOrderId ? 'SALES_ORDER' : 'PURCHASE_REQUEST', salesOrderId || requestId, exceptSlipId);
@@ -999,7 +1042,7 @@ pulloutRoutes.get(
     // A project request pulls from the COMPANY's shelf. Goods already bought
     // for the project sit apart, as its own stock — said, so the person is
     // pointed at "Goods bought for a project" rather than an empty shelf (2026-11-06).
-    const held = source.kind === 'PURCHASE_REQUEST' && source.jobId
+    const held = (source.kind === 'PURCHASE_REQUEST' || source.kind === 'OTHER') && source.jobId
       ? await prisma.projectStock.findMany({
           where: { jobId: source.jobId, quantity: { gt: 0 } },
           select: { itemId: true, warehouse: { select: { name: true } } },
