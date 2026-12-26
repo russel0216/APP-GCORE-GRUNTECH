@@ -11146,3 +11146,12 @@ the way for a project with none was hidden under "Something else".
 - The search reads every WORD typed, in the number or the name, so a pasted
   "GT-PRJ-… — name" finds its project.
 - verify-chain pins it (516).
+
+## Carter may decide whatever waits on Ayessa (2026-12-26)
+
+The owner's call on GT-PS-2026-0073, Dina-for-Jeric's twin: Ayessa Jane Yaya
+(Cost Controller) is on `approvals.alwaysStandIn`, so her "Reports to" decides
+any step she could, on every route, recorded "standing in for". One list,
+`ALWAYS_STAND_IN_PEOPLE` in `shared/alwaysStandIn.ts`, each person added once by
+the seed under their own mark. Rule 3 still stands: nobody stands in on a
+document they raised themselves.

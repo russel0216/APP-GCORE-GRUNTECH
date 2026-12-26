@@ -12,7 +12,14 @@ import { audit } from './audit';
  * decision is recorded in their own name, "standing in for" the approver.
  */
 export const ALWAYS_STAND_IN_KEY = 'approvals.alwaysStandIn';
-export const ALWAYS_STAND_IN_MARK = 'seed.alwaysStandInJeric20261201';
+
+/** Who is on the list, each put there once by the seed under their own mark. */
+export const ALWAYS_STAND_IN_PEOPLE = [
+  // Warehouse Officer: Dina Gasiong decides (2026-12-01).
+  { mark: 'seed.alwaysStandInJeric20261201', email: 'jericgasiong@gruntechnology.com', name: 'Jeric Gasiong' },
+  // Cost Controller: Carter Gasiong decides (2026-12-26, GT-PS-2026-0073).
+  { mark: 'seed.alwaysStandInAyessa20261226', email: 'ayessayaya@gruntechnology.com', name: 'Ayessa Jane Yaya' },
+] as const;
 
 export async function alwaysStandInFor(tx: Prisma.TransactionClient = prisma): Promise<string[]> {
   const row = await tx.setting.findUnique({ where: { key: ALWAYS_STAND_IN_KEY } });
@@ -20,35 +27,43 @@ export async function alwaysStandInFor(tx: Prisma.TransactionClient = prisma): P
   return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
 }
 
-/** Once, by the seed: Jeric Gasiong (Warehouse Officer) on the list, so Dina Gasiong, his "Reports to", may decide whatever waits on him. */
-export async function seedAlwaysStandIn(): Promise<{ done: boolean; reason?: string } | null> {
-  if (await prisma.setting.findUnique({ where: { key: ALWAYS_STAND_IN_MARK } })) return null;
-  const jeric =
-    (await prisma.user.findFirst({ where: { email: { equals: 'jericgasiong@gruntechnology.com', mode: 'insensitive' } }, select: { id: true } })) ??
-    (await prisma.user.findFirst({ where: { name: { equals: 'Jeric Gasiong', mode: 'insensitive' } }, select: { id: true } }));
-  if (!jeric) return { done: false, reason: 'no login for Jeric Gasiong' };
-  await prisma.$transaction(async (tx) => {
-    const now = await alwaysStandInFor(tx);
-    const userIds = [...new Set([...now, jeric.id])];
-    await tx.setting.upsert({
-      where: { key: ALWAYS_STAND_IN_KEY },
-      create: { key: ALWAYS_STAND_IN_KEY, value: { userIds }, description: 'Approvers whose "Reports to" may decide every step they could, on every route' },
-      update: { value: { userIds } },
+/** Once per person, by the seed: their "Reports to" may decide whatever waits on them. */
+export async function seedAlwaysStandIn(): Promise<{ name: string; done: boolean; reason?: string }[]> {
+  const results: { name: string; done: boolean; reason?: string }[] = [];
+  for (const person of ALWAYS_STAND_IN_PEOPLE) {
+    if (await prisma.setting.findUnique({ where: { key: person.mark } })) continue;
+    const select = { id: true, name: true, supervisor: { select: { name: true } } } as const;
+    const login =
+      (await prisma.user.findFirst({ where: { email: { equals: person.email, mode: 'insensitive' } }, select })) ??
+      (await prisma.user.findFirst({ where: { name: { equals: person.name, mode: 'insensitive' } }, select }));
+    if (!login) {
+      results.push({ name: person.name, done: false, reason: `no login for ${person.name}` });
+      continue;
+    }
+    await prisma.$transaction(async (tx) => {
+      const now = await alwaysStandInFor(tx);
+      const userIds = [...new Set([...now, login.id])];
+      await tx.setting.upsert({
+        where: { key: ALWAYS_STAND_IN_KEY },
+        create: { key: ALWAYS_STAND_IN_KEY, value: { userIds }, description: 'Approvers whose "Reports to" may decide every step they could, on every route' },
+        update: { value: { userIds } },
+      });
+      await audit(
+        {
+          entityType: 'setting',
+          entityId: ALWAYS_STAND_IN_KEY,
+          action: 'UPDATED',
+          summary: `${login.name}'s "Reports to" (${login.supervisor?.name ?? 'none set'}) may decide every approval that waits on them (the owner's call)`,
+          before: { userIds: now },
+          after: { userIds },
+          actorName: 'System (seed)',
+        },
+        undefined,
+        tx,
+      );
+      await tx.setting.create({ data: { key: person.mark, value: { at: new Date().toISOString() }, description: `seed: ${login.name}'s approvals may be decided by their "Reports to", once` } });
     });
-    await audit(
-      {
-        entityType: 'setting',
-        entityId: ALWAYS_STAND_IN_KEY,
-        action: 'UPDATED',
-        summary: "Jeric Gasiong's \"Reports to\" (Dina Gasiong) may decide every approval that waits on him (the owner's call)",
-        before: { userIds: now },
-        after: { userIds },
-        actorName: 'System (seed)',
-      },
-      undefined,
-      tx,
-    );
-    await tx.setting.create({ data: { key: ALWAYS_STAND_IN_MARK, value: { at: new Date().toISOString() }, description: "seed: Jeric Gasiong's approvals may be decided by his \"Reports to\", once (2026-12-01)" } });
-  });
-  return { done: true };
+    results.push({ name: login.name, done: true });
+  }
+  return results;
 }

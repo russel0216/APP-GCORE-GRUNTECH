@@ -1490,11 +1490,12 @@ async function main() {
     else if (uit) console.log(`  · UIT posts handover waits: ${uit.reason}`);
   }
 
-  // ── Dina may decide whatever waits on Jeric (2026-12-01) ──
+  // ── Dina may decide whatever waits on Jeric (2026-12-01), Carter on Ayessa (2026-12-26) ──
   {
-    const jeric = await seedAlwaysStandIn();
-    if (jeric?.done) console.log('  ✓ Jeric Gasiong’s approvals: his "Reports to" may decide them');
-    else if (jeric) console.log(`  · Jeric stand-in waits: ${jeric.reason}`);
+    for (const r of await seedAlwaysStandIn()) {
+      if (r.done) console.log(`  ✓ ${r.name}’s approvals: their "Reports to" may decide them`);
+      else console.log(`  · Stand-in waits: ${r.reason}`);
+    }
   }
 
   // ── "Who added it", for Edit Own (2026-10-18) ─────────────────────────────
