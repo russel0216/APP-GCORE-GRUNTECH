@@ -75,6 +75,7 @@ import {
 } from './pages/chain/Warehouse';
 import { StockMovements } from './pages/chain/StockMovements';
 import { StockAdjustmentPage } from './pages/chain/StockAdjustment';
+import { StatementNew, StatementPage, Statements } from './pages/finance/Statements';
 import { StockAvailability } from './pages/chain/StockAvailability';
 import { BorrowSlips, BorrowSlipDetail, BorrowRequestEditor } from './pages/chain/BorrowSlips';
 import { PulloutSlips, PulloutDetail, PulloutEditor } from './pages/chain/PulloutSlips';
@@ -1527,6 +1528,24 @@ function Routed() {
             </Guard>
           }
         />
+        <Route
+          path="/g-fin/ar/statements"
+          element={
+            <Guard permission="gfin.ar.view_all">
+              <Statements />
+            </Guard>
+          }
+        />
+        <Route
+          path="/g-fin/ar/statements/new"
+          element={
+            <Guard permission="gfin.ar.create">
+              <StatementNew />
+            </Guard>
+          }
+        />
+        {/* No Guard: the salesperson signs it with no Accounts Receivable right, and the API decides. */}
+        <Route path="/g-fin/ar/statements/:id" element={<StatementPage />} />
         <Route
           path="/g-fin/ar/:id"
           element={

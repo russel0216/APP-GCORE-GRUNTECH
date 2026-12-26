@@ -63,6 +63,7 @@ import { applyEmployeeNumberList } from '../src/shared/employeeNumbersFromList';
 import { applyHrAccess } from '../src/shared/hrAccess';
 import { applyPayrollAccess } from '../src/shared/payrollAccess';
 import { applyFinAccess, applyMoneyInAccess } from '../src/shared/finAccess';
+import { applyAdvancePrivacy } from '../src/shared/advancePrivacy';
 import { clearBilledInvoiceEwt } from '../src/shared/invoiceEwtClear';
 import { backfillInvoiceRequestFiles } from '../src/shared/invoiceRequestFiles';
 import { applyChainAccess } from '../src/shared/chainAccess';
@@ -1417,6 +1418,12 @@ async function main() {
   {
     const moneyIn = await applyMoneyInAccess();
     if (moneyIn) console.log(`  ✓ Money In access: ${moneyIn.added} right(s) added on ${moneyIn.roles} role(s)`);
+  }
+
+  // ── Everyone's cash advances: four roles only. Once (shared/advancePrivacy.ts, 2026-12-26).
+  {
+    const privacy = await applyAdvancePrivacy();
+    if (privacy) console.log(`  ✓ Cash advances are confidential: ${privacy.closed.length} role(s) limited to their own${privacy.closed.length ? ` — ${privacy.closed.join(', ')}` : ''}`);
   }
 
   // ── The EWT invoices were raised with, taken off. Once (shared/invoiceEwtClear.ts, 2026-12-02).

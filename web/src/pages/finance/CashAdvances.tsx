@@ -84,6 +84,7 @@ interface Liquidation {
 }
 
 export interface Advance {
+  history?: AdvanceHistory;
   id: string;
   number: string;
   status: string;
@@ -398,6 +399,64 @@ function PaymentEntryModal({ onClose, onSaved }: { onClose: () => void; onSaved:
 
 // ── One advance ──────────────────────────────────────────────────────────────
 
+/** The person's other advances and every payment on them, for whoever decides this one (2026-12-26). */
+interface AdvanceHistory {
+  rows: { id: string; number: string; requestDate: string; purpose: string; status: string; released: number; paid: number; balance: number; payments: { date: string; amount: number; method: string }[] }[];
+  owed: number;
+}
+
+function AdvanceHistoryCard({ history, name }: { history: AdvanceHistory; name: string }) {
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3 className="card-title">Other cash advances of {name}</h3>
+        {history.rows.length > 0 && <span className="mono">{formatMoney(history.owed)} still owed</span>}
+      </div>
+      {history.rows.length === 0 ? (
+        <p className="muted fin-flush">No other cash advance on record.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Number</th>
+                <th>Date</th>
+                <th className="right">Released</th>
+                <th>Payments made</th>
+                <th className="right">Paid</th>
+                <th className="right">Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.rows.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    <span className="mono">{r.number}</span>
+                    <div className="faint">{r.purpose}</div>
+                  </td>
+                  <td>{formatDate(r.requestDate)}</td>
+                  <td className="right">{r.released > 0 ? formatMoney(r.released) : humanise(r.status)}</td>
+                  <td>
+                    {r.payments.length === 0
+                      ? '—'
+                      : r.payments.map((p, n) => (
+                          <div key={n}>
+                            {formatDate(p.date)} · {formatMoney(p.amount)} <span className="faint">{humanise(p.method)}</span>
+                          </div>
+                        ))}
+                  </td>
+                  <td className="right">{formatMoney(r.paid)}</td>
+                  <td className="right">{formatMoney(r.balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CashAdvanceDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -624,6 +683,8 @@ export function CashAdvanceDetail() {
           {row.amountRefunded > 0 && <>; {formatMoney(row.amountRefunded)} of unspent cash came back</>}.
         </div>
       )}
+
+      {row.history && <AdvanceHistoryCard history={row.history} name={row.requestedBy.name} />}
 
       <RequestItemsCard items={row.items ?? []} total={row.amount} />
 

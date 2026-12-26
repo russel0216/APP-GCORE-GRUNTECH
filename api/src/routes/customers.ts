@@ -338,11 +338,11 @@ const codeTaken = (tx: Prisma.TransactionClient) => async (code: string) =>
  * transaction, the System Administrator alone, audited on both. Nothing is
  * deleted but a folded contact or site row.
  */
-const HOLDS = ['lead', 'costing', 'quotation', 'salesOrder', 'job', 'invoice', 'payment', 'installedAsset', 'serviceVisit', 'jobOrder', 'serviceReport', 'cadJobOrder', 'commissionRequest', 'salesActivity'] as const;
+const HOLDS = ['lead', 'costing', 'quotation', 'salesOrder', 'job', 'invoice', 'payment', 'installedAsset', 'serviceVisit', 'jobOrder', 'serviceReport', 'cadJobOrder', 'commissionRequest', 'salesActivity', 'statementOfAccount'] as const;
 const HOLD_WORDS: Record<(typeof HOLDS)[number], string> = {
   lead: 'lead', costing: 'costing', quotation: 'quotation', salesOrder: 'sales order', job: 'project', invoice: 'invoice', payment: 'collection',
   installedAsset: 'machine', serviceVisit: 'service visit', jobOrder: 'job order', serviceReport: 'service report', cadJobOrder: 'CAD J.O.',
-  commissionRequest: 'commission request', salesActivity: 'activity',
+  commissionRequest: 'commission request', salesActivity: 'activity', statementOfAccount: 'statement of account',
 };
 const CONTACT_HOLDERS = ['quotation', 'salesOrder', 'salesActivity', 'job', 'jobOrder', 'customerSite'] as const;
 const SITE_HOLDERS = ['lead', 'costing', 'quotation', 'job', 'installedAsset', 'serviceVisit', 'jobOrder', 'serviceReport'] as const;

@@ -104,6 +104,8 @@ export const DOCUMENT_TYPES: DocumentTypeDef[] = [
   { type: 'progress_report', code: 'PGR', label: 'Progress Report' },
   { type: 'progress_billing', code: 'PB', label: 'Progress Billing' },
   { type: 'invoice', code: 'INV', label: 'Invoice' },
+  // Sent for signature: the salesperson, Princess Martinez, the Finance Manager (2026-12-26).
+  { type: 'statement', code: 'SOA', label: 'Statement of Account' },
   // A progress billing's request to be invoiced, approved by Back Support (2026-10-15).
   { type: 'invoice_request', code: 'IR', label: 'Invoice Request' },
   { type: 'supplier_bill', code: 'BILL', label: 'Supplier Bill' },

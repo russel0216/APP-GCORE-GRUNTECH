@@ -11202,3 +11202,35 @@ route.
   `/g-chain/inventory/adjustments/:id` (no Guard — the API decides); the stock
   card lists the item's last five. The stock COUNT import still applies at once.
 - verify-finance (547), verify-delivery (244) and verify-chain (520) pin it.
+
+## Cash advances kept private, and statements signed (2026-12-26)
+
+Carter Gasiong's asks on the CRD thread; the choices are the owner's answers.
+
+- **The approver reads the person's other advances**: `advanceHistory()`
+  (`shared/advanceHistory.ts`), sent as `history` on `GET /cash-advances/:id` —
+  each one released, every payment with its day, the balance, and what is still
+  owed on them all. A card under the Approval panel and a table on the paper.
+  Read off the payments, never stored; drafts, rejected and cancelled ones are
+  left out.
+- **Everybody's advances are read by four roles only**: CEO / President, Finance
+  Manager, HR Manager, Account Payable Officer. `applyAdvancePrivacy()`
+  (`shared/advancePrivacy.ts`, the seed, once, `seed.advancePrivacy20261226`)
+  took View All and Manage All (and the Team level under them) off every other
+  role that held them and gave the HR Manager View All; a role holding only Own +
+  Team keeps it. `GET /cash-advances/for-job/:jobId` is narrowed the same way.
+  An approver always opens the one waiting on them.
+- **A STATEMENT OF ACCOUNT is signed**: `StatementOfAccount` (numbering
+  `statement`, GT-SOA-2026-0001; `routes/statements.ts`,
+  `pages/finance/Statements.tsx`, `/g-fin/ar/statements`, reached from Accounts
+  Receivable's ⋯, Customer 360 and an invoice) — a customer, a day, the
+  salesperson. Route: the salesperson it names (a PROJECT_MANAGER step read off
+  `projectManagerId`) › Princess Martinez › Finance Manager (`preparerSigns`,
+  `standIns`). DRAFT → PENDING_APPROVAL → APPROVED. **The figures are frozen in
+  `data` when it is sent**, so what was signed is what prints. No new rights: made
+  with A/R's Create, read with its View All, by its salesperson, whoever made it
+  and whoever decides or decided it (the page has no Guard).
+- `statementData()` / `statementSections()` (`shared/statements.ts`) are the one
+  computation; the unsigned quick print (`GET /invoices/statement/:customerId/pdf`)
+  reads the same.
+- verify-finance pins it (550).

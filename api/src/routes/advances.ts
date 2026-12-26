@@ -41,6 +41,7 @@ import { contentDisposition, paperFileName } from '../shared/paperName';
 import { registerAttachmentGuard } from '../shared/attachments';
 import { attachedFiles, withAttachments } from '../shared/pdfAttachments';
 import { mayDecide } from '../shared/approvals';
+import { advanceHistory, advanceHistorySections } from '../shared/advanceHistory';
 import { can } from '../permissions/resolve';
 
 /**
@@ -373,9 +374,11 @@ advanceRoutes.get(
   '/for-job/:jobId',
   require_('gops.budget_monitoring.view_all'),
   handler(async (req, res) => {
+    const me = currentUser(req);
     const [advances, claims] = await Promise.all([
       prisma.cashAdvance.findMany({
-        where: { jobId: req.params.jobId },
+        // Other people's advances are confidential, on a project too (2026-12-26).
+        where: { jobId: req.params.jobId, ...(ownOnly(me) ? { requestedById: { in: visibleOwners(me, 'gfin', 'cash_advances') } } : {}) },
         include: advanceInclude,
         orderBy: { requestDate: 'desc' },
       }),
@@ -449,6 +452,8 @@ advanceRoutes.get(
       // as Budget Monitoring reads it, this advance and what is left after.
       // Charged to an office budget line instead (2026-11-10): that line's.
       budget: (await advanceBudget(row)) ?? (await advanceOffice(row)),
+      // The person's other advances and their payments, for the approver (2026-12-26).
+      history: await advanceHistory(row.requestedById, row.id),
     });
   }),
 );
@@ -839,6 +844,9 @@ advanceRoutes.get(
       const lineName = budget.source === 'office' ? budget.line.name : (row.costCategory?.name ?? '—');
       sections.splice(at < 0 ? sections.length : at, 0, ...budgetSections(budget, lineName, 'This advance', await companyCurrency()));
     }
+
+    // Their other advances with every payment and its day (2026-12-26).
+    sections.push(...advanceHistorySections(await advanceHistory(row.requestedById, row.id), row.requestedBy.name, await companyCurrency()));
 
     const pdf = await renderDocument({
       title: 'Cash Advance',

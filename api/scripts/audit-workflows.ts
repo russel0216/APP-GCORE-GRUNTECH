@@ -49,6 +49,7 @@ const TYPICAL_REQUESTER: Record<string, string[]> = {
   gantt_chart: ['project_engineer', 'project_lead'],
   schedule_change: ['project_engineer', 'project_lead'],
   stock_adjustment: ['warehouse_supervisor'],
+  statement: ['finance', 'credit_collection'],
   // G-HR › Hiring (2026-10-21): the hiring manager raises the request; HR prepares the contract.
   manpower_request: ['technical_manager', 'team_leader', 'service_manager'],
   employment_contract: ['hr'],
@@ -191,7 +192,8 @@ async function main() {
       // (the CEO / President unless another is named) when there is none or the manager
       // raised the document. The fallback has to be held: a PM's own request,
       // or one on an unmanaged project, goes there.
-      if (step.approverType === 'PROJECT_MANAGER' || step.approverType === 'PROJECT_MANAGERS') {
+      // A statement of account always names its salesperson: nothing to fall back to.
+      if ((step.approverType === 'PROJECT_MANAGER' && wf.documentType !== 'statement') || step.approverType === 'PROJECT_MANAGERS') {
         const fallbackKey = step.role?.key ?? 'ceo';
         const fallback = roleMembers.get(fallbackKey) ?? [];
         if (fallback.length === 0) {

@@ -141,6 +141,8 @@ model User {
   borrowsInspected  BorrowSlip[]           @relation("BorrowInspector")
   stockMoves        InventoryTransaction[]
   stockAdjustments  StockAdjustment[]
+  statementsMade    StatementOfAccount[] @relation("StatementPreparer")
+  statementsSold    StatementOfAccount[] @relation("StatementSalesperson")
 
   facesEnrolled      FaceEnrollment[] @relation("FaceEnroller")
   attendanceRecorded Attendance[]     @relation("AttendanceRecorder")
@@ -693,6 +695,7 @@ model AuditLog {
 // ════════════════════════════════════════════════════════════════════
 
 model Customer {
+  statements StatementOfAccount[]
   id            String       @id @default(cuid())
   code          String       @unique
   name          String
@@ -3941,6 +3944,34 @@ enum StockAdjustmentStatus {
   APPROVED
   REJECTED
   CANCELLED
+}
+
+/// A customer's statement of account sent for signature (2026-12-26): the
+/// salesperson, Princess Martinez and the Finance Manager. `data` keeps the
+/// figures that were signed.
+model StatementOfAccount {
+  id            String          @id @default(cuid())
+  number        String          @unique
+  customerId    String
+  customer      Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  asOf          DateTime        @db.Date
+  salespersonId String
+  salesperson   User            @relation("StatementSalesperson", fields: [salespersonId], references: [id], onDelete: Restrict)
+  total         Decimal         @db.Decimal(18, 2)
+  data          Json
+  status        StatementStatus @default(DRAFT)
+  createdById   String
+  createdBy     User            @relation("StatementPreparer", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([customerId])
+}
+
+enum StatementStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
 }
 
 model InventoryTransaction {

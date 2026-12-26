@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, openPdf } from '../../lib/api';
+import { api, openPdf, qs } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { ActivityLog } from '../../components/ActivityLog';
 import { Stat } from '../../components/charts';
@@ -310,9 +310,14 @@ export function Customer360Page() {
           can('gops.job_orders.create') && { label: 'Request a job order', to: `/g-ops/job-orders?${forCustomer}` },
           // Open invoices as of today, with the last ninety days' collections (2026-10-20).
           can('gfin.ar.view_all') && {
-            label: 'Statement of account',
+            label: 'Print statement of account (unsigned)',
             hint: 'Open invoices as of today and the last 90 days’ collections',
             onSelect: () => openPdf(`/api/invoices/statement/${customer.id}/pdf`, (e) => setError(e)),
+          },
+          can('gfin.ar.create') && {
+            label: 'New statement for signature',
+            hint: 'Signed by the salesperson, Princess and the Finance Manager',
+            to: `/g-fin/ar/statements/new${qs({ customerId: customer.id, customer: customer.name })}`,
           },
           // A customer filed twice (2026-11-14): everything it holds moves onto the one kept.
           me?.user.isSuperAdmin && {

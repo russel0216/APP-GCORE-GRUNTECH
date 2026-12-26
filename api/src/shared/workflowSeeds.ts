@@ -690,6 +690,21 @@ export const WORKFLOWS: WorkflowSeed[] = [
     ],
   },
   {
+    // STATEMENT OF ACCOUNT (2026-12-26, Carter Gasiong's call): signed by the
+    // salesperson the statement names (the request's `projectManagerId`),
+    // Princess Martinez, then the Finance Manager. Princess preparing it signs
+    // hers as she sends it.
+    documentType: 'statement',
+    name: 'Statement of account — sales personnel, Princess Martinez, finance manager',
+    preparerSigns: true,
+    standIns: true,
+    steps: [
+      { sequence: 1, name: 'Sales personnel (named on the statement)', approverType: 'PROJECT_MANAGER' },
+      { sequence: 2, name: 'Collection (Princess Martinez)', approverType: 'ROLE', roleKey: 'finance', userEmail: 'princessmartinez@gruntechnology.com' },
+      { sequence: 3, name: 'Finance Manager', approverType: 'ROLE', roleKey: 'finance_manager' },
+    ],
+  },
+  {
     // STOCK ADJUSTMENT (2026-12-26, Dina Gasiong's call): the Finance Manager
     // approves before the stock moves (shared/stockAdjustments.ts). Their own
     // adjustment is signed at submit. Switched off, it posts at once.

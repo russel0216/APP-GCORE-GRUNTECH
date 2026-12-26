@@ -67,6 +67,7 @@ import '../src/routes/procurement';
 import { settleInvoiceRequest } from '../src/routes/invoiceRequests';
 // Side-effect import: registers the commission approval subscriber (2026-10-16).
 import '../src/routes/commissions';
+import '../src/routes/statements';
 import { billCharge } from '../src/shared/billCharge';
 import { commissionFigures, jobCommissionFigures, JOB_ROLE_RATES, SALES_ROLE_RATES, salesRateNote, type JobRole } from '../src/shared/commission';
 import { commissionFigures as webCommissionFigures, jobCommissionFigures as webJobCommissionFigures, JOB_ROLE_RATES as WEB_JOB_ROLE_RATES, SALES_ROLE_RATES as WEB_SALES_ROLE_RATES, salesRateNote as webSalesRateNote } from '../../web/src/lib/commission';
@@ -243,6 +244,7 @@ async function cleanup() {
       where: { supervisorId: { in: userIds } },
       data: { supervisorId: null },
     });
+    await prisma.statementOfAccount.deleteMany({ where: { OR: [{ createdById: { in: userIds } }, { salespersonId: { in: userIds } }] } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   }
   await prisma.role.deleteMany({ where: { key: { startsWith: 'zzfin_' } } });
@@ -5007,6 +5009,75 @@ async function main() {
         loanOut.liquidationDueDate === null,
       `${loan.body.repayable} ${JSON.stringify(loanRoute)} ${loanRelease.status} ${loanOut?.status} ${loanOut?.liquidationDueDate}`,
     );
+    // The statement sent for signature (2026-12-26): the salesperson it names,
+    // the collection officer, the Finance Manager — the figures kept as sent.
+    {
+      const seller = await makeUser('ZZ Statement Seller', 'soaseller@verifyf.local', ['industry_specialist'], undefined, { real: false });
+      const inv = await api('POST', '/invoices', { customerId: customer.id, lines: [{ description: `${TAG} statement`, amount: 10_000 }] });
+      await api('POST', `/invoices/${inv.body.id}/issue`);
+      const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+      const prep = as(finance);
+      const future = await prep('POST', '/statements', { customerId: customer.id, salespersonId: seller.id, asOf: '2999-01-01' });
+      const made = await prep('POST', '/statements', { customerId: customer.id, salespersonId: seller.id, asOf: day });
+      const sid = String(made.body.id);
+      const outsider = await as(stranger)('GET', `/statements/${sid}`);
+      const early = await as(seller)('GET', `/statements/${sid}`);
+      const sent = await prep('POST', `/statements/${sid}/submit`);
+      const req = await prisma.approvalRequest.findFirst({ where: { documentType: 'statement', documentId: sid, status: 'PENDING' }, include: { actions: true } });
+      const pay = await api('POST', '/payments', { kind: 'RECEIPT', customerId: customer.id, allocations: [{ kind: 'invoice', id: inv.body.id, amount: 1_000 }] });
+      check(
+        'a statement for signature names its salesperson, waits on them first, is signed at submit by the collection officer who prepared it, and opens for nobody else',
+        future.status === 400 && made.status === 201 && outsider.status === 403 && early.status === 200 && sent.status === 200 &&
+          req?.currentSequence === 1 && req.actions.length === 1 && req.actions[0].sequence === 2 && req.actions[0].selfSigned === true,
+        `${future.status} ${made.status} ${JSON.stringify(made.body).slice(0, 160)} ${outsider.status} ${early.status} ${sent.status} at ${req?.currentSequence} ${JSON.stringify(req?.actions.map((a) => [a.sequence, a.selfSigned]))}`,
+      );
+      if (req) {
+        const asFm = await act({ requestId: req.id, userId: finMgr.id, action: 'APPROVED' }).then(() => 'acted', () => 'refused');
+        await act({ requestId: req.id, userId: seller.id, action: 'APPROVED' });
+        await act({ requestId: req.id, userId: finMgr.id, action: 'APPROVED' });
+        const done = await as(seller)('GET', `/statements/${sid}`);
+        const sheet = await as(seller)('GET', `/statements/${sid}/pdf`);
+        const text = sheet.bytes ? flat(pdfText(sheet.bytes)) : '';
+        check(
+          'signed in turn, it prints each name once with its date, no step pending, and the figures as they were sent — a later collection changes nothing on it',
+          asFm === 'refused' && pay.status === 201 && done.body.status === 'APPROVED' && Number(done.body.total) === Number(sent.body.total) &&
+            text.includes(finance.name) && text.includes(seller.name) && text.includes(finMgr.name) &&
+            text.split('fin@verifyf.local').length === 2 && !/PENDING/i.test(text) && text.includes(Number(sent.body.total).toLocaleString('en-PH', { minimumFractionDigits: 2 })) &&
+            text.includes('digital signature of approval') && !text.includes('NOT YET SIGNED'),
+          `${asFm} ${pay.status} ${done.body.status} ${done.body.total} vs ${sent.body.total} ${text.slice(-420)}`,
+        );
+      }
+      await api('DELETE', `/payments/${pay.body.id}`);
+      await prisma.approvalRequest.deleteMany({ where: { documentId: sid } });
+      await prisma.auditLog.deleteMany({ where: { entityId: sid } });
+      await prisma.statementOfAccount.deleteMany({ where: { id: sid } });
+      await api('POST', `/invoices/${inv.body.id}/cancel`, { reason: 'verify' });
+    }
+
+    // The approver reads the person's other advances with every payment and its day (2026-12-26).
+    {
+      const paidBack = await fin('POST', '/payments', { kind: 'RECEIPT', method: 'CASH', payeeUserId: engineer.id, paymentDate: todayIso, allocations: [{ kind: 'advance_refund', id: loan.body.id, amount: 500 }] });
+      const next = await eng('POST', '/cash-advances', { purpose: `${TAG} second loan`, amount: 900 });
+      await eng('POST', `/cash-advances/${next.body.id}/submit`);
+      const seen = await manager('GET', `/cash-advances/${next.body.id}`);
+      const paperOf = await manager('GET', `/cash-advances/${next.body.id}/pdf`);
+      const nosy = await as(stranger)('GET', `/cash-advances/${next.body.id}`);
+      const h = (seen.body.history as { rows: { id: string; released: number; paid: number; balance: number; payments: { date: string; amount: number }[] }[]; owed: number } | undefined) ?? { rows: [], owed: -1 };
+      const line = h.rows.find((r) => r.id === loan.body.id);
+      const text = paperOf.bytes ? flat(pdfText(paperOf.bytes)) : '';
+      check(
+        'the approver of an advance reads the person’s others — released, each payment with its day, the balance — on the page and on the paper; nobody else opens it',
+        paidBack.status === 201 && seen.status === 200 && nosy.status === 403 && !h.rows.some((r) => r.id === next.body.id) &&
+          line?.released === 3_500 && line.paid === 500 && line.balance === 3_000 && line.payments.length === 1 && String(line.payments[0].date).startsWith(todayIso) &&
+          money(h.owed, h.rows.reduce((t, r) => t + r.balance, 0)) &&
+          /OTHER CASH ADVANCES OF/i.test(text) && text.includes(String(loan.body.number)) && text.includes('Still owed on them'),
+        `${paidBack.status} ${JSON.stringify(paidBack.body).slice(0, 120)} ${seen.status} ${nosy.status} ${JSON.stringify(line)} ${h.owed}`,
+      );
+      await eng('POST', `/cash-advances/${next.body.id}/cancel`, {});
+      await fin('DELETE', `/payments/${paidBack.body.id}`).then(async (d) => {
+        if (d.status !== 200) await api('DELETE', `/payments/${paidBack.body.id}`);
+      });
+    }
     const loanLiquidate = await eng('POST', '/expense-claims', {
       purpose: `${TAG} wrong door`,
       advanceId: loan.body.id,

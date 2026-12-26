@@ -49,6 +49,7 @@ const DETAIL: Record<string, string> = {
   stock_adjustment: '/g-chain/inventory/adjustments',
   // Finance
   invoice: '/g-fin/ar',
+  statement: '/g-fin/ar/statements',
   supplier_bill: '/g-fin/ap',
   expense: '/g-fin/expenses',
   expense_claim: '/g-fin/expenses',

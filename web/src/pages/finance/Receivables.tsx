@@ -492,6 +492,7 @@ export function Receivables() {
         reportPath="/g-fin/reports?kind=receivables"
         menuItems={[
           { label: 'Forecast collection', onSelect: () => navigate('/g-fin/reports?kind=collection-forecast') },
+          { label: 'Statements of account', onSelect: () => navigate('/g-fin/ar/statements') },
           { label: 'Aging report', onSelect: () => navigate('/g-fin/reports?kind=aging') },
         ]}
         columns={columns}
@@ -1260,9 +1261,14 @@ export function InvoiceDetail() {
             onSelect: () => openPdf(`/api/invoices/${row.id}/pdf?attachments=0`, () => toast('error', 'The invoice could not be printed')),
           },
           {
-            label: `Statement of account — ${row.customer.name}`,
+            label: 'Print statement of account (unsigned)',
             hint: 'The customer’s open invoices as of today and the last 90 days’ collections',
             onSelect: () => openPdf(`/api/invoices/statement/${row.customer.id}/pdf`, () => toast('error', 'The statement could not be printed')),
+          },
+          can('gfin.ar.create') && {
+            label: 'New statement for signature',
+            hint: 'Signed by the salesperson, Princess and the Finance Manager',
+            to: `/g-fin/ar/statements/new${qs({ customerId: row.customer.id, customer: row.customer.name })}`,
           },
           row.ewtAmount > 0 &&
             editable && {
