@@ -1,6 +1,6 @@
 import { prisma } from '../prisma';
 import { can, type ResolvedUser } from '../permissions/resolve';
-import { cents } from './finance';
+import { cents } from './money';
 import { manilaDate } from './day';
 import { visibleOwners } from './team';
 

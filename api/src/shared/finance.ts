@@ -3,6 +3,7 @@ import { prisma } from '../prisma';
 import { badRequest } from '../http/kit';
 import { addDays, dayKey, daysBetween, manilaDate } from './day';
 import { postJobCost } from './inventory';
+import { cents } from './money';
 import { requestGroups, spreadOver } from './budgetRequestCharges';
 import { cashSpent, requestMoney } from './requestMoney';
 
@@ -25,7 +26,7 @@ import { cashSpent, requestMoney } from './requestMoney';
 
 type Tx = Prisma.TransactionClient | typeof prisma;
 
-export const cents = (n: number) => Math.round(n * 100) / 100;
+export { cents };
 export const D = (v: number) => new Prisma.Decimal(cents(v));
 /**
  * A RATE, never a peso figure: `D` rounds to the centavo, which kept a 0.5%
